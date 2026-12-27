@@ -130,12 +130,15 @@ class Parser {
   context: string;
   /** The type parameters of the declaration being parsed (`fn f<T>`). */
   typeParams: array;
+  /** How many blocks deep the parser is: `import` is top level only. */
+  nesting: int;
 
   fn init(tokens: array) {
     self.tokens = tokens;
     self.index = 0;
     self.context = "";
     self.typeParams = [];
+    self.nesting = 0;
   }
 
   fn peek(offset: int): tok.Token {
@@ -261,6 +264,9 @@ class Parser {
     if (token.kind == "Fn") {
       return self.parseFnDecl();
     }
+    if (token.kind == "Import") {
+      return self.parseImport();
+    }
     if (token.kind == "If") {
       self.advance();
       return self.parseIf();
@@ -356,6 +362,7 @@ class Parser {
   fn parseBlock(): ast.Node {
     let open = self.consume("LBrace", "expected '{'");
     let block = ast.blockStmt(self.pos(open));
+    self.nesting = self.nesting + 1;
     while (!self.check("RBrace")) {
       if (self.check("Eof")) {
         return self.fail(self.ahead(), "expected '}' to close the block");
@@ -365,6 +372,7 @@ class Parser {
       }
       self.appendStatement(block);
     }
+    self.nesting = self.nesting - 1;
     self.consume("RBrace", "expected '}' to close the block");
     return block;
   }
@@ -473,6 +481,88 @@ class Parser {
   }
 
   /**
+   * `import path;`, `import path.*;`, `import path as alias;` or
+   * `import { a, b } from path;`. The statement is metadata: it binds names for
+   * the compiler and adds nothing to the program, so the tree keeps only the
+   * declaration. What the imported module *exports* is the module resolver's
+   * question, asked when a name needs it.
+   */
+  fn parseImport(): ast.Node {
+    let keyword = self.advance();
+    if (self.nesting > 0) {
+      panic(_failure(keyword, "'import' is only allowed at the top level of a module"));
+    }
+    let position = self.pos(keyword);
+    let docPos = ast.Pos(keyword.docLine, keyword.docCol);
+    if (self.accept("LBrace")) {
+      let names = [];
+      if (!self.check("RBrace")) {
+        while (true) {
+          if (self.check("RBrace")) {
+            break;
+          }
+          let name = self.consume("Ident", "expected an imported name");
+          // `from` separates the list from the path, so it cannot also be a
+          // name the import introduces.
+          if (name.lexeme == "from") {
+            return self.failFound(name, "'from' cannot be used as an imported name");
+          }
+          names.push(name.lexeme);
+          if (!self.accept("Comma")) {
+            break;
+          }
+        }
+      }
+      self.consume("RBrace", "expected '}' to close the import list");
+      if (!self.check("Ident") || self.ahead().lexeme != "from") {
+        return self.failFound(self.ahead(), "expected 'from' after the imported names");
+      }
+      self.advance();
+      // A path that starts with `from` is the same identifier as the separator
+      // that just preceded it, so it is refused instead of guessed.
+      if (self.check("Ident") && self.ahead().lexeme == "from") {
+        return self.failFound(self.ahead(),
+        "'from' is a keyword and cannot name a module in a selective import");
+      }
+      let module = self.parseImportPath();
+      self.consume("Semicolon", "expected ';' after the import declaration");
+      return ast.importStmt(position, module, "Selective", "", names, keyword.doc, docPos);
+    }
+    let module = self.parseImportPath();
+    var mode = "Qualified";
+    var alias = "";
+    if (self.accept("Dot")) {
+      // A wildcard is the only continuation after the dot.
+      self.consume("Star", "expected '*' after '.' in a wildcard import");
+      mode = "Wildcard";
+    } else if (self.check("Ident") && self.ahead().lexeme == "as") {
+      self.advance();
+      alias = self.consume("Ident", "expected an alias name after 'as'").lexeme;
+    }
+    self.consume("Semicolon", "expected ';' after the import declaration");
+    return ast.importStmt(position, module, mode, alias, [], keyword.doc, docPos);
+  }
+
+  /** A dotted module path; a dot continues it only when a name follows. */
+  fn parseImportPath(): string {
+    if (self.check("Ident") && self.ahead().lexeme == "from") {
+      panic(_failure(self.ahead(),
+      "'from' is a keyword and cannot name a module; rename the module or import it under " +
+      "another name"));
+    }
+    let first = self.consume("Ident", "expected a module name");
+    var path = first.lexeme;
+    while (self.check("Dot") && self.peekAt(1).kind == "Ident") {
+      self.advance();
+      if (self.ahead().lexeme == "from") {
+        panic(_failure(self.ahead(), "'from' is a keyword and cannot be a module path segment"));
+      }
+      path = path + "." + self.advance().lexeme;
+    }
+    return path;
+  }
+
+  /**
    * `fn name<T>(params): ret { ... }`, or `=> expr;` for the expression body.
    * Attributes, `async`, `export`, `native` and `extern` are their own slices,
    * so the caller refuses them before reaching here.
@@ -503,8 +593,8 @@ class Parser {
       body = self.parseBlock();
     }
     self.typeParams = saved;
-    let position = ast.Pos(keyword.docLine, keyword.docCol);
-    let decl = ast.fnDecl(self.pos(keyword), name.lexeme, ret, typeParams, keyword.doc, position);
+    let docPos = ast.Pos(keyword.docLine, keyword.docCol);
+    let decl = ast.fnDecl(self.pos(keyword), name.lexeme, ret, typeParams, keyword.doc, docPos);
     for entry in params {
       ast.listChild(decl, "param", len(decl.children), entry);
     }
