@@ -15,6 +15,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 
 function fail(message) {
   process.stderr.write(`run_web_repl: ${message}\n`);
@@ -34,14 +35,17 @@ function stripPrompts(text) {
 }
 
 async function runModule(moduleDir, transcript) {
-  const factory = (await import(path.join(moduleDir, 'oskel_repl.js'))).default;
+  // A dynamic `import()` resolves a relative specifier against the script, not
+  // the working directory, so `build-web` would be read as a package name.
+  const dir = path.resolve(moduleDir);
+  const factory = (await import(pathToFileURL(path.join(dir, 'oskel_repl.js')).href)).default;
   const out = [];
   const err = [];
   const module = await factory({
     noInitialRun: true,
     // The `.wasm`/`.data` sit beside the module; Node's loader resolves a
     // package file against the working directory unless it is told.
-    locateFile: (file) => path.join(moduleDir, file),
+    locateFile: (file) => path.join(dir, file),
     print: (line) => out.push(line),
     printErr: (line) => err.push(line),
   });
