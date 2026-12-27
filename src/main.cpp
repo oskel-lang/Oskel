@@ -206,12 +206,18 @@ int runPackageFile(const std::string& path, const std::vector<std::string>& scri
   return 65;
 }
 
+// The session outlives `main`: a stored callback may run from an `atexit`
+// handler after the REPL exits, and it needs the VM that registered it. The
+// file-scope pointer is what keeps it reachable for the whole process, which
+// is also why LeakSanitizer stays quiet about a deliberate process-lifetime
+// allocation.
+oskel::ReplSession* gReplSession = nullptr;
+
 // The interactive session lives in `runtime/repl.cpp` so the terminal and the
 // WebAssembly host drive the same parser, compiler and VM.
 void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, bool useJit) {
-  // The session outlives `main`: a stored callback may run from an `atexit`
-  // handler after the REPL exits, and it needs the VM that registered it.
-  oskel::ReplSession& session = *new oskel::ReplSession(scriptArgs, argv0, useJit);
+  gReplSession = new oskel::ReplSession(scriptArgs, argv0, useJit);
+  oskel::ReplSession& session = *gReplSession;
   session.greet();
 
   std::string line;
