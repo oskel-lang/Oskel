@@ -48,6 +48,9 @@ const char* kUsage =
     "  -L, --library-path <dir>   where to find lib<name>.so (repeatable)\n"
     "  --subsystem <name>         the Windows image's subsystem: console\n"
     "                             (default) or windows (no console window)\n"
+    "  --pie                      write a position-independent ELF image the\n"
+    "                             loader places at a random base (x86-64 Linux);\n"
+    "                             the inputs must be position independent\n"
     "\n"
     "Inputs are ELF64 relocatable objects (`oskel build --mode hosted\n"
     "--emit-object`) or System V/GNU `ar` archives. An archive member is\n"
@@ -154,6 +157,10 @@ int main(int argc, char **argv) {
       subsystemGiven = true;
       continue;
     }
+    if (arg == "--pie") {
+      options.pie = true;
+      continue;
+    }
     if (arg == "-L" || arg == "--library-path") {
       if (i + 1 >= arguments.size()) {
         std::cerr << "oskelld: option '" << arg << "' needs an argument\n";
@@ -172,6 +179,20 @@ int main(int argc, char **argv) {
   if (relocatable && emitArchive) {
     std::cerr << "oskelld: '-r' and '--emit-archive' are mutually exclusive\n";
     return 64;
+  }
+  // A position-independent image is an ELF executable: `-r` writes a container
+  // and the PE and Mach-O writers pick their own base.
+  if (options.pie) {
+    if (target.os != Os::Linux) {
+      std::cerr << "oskelld: '--pie' is available for " << targetName(Target::linuxX64())
+                << " only\n";
+      return 64;
+    }
+    if (relocatable || emitArchive) {
+      std::cerr << "oskelld: '--pie' applies to an executable image, not to "
+                << (relocatable ? "'-r'" : "'--emit-archive'") << "\n";
+      return 64;
+    }
   }
   // The subsystem describes a Windows executable image: `-r` and
   // `--emit-archive` write a container, and the ELF and Mach-O writers have no

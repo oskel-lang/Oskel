@@ -925,6 +925,169 @@ static std::vector<std::uint8_t> makeTlsObject(std::uint32_t valueType = 23,
   return file;
 }
 
+// A `-fPIC` object reaches a thread-local through `__tls_get_addr`: a `lea`
+// that names a `{module, offset}` pair in the GOT, then a `call`. The
+// initial-exec model instead reads one word holding the symbol's `TPOFF` and
+// calls nothing, so its text is a single `mov` and its relocation list has one
+// entry. Both are the shapes `gcc -fPIC` writes, so the linker has to resolve
+// them rather than refuse the object.
+static std::vector<std::uint8_t> makeTlsDynamicObject(std::uint32_t type) {
+  const bool initialExec = type == 22;  // R_X86_64_GOTTPOFF
+  enum : std::uint16_t {
+    kNull = 0,
+    kText,
+    kTdata,
+    kTbss,
+    kRelaText,
+    kSymtab,
+    kStrtab,
+    kShstrtab,
+    kCount
+  };
+  Bytes text;
+  if (initialExec) {
+    for (const std::uint8_t byte : {0x48, 0x8B, 0x05, 0x00, 0x00, 0x00, 0x00}) text.u8(byte);
+  } else {
+    for (const std::uint8_t byte : {0x48, 0x8D, 0x3D, 0x00, 0x00, 0x00, 0x00}) text.u8(byte);
+    for (const std::uint8_t byte : {0xE8, 0x00, 0x00, 0x00, 0x00}) text.u8(byte);
+  }
+  text.u8(0xC3);
+  Bytes tdata;
+  tdata.u32(41);
+  Bytes tbss;  // SHT_NOBITS: the size lives in the section header.
+
+  Bytes strtab;
+  strtab.u8(0);
+  const std::uint32_t kMainName = static_cast<std::uint32_t>(strtab.data.size());
+  for (const char c : std::string("main\0", 5)) strtab.u8(static_cast<std::uint8_t>(c));
+  const std::uint32_t kValueName = static_cast<std::uint32_t>(strtab.data.size());
+  for (const char c : std::string("tv\0", 3)) strtab.u8(static_cast<std::uint8_t>(c));
+  const std::uint32_t kZeroName = static_cast<std::uint32_t>(strtab.data.size());
+  for (const char c : std::string("tz\0", 3)) strtab.u8(static_cast<std::uint8_t>(c));
+  const std::uint32_t kGetterName = static_cast<std::uint32_t>(strtab.data.size());
+  for (const char c : std::string("__tls_get_addr\0", 16)) {
+    strtab.u8(static_cast<std::uint8_t>(c));
+  }
+
+  Bytes relaText;
+  const auto rela = [&](std::uint64_t offset, std::uint32_t symbol, std::uint32_t relocation,
+                        std::int64_t addend) {
+    relaText.u64(offset);
+    relaText.u64((static_cast<std::uint64_t>(symbol) << 32) | relocation);
+    relaText.u64(static_cast<std::uint64_t>(addend));
+  };
+  // The displacement field is the fourth byte of the instruction (three bytes of
+  // opcode and ModRM), so the relocation carries its address; `call` starts at
+  // seven and its field at eight.
+  rela(3, 2, type, -4);
+  if (!initialExec) rela(8, 4, 4, -4);  // __tls_get_addr@PLT
+
+  Bytes symtab;
+  symtab.data.resize(24, 0);
+  auto symbol = [&](std::uint32_t name, std::uint8_t info, std::uint16_t shndx, std::uint64_t value,
+                    std::uint64_t size) {
+    symtab.u32(name);
+    symtab.u8(info);
+    symtab.u8(0);
+    symtab.u16(shndx);
+    symtab.u64(value);
+    symtab.u64(size);
+  };
+  symbol(kMainName, (1 << 4) | 2, kText, 0, text.data.size());
+  symbol(kValueName, (1 << 4) | 1, kTdata, 0, 4);
+  symbol(kZeroName, (1 << 4) | 1, kTbss, 0, 8);
+  symbol(kGetterName, (1 << 4) | 0, 0, 0, 0);  // undefined: libc provides it
+
+  Bytes shstrtab;
+  shstrtab.u8(0);
+  const std::pair<std::uint16_t, const char*> names[] = {
+      {kText, ".text"},          {kTdata, ".tdata"},   {kTbss, ".tbss"},
+      {kRelaText, ".rela.text"}, {kSymtab, ".symtab"}, {kStrtab, ".strtab"},
+      {kShstrtab, ".shstrtab"}};
+  std::uint32_t nameOffsets[kCount] = {0};
+  for (const auto& entry : names) {
+    nameOffsets[entry.first] = static_cast<std::uint32_t>(shstrtab.data.size());
+    for (const char* c = entry.second; *c != '\0'; ++c) {
+      shstrtab.u8(static_cast<std::uint8_t>(*c));
+    }
+    shstrtab.u8(0);
+  }
+
+  const Bytes* contents[kCount] = {nullptr,   &text,   &tdata,  &tbss,
+                                   &relaText, &symtab, &strtab, &shstrtab};
+  const std::uint64_t aligns[kCount] = {1, 16, 4, 8, 8, 8, 1, 1};
+  const std::uint64_t sizes[kCount] = {0,
+                                       text.data.size(),
+                                       tdata.data.size(),
+                                       8,
+                                       relaText.data.size(),
+                                       symtab.data.size(),
+                                       strtab.data.size(),
+                                       shstrtab.data.size()};
+
+  std::vector<std::uint8_t> file(64, 0);
+  std::uint64_t offsets[kCount] = {0};
+  for (std::uint16_t i = 1; i < kCount; ++i) {
+    while (file.size() % aligns[i] != 0) file.push_back(0);
+    offsets[i] = file.size();
+    file.insert(file.end(), contents[i]->data.begin(), contents[i]->data.end());
+  }
+  while (file.size() % 8 != 0) file.push_back(0);
+  const std::uint64_t shoff = file.size();
+
+  struct Header {
+    std::uint16_t index;
+    std::uint32_t type;
+    std::uint64_t flags;
+    std::uint32_t link;
+    std::uint32_t info;
+    std::uint64_t align;
+    std::uint64_t entsize;
+  };
+  const Header headers[] = {
+      {kText, 1, 0x6, 0, 0, 16, 0},       {kTdata, 1, 0x403, 0, 0, 4, 0},
+      {kTbss, 8, 0x403, 0, 0, 8, 0},      {kRelaText, 4, 0, kSymtab, kText, 8, 24},
+      {kSymtab, 2, 0, kStrtab, 1, 8, 24}, {kStrtab, 3, 0, 0, 0, 1, 0},
+      {kShstrtab, 3, 0, 0, 0, 1, 0},
+  };
+  Bytes shdrs;
+  shdrs.data.resize(64, 0);
+  for (const Header& header : headers) {
+    shdrs.u32(nameOffsets[header.index]);
+    shdrs.u32(header.type);
+    shdrs.u64(header.flags);
+    shdrs.u64(0);
+    shdrs.u64(offsets[header.index]);
+    shdrs.u64(sizes[header.index]);
+    shdrs.u32(header.link);
+    shdrs.u32(header.info);
+    shdrs.u64(header.align);
+    shdrs.u64(header.entsize);
+  }
+  file.insert(file.end(), shdrs.data.begin(), shdrs.data.end());
+
+  file[0] = 0x7F;
+  file[1] = 'E';
+  file[2] = 'L';
+  file[3] = 'F';
+  file[4] = 2;
+  file[5] = 1;
+  file[6] = 1;
+  file[16] = 1;
+  file[18] = 62;
+  file[20] = 1;
+  for (int i = 0; i < 8; ++i) {
+    file[40 + i] = static_cast<std::uint8_t>((shoff >> (8 * i)) & 0xFF);
+  }
+  file[52] = 64;
+  file[58] = 64;
+  file[60] = static_cast<std::uint8_t>(kCount & 0xFF);
+  file[61] = static_cast<std::uint8_t>(kCount >> 8);
+  file[62] = static_cast<std::uint8_t>(kShstrtab & 0xFF);
+  file[63] = static_cast<std::uint8_t>(kShstrtab >> 8);
+  return file;
+}
+
 // A C++ object carries three things a throw needs: `.eh_frame` describes each
 // frame, `.gcc_except_table` holds the landing pads (pointed at from the FDE),
 // and the executable's `.eh_frame_hdr` -- behind `PT_GNU_EH_FRAME` -- is the
@@ -1185,9 +1348,10 @@ static void testTls() {
             read32(relinked, relinkedText->offset + 12) == static_cast<std::uint32_t>(-8),
         "an image linked from the `-r` output keeps the same displacements");
 
-  // A `-fPIC` object asks for the general-dynamic model and computes its offset
-  // through `__tls_get_addr`, and an absolute reference names a block offset
-  // rather than an address. Both are reported instead of mis-linked.
+  // An absolute reference to a thread-local names a block offset rather than an
+  // address, so it is reported instead of mis-linked. The dynamic models link --
+  // `testTlsDynamic` covers them -- and TLSDESC, whose descriptor the loader has
+  // to author, is refused by name.
   struct Rejection {
     std::uint32_t valueType;
     std::uint32_t zeroType;
@@ -1195,8 +1359,9 @@ static void testTls() {
     const char* what;
   };
   const Rejection rejections[] = {
-      {19, 23, "dynamic TLS model", "the dynamic TLS model is reported"},
-      {1, 23, "only TPOFF32/TPOFF64", "an absolute reference to a thread-local is reported"}};
+      {1, 23, "is thread-local", "an absolute reference to a thread-local is reported"},
+      {36, 23, "TLSDESC", "the TLSDESC dialect is reported by name"},
+      {34, 23, "TLSDESC", "a TLSDESC GOT reference is reported by name"}};
   for (const Rejection& rejection : rejections) {
     std::string message;
     try {
@@ -1431,6 +1596,152 @@ static void testExcept() {
 
 #endif  // __linux__
 
+// A `-fPIC` object asks the loader's `__tls_get_addr` for its thread-local:
+// the general-dynamic model reads a `{module, offset}` pair out of the GOT, the
+// initial-exec one reads a single `TPOFF` word. Both are constants here -- the
+// executable is module 1 and the symbol sits at a known offset in its block --
+// so the linker writes them and the pair needs no dynamic TLS relocation.
+static void testTlsDynamic() {
+  {
+    const std::vector<std::uint8_t> object = makeTlsDynamicObject(19);  // TLSGD
+    std::vector<std::uint8_t> image;
+    try {
+      image = linkHostedExecutable(std::vector<LinkInput>{{"tlsgd.o", object}}, LinkOptions{});
+    } catch (const LinkError& error) {
+      std::printf("link error: %s\n", error.what());
+    }
+    check(!image.empty(), "the linker closes an object that calls `__tls_get_addr`");
+    if (!image.empty()) {
+      const std::vector<SectionView> sections = readSections(image);
+      const SectionView* got = findSection(sections, ".got.plt");
+      const SectionView* text = findSection(sections, ".text");
+      bool imported = false;
+      for (const std::string& name : readDynSymbols(image, sections)) {
+        if (name == "__tls_get_addr") imported = true;
+      }
+      check(imported, "`__tls_get_addr` becomes an import");
+      // Slots: 0 is `_DYNAMIC`, 1 and 2 the resolver's, then one per PLT entry
+      // (`__libc_start_main` is always one) and the pair after those.
+      const SectionView* relaPlt = findSection(sections, ".rela.plt");
+      const std::uint64_t pairEntry = 3 + (relaPlt == nullptr ? 0 : relaPlt->size / 24);
+      if (got != nullptr && text != nullptr) {
+        check(got->size >= 8 * (pairEntry + 2), "the GOT carries a two-word TLS pair");
+        check(read64(image, got->offset + 8 * pairEntry) == 1,
+              "the pair's module word is 1, the executable's own module");
+        check(read64(image, got->offset + 8 * pairEntry + 8) == 0,
+              "the pair's offset word is the symbol's position in the block");
+        // `lea rdi, [rip + pair]` is three bytes and a displacement; the PC is
+        // the byte after it, so the pair sits seven bytes past the instruction.
+        const std::int32_t displacement =
+            static_cast<std::int32_t>(read32(image, text->offset + 3));
+        check(got->addr + 8 * pairEntry == text->addr + 7 + static_cast<std::int64_t>(displacement),
+              "the `lea` in `.text` names the pair");
+      }
+      check(findSection(sections, ".rela.dyn") == nullptr,
+            "the pair is constant, so it needs no dynamic TLS relocation");
+    }
+  }
+  {
+    const std::vector<std::uint8_t> object = makeTlsDynamicObject(22);  // GOTTPOFF
+    std::vector<std::uint8_t> image;
+    try {
+      image = linkHostedExecutable(std::vector<LinkInput>{{"tlsi.e.o", object}}, LinkOptions{});
+    } catch (const LinkError& error) {
+      std::printf("link error: %s\n", error.what());
+    }
+    check(!image.empty(), "the linker closes an object that reads an initial-exec slot");
+    if (!image.empty()) {
+      const std::vector<SectionView> sections = readSections(image);
+      const SectionView* got = findSection(sections, ".got.plt");
+      const SectionView* text = findSection(sections, ".text");
+      if (got != nullptr && text != nullptr) {
+        // No call, so the slot follows the header words and the PLT entries
+        // directly. The block is 16 bytes, so the symbol at offset 0 sits 16
+        // before the thread pointer -- the number the instruction would carry.
+        const SectionView* relaPlt = findSection(sections, ".rela.plt");
+        const std::uint64_t slotEntry = 3 + (relaPlt == nullptr ? 0 : relaPlt->size / 24);
+        check(got->size >= 8 * (slotEntry + 1), "the GOT carries the initial-exec slot");
+        check(read64(image, got->offset + 8 * slotEntry) == static_cast<std::uint64_t>(-16),
+              "the slot holds the symbol's `TPOFF`");
+        const std::int32_t displacement =
+            static_cast<std::int32_t>(read32(image, text->offset + 3));
+        check(got->addr + 8 * slotEntry == text->addr + 7 + static_cast<std::int64_t>(displacement),
+              "the `mov` in `.text` names the slot");
+      }
+    }
+  }
+}
+
+// A position-independent image carries no final address: the loader picks the
+// base and adds it to every `R_X86_64_RELATIVE`, so the file has to describe
+// each word it wrote.
+static void testPie() {
+  const std::vector<std::uint8_t> object = makeTlsObject();
+  LinkOptions options;
+  options.pie = true;
+  std::vector<std::uint8_t> image;
+  try {
+    image = linkHostedExecutable(std::vector<LinkInput>{{"pie.o", object}}, options);
+  } catch (const LinkError& error) {
+    std::printf("link error: %s\n", error.what());
+  }
+  check(!image.empty(), "the linker writes a position-independent image");
+  if (image.empty()) return;
+
+  check(read16(image, 16) == 3, "`--pie` writes an `ET_DYN` image");
+  check(read64(image, 24) < 0x10000, "the entry point is an offset, not an address");
+
+  const std::vector<SectionView> sections = readSections(image);
+  const SectionView* dynamic = findSection(sections, ".dynamic");
+  const SectionView* got = findSection(sections, ".got.plt");
+  const SectionView* relaDyn = findSection(sections, ".rela.dyn");
+  check(dynamic != nullptr && got != nullptr && relaDyn != nullptr,
+        "the image keeps its dynamic table, GOT and `.rela.dyn`");
+
+  bool pieFlag = false;
+  if (dynamic != nullptr) {
+    for (const auto& entry : readDynamic(image, *dynamic)) {
+      if (entry.first == 0x6ffffffb && (entry.second & 0x08000000) != 0) pieFlag = true;
+    }
+  }
+  check(pieFlag, "`DT_FLAGS_1` carries `DF_1_PIE`");
+
+  bool firstLoadAtZero = false;
+  std::size_t loadCount = 0;
+  for (const PhdrView& phdr : readPhdrs(image)) {
+    if (phdr.type != 1) continue;  // PT_LOAD
+    if (loadCount == 0) firstLoadAtZero = phdr.vaddr == 0;
+    ++loadCount;
+  }
+  check(firstLoadAtZero, "the first segment starts at address 0");
+
+  // GOT slot 0 holds `_DYNAMIC`; in a PIE that word is a RELATIVE whose addend
+  // is the section's own address.
+  bool relativeSlotZero = false;
+  if (got != nullptr && relaDyn != nullptr && dynamic != nullptr) {
+    for (std::uint64_t i = 0; i < relaDyn->size / 24; ++i) {
+      const std::uint64_t entry = relaDyn->offset + i * 24;
+      const std::uint32_t type = static_cast<std::uint32_t>(read64(image, entry + 8));
+      if (type != 8 || read64(image, entry) != got->addr) continue;
+      relativeSlotZero = read64(image, entry + 16) == dynamic->addr;
+    }
+  }
+  check(relativeSlotZero, "GOT slot 0 is an `R_X86_64_RELATIVE` naming `.dynamic`");
+
+  // The same object without `--pie` keeps the fixed base and needs no RELATIVE.
+  std::vector<std::uint8_t> fixed;
+  try {
+    fixed = linkHostedExecutable(std::vector<LinkInput>{{"pie.o", object}}, LinkOptions{});
+  } catch (const LinkError& error) {
+    std::printf("link error: %s\n", error.what());
+  }
+  check(!fixed.empty() && read16(fixed, 16) == 2, "without `--pie` the image is still `ET_EXEC`");
+
+  // A 32-bit absolute reference cannot be re-based, which
+  // `oskel.build_hosted_own_link_pie` pins with a real `-fno-pie` object: a
+  // hand-built fixture here would need a symbol this file does not have.
+}
+
 int main() {
   testTargets();
 #ifdef __linux__
@@ -1441,6 +1752,8 @@ int main() {
   testDataSection();
   testInitArray();
   testTls();
+  testTlsDynamic();
+  testPie();
   testExcept();
   testArchive();
   testRelocatable();

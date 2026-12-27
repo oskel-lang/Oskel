@@ -1,0 +1,17 @@
+// PHASE 10.2f: a position-independent image. The loader picks the base, so
+// `pie` and `page` say the image really was placed by it, and the driver runs
+// the image twice and requires the two page numbers to differ -- which a
+// fixed-address image cannot do. `counter` proves the program still reaches its
+// own `.data` after the loader relocated the image.
+extern fn oskel_pie_is_pie(): int;
+extern fn oskel_pie_aligned(): int;
+extern fn oskel_pie_page(): int;
+extern fn oskel_pie_counter(): int;
+extern fn oskel_pie_pointer_value(): int;
+
+print("pie " + str(oskel_pie_is_pie() == 1));
+print("page " + str(oskel_pie_aligned() == 1));
+print("counter " + str(oskel_pie_counter()));
+print("pointer " + str(oskel_pie_pointer_value()));
+print("counter " + str(oskel_pie_counter()));
+print("slot " + str(oskel_pie_page()));

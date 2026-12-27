@@ -100,6 +100,14 @@ struct LinkOptions {
   std::vector<std::string> libraryPaths;
   /** The PE subsystem; only the Windows x86-64 writer reads it. */
   PeSubsystem subsystem = PeSubsystem::Console;
+  /**
+   * `--pie` writes a position-independent `ET_DYN` image loaded at a random
+   * base (`DT_FLAGS_1 = DF_1_PIE`), so every absolute address in it is an
+   * `R_X86_64_RELATIVE` the loader resolves. Only the x86-64 Linux writer
+   * reads it; the input objects must be position independent, because a
+   * 32-bit absolute reference cannot be relocated at a random base.
+   */
+  bool pie = false;
 };
 
 /**

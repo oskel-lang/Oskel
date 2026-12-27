@@ -126,7 +126,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
-30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d/10.2e) closes one
+30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d/10.2e/10.2f/10.2g) closes one
     or more x86-64 Linux objects (and System V/GNU `ar` archives) into a dynamic
     ELF, and `-r` combines them into a new `ET_REL`. It loads `.text*`,
     `.rodata*`, `.data*`, `.bss*`, `.init_array`, `.fini_array`, `.tdata`,
@@ -156,20 +156,39 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `--link-lib` also accepts the versioned runtime file (`libstdc++.so.6`),
     because a C++ toolchain keeps the `libstdc++.so` dev symlink in its own
     private directory.
-    Remaining gaps, and what unblocks each. Only the **local-exec** TLS model is
-    expressible, so an object built `-fPIC` (general-dynamic, an
-    `__tls_get_addr` call through `TLSGD`/`GOTTPOFF`) and an absolute reference
-    to a thread-local symbol are refused by name; the dynamic model needs
-    `DT_TLSDESC`/`__tls_get_addr` in the image and a `-fPIC` build of the
-    program. Only the compact 32-bit DWARF form and the pointer encodings a
-    `-fno-pie` object uses are read: 64-bit DWARF, an indirect pointer and a
-    `textrel`/`funcrel`/`aligned` encoding are refused by name rather than
-    guessed. `.note.*`/`.comment` are ignored (not loaded); a symbol defined
-    there is reported by name. Thin archives are rejected; only regular System
-    V/GNU `ar` archives are read.
-    The macOS Mach-O / Windows PE containers are PHASE 10.3. The image is
-    non-PIE (fixed `0x400000`), so PIE/ASLR is later work. The hash is SysV
-    `.hash`, not `.gnu.hash` (glibc accepts both). `--link-lib` reads the
+    The **dynamic** thread-local models work too (PHASE 10.2f). A `-fPIC`
+    object cannot assume its block sits at a fixed distance from the thread
+    pointer, so `TLSGD` plus `__tls_get_addr`, `GOTTPOFF` and `TLSLD` with
+    `DTPMOD64`/`DTPOFF32/64` read the GOT instead: the executable is module 1
+    and knows its own block layout, so the linker writes a `{1, offset}` pair
+    or the matching offset word and no dynamic TLS relocation is needed, and
+    `__tls_get_addr` resolves through the PLT like any other function import.
+    `tests/link_test.cpp::testTlsDynamic` pins the words and the instruction
+    that names them, and `oskel.build_hosted_own_link_tls_dynamic` runs a
+    `-fPIC` C++ helper under all three models -- its worker thread writes its
+    own `.tdata` and `.tbss` copies, which a shared global would expose.
+    `--pie` writes a **position-independent** image (PHASE 10.2g): `ET_DYN` at
+    base 0 with `DF_1_PIE`, so the kernel may place it anywhere, and every
+    absolute word the image itself stores -- GOT slot 0, each local GOT slot
+    and each `R_X86_64_64` -- becomes an `R_X86_64_RELATIVE`.
+    `oskel.build_hosted_own_link_pie` runs the image twice and requires the two
+    pages to differ, which is ASLR proven rather than assumed.
+    Remaining gaps, and what unblocks each. The `gnu2` **TLSDESC** dialect
+    (`GOTPC32_TLSDESC`/`TLSDESC`/`TLSDESC_CALL`) is refused by name, because its
+    descriptor is a pair of words the loader's resolver authors at run time and
+    emulating it is a different design: an object built `-mtls-dialect=gnu2` is
+    told to use `gnu`, and unblocking it means implementing (or delegating) the
+    resolver protocol. Only the compact 32-bit DWARF form and the pointer
+    encodings a `-fno-pie` object uses are read: 64-bit DWARF, an indirect
+    pointer and a `textrel`/`funcrel`/`aligned` encoding are refused by name
+    rather than guessed. `.note.*`/`.comment` are ignored (not loaded); a
+    symbol defined there is reported by name. Thin archives are rejected; only
+    regular System V/GNU `ar` archives are read.
+    An absolute or plain PC-relative reference to a thread-local symbol has no
+    meaning and is refused, naming the models that do.
+    The macOS Mach-O / Windows PE containers are PHASE 10.3; `--pie` is an ELF
+    concept (`ET_DYN`) and the other two writers keep their own base rules. The
+    hash is SysV `.hash`, not `.gnu.hash` (glibc accepts both). `--link-lib` reads the
     SONAME of what it loads and the binary records it (`libSDL3.so.0`).
     The Windows own linker (PHASE 10.3a) closes COFF objects into a PE32+
     image with a dynamic import table (`kernel32.dll`/`ucrtbase.dll`) and a
@@ -2004,7 +2023,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 13. **[P2]** `oskelp`: add build profiles. `target/<name>` is the only output
     today because the AOT backend has no optimization level to select; a
-    `--release` that changes nothing would be a cosmetic lie.
+    `--release` that changes nothing would be a cosmetic lie. The profile is
+    also where the *closing* flags belong: `oskelp build` forwards `--target`,
+    `--mode`, `--linker`, `--emit-object`/`--emit-shared` and `--emit-header`,
+    but not the compiler's `--pie`, because the linker step it drives is
+    `oskelld` and the object step (`--emit-object`) cannot carry it --
+    `oskelp build --pie` is a usage error today. Adding it means threading the
+    flag through the `oskelld` invocation and the cache context, which is one
+    more line in the same place a profile would grow.
 
 19. **[P2]** A public registry is now Git-backed: `OSKEL_REGISTRY` may name a
     repository, `oskelp` clones it under `.oskel/registry`, and `search`/`info`

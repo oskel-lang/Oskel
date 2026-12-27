@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The own linker reads the dynamic TLS models and writes `--pie` images.**
+  `oskel build --mode hosted --linker own` now links a `-fPIC` object whose
+  `__thread` variables are reached through the GOT -- general dynamic (`TLSGD`
+  plus `__tls_get_addr`), initial-exec (`GOTTPOFF`) and local dynamic (`TLSLD`
+  with `DTPMOD64`/`DTPOFF32|64`) -- by writing the `{module, offset}` pair or
+  the offset word the executable's own block layout gives, so a worker thread
+  keeps its own copies; the `gnu2` TLSDESC dialect is refused by name, because
+  its descriptor is authored by the loader's resolver. The new `--pie` flag
+  (`oskel build`, `oskelc` and `oskelld`) writes a position-independent `ET_DYN`
+  image at base 0 with `DF_1_PIE` and records every absolute word the image
+  stores as an `R_X86_64_RELATIVE`, so the kernel may place it under ASLR; a
+  32-bit absolute reference (`-fno-pie`) is refused with the `-fPIC`/`-fPIE`
+  advice. `oskel.build_hosted_own_link_tls_dynamic` runs a `-fPIC` C++ helper
+  under all three models, and `oskel.build_hosted_own_link_pie` requires two
+  runs of the image to land on different pages.
 - **`std.unicode`: grapheme clusters and full, locale-aware case mapping.**
   The string methods count code points and apply the Unicode *simple* case
   mapping, so an emoji ZWJ sequence splits under `reversed` and `"ß".upper()`
