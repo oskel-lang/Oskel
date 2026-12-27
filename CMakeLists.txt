@@ -3110,6 +3110,18 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `std.security` is the layer over that module and PBKDF2 is pure Oskel, so
+    # this fixture drives the arm64 lowering of the whole hashing surface the
+    # two share rather than the one builtin.
+    add_test(NAME oskel.build_arm64_linux_security
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_security"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_security.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     add_test(NAME oskel.build_arm64_linux_input
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
@@ -3175,6 +3187,14 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_arm64_crypto"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_security
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_security"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_security.oskl"
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
@@ -6158,6 +6178,7 @@ if(BUILD_TESTING)
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_security
+      native_build_dead_builtin_calls
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
