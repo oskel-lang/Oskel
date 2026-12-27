@@ -2438,6 +2438,21 @@ void registerBuiltins(Runtime& in) {
   // These names back `std.thread`. They are registered here, beside the other
   // host bindings, so the AOT parity check sees them; the AOT backend rejects
   // the module by name until it grows a thread runtime.
+#if defined(__EMSCRIPTEN__)
+  // The browser module is built without pthreads, and constructing a
+  // `std::thread` there aborts the whole module instead of raising: refuse the
+  // surface before it is reached. Every name keeps its entry so the builtin
+  // parity check and the AOT catalogue see the same vocabulary.
+  for (const char* name :
+       {"threadStart", "threadJoin", "threadIsAlive", "threadYield", "threadSleep",
+        "threadCurrentId", "mutexCreate", "mutexLock", "mutexUnlock", "channelCreate",
+        "channelSend", "channelReceive", "channelClose"}) {
+    std::string entry = name;
+    in.addNative(entry, [entry](Runtime& rt, Args) -> Value {
+      rt.fail(entry + " is unavailable in the browser: the WebAssembly host runs one thread");
+    });
+  }
+#else
   in.addNative("threadStart", [](Runtime& in, Args args) -> Value {
     need(in, "threadStart", args, 2);
     if (!args[0].isFunc()) {
@@ -2517,4 +2532,5 @@ void registerBuiltins(Runtime& in) {
     in.channelClose(wantInt(in, "channelClose", args[0], "channel id"));
     return Value();
   });
+#endif
 }

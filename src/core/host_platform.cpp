@@ -5,6 +5,8 @@ const char* hostPlatformName() {
   return "windows";
 #elif defined(__APPLE__)
   return "macos";
+#elif defined(__EMSCRIPTEN__)
+  return "web";
 #elif defined(__linux__)
   return "linux";
 #else

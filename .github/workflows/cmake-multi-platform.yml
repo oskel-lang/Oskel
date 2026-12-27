@@ -356,6 +356,44 @@ jobs:
           tail -200 "$report" || true
         done
 
+  # The browser REPL (`hosts/wasm`) runs the engine itself, so a visitor can try
+  # Oskel without installing it. Nothing else builds this target: without a job
+  # an Emscripten-only break reaches `main` and only surfaces on the next deploy
+  # of the site.
+  web-repl:
+    if: github.event.action != 'closed'
+    name: "Web REPL (Emscripten, Node)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      # The engine is compiled by Emscripten's clang, so the SDK has to be the
+      # toolchain that builds it; `emcmake` is what wires it into CMake.
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+          actions-cache-folder: emsdk-cache
+
+      - name: Build the engine
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)" --target oskel
+
+      - name: Build the WebAssembly REPL
+        run: |
+          emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOSKEL_WERROR=ON -DOSKEL_WEB_REPL=ON
+          cmake --build build-web -j"$(nproc)"
+
+      # The module is the engine, so the two must answer a transcript line for
+      # line; the script runs the native REPL for the reference and diffs it.
+      - name: Compare the module with the engine
+        run: node tests/run_web_repl.cjs build-web build/oskel
+
   sanitizers:
     # AddressSanitizer + UndefinedBehaviorSanitizer on the single platform the
     # AOT backend targets. The Release matrix above only proves the code runs;

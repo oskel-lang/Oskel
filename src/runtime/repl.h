@@ -56,4 +56,4 @@ class ReplSession {
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace oskel
+}  // namespace oskel

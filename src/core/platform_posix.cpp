@@ -25,6 +25,9 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #else
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -482,6 +485,24 @@ std::uint64_t PlatformPosix::physicalMemory() const {
 // `arc4random_buf` on macOS (it is the system CSPRNG and never blocks),
 // `SystemFunction036` (`RtlGenRandom`) on Windows. None of them is a
 // deterministic generator, which is why `randomBytes(n)` does not reuse
+#if defined(__EMSCRIPTEN__)
+// `crypto.getRandomValues` is the host CSPRNG in both environments the module
+// targets; an empty `libc` getrandom is why this is a JS import.
+// clang-format off: the body is JavaScript, and `===`/`!==` are not operators
+// clang-format knows.
+EM_JS(int, oskelWebRandom, (unsigned char * buffer, std::size_t length), {
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') return 0;
+  if (length > 65536) return 0; // getRandomValues' per-call quota
+  try {
+    crypto.getRandomValues(HEAPU8.subarray(buffer, buffer + length));
+    return 1;
+  } catch (error) {
+    return 0;
+  }
+});
+// clang-format on
+#endif
+
 // `random()`'s mt19937_64 stream: a secret has to come from entropy the program
 // cannot reproduce. Loaded lazily on Windows so the engine keeps its import
 // list unchanged.
@@ -506,6 +527,10 @@ bool PlatformPosix::secureRandom(void* buffer, std::size_t length) {
 #elif defined(__APPLE__)
   ::arc4random_buf(buffer, length);
   return true;
+#elif defined(__EMSCRIPTEN__)
+  // No getrandom(2): the browser (and Node) expose the same CSPRNG as
+  // `crypto.getRandomValues`, which is what `std.crypto.randomBytes` promises.
+  return oskelWebRandom(static_cast<unsigned char*>(buffer), length);
 #else
   auto* bytes = static_cast<unsigned char*>(buffer);
   std::size_t done = 0;
