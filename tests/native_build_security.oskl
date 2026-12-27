@@ -1,0 +1,135 @@
+// `std.security`: password hashing (PBKDF2-HMAC-SHA256), key derivation, salts,
+// constant-time verification and key fingerprints.
+//
+// The module is pure Oskel, so this file is the VM's own input *and* the AOT
+// corpus's: `tests/build_binary.cmake` runs it on the development engine and on
+// a native image and compares the two byte for byte, and the WebAssembly loop in
+// `CMakeLists.txt` does the same for the module. Everything printed here is
+// therefore deterministic: a random salt is never printed, only the facts about
+// it (its length, that two hashes differ, that the right password verifies).
+//
+// The derivations are pinned against `hashlib.pbkdf2_hmac` -- an independent
+// implementation from the Python standard library -- so a wrong PRF, a missing
+// XOR of the U blocks or a broken multi-block index fails here instead of
+// quietly producing a hash only this implementation understands.
+
+import std.bytes as octets;
+import std.crypto as crypto;
+import std.hash as hash;
+import std.security as sec;
+
+// The stored hash a *different* implementation wrote:
+//   python3 -c 'import hashlib, base64
+//   print(f"pbkdf2-sha256$16${base64.urlsafe_b64encode(b\"0123456789abcdef\").decode().rstrip(chr(61))}"
+//         f"${base64.urlsafe_b64encode(hashlib.pbkdf2_hmac(\"sha256\", b\"hunter2\", b\"0123456789abcdef\", 16, 32)).decode().rstrip(chr(61))}")'
+const kForeignStored =
+"pbkdf2-sha256$16$MDEyMzQ1Njc4OWFiY2RlZg$e_xNIG-u35H7_Ug15qrmyQGKFarHPWX0owCkiM0XOpM";
+
+fn panicMessage(body: fn (): any): string {
+  let result = pcall(body);
+  if (result.ok) {
+    return "(no error)";
+  }
+  return result.error.message;
+}
+
+fn main(): void {
+  // --- PBKDF2-HMAC-SHA256, pinned against hashlib -----------------------
+  // salt = "saltsalt" (8 bytes, the RFC 8018 minimum), password = "password".
+  let salt = octets.fromString("saltsalt");
+  print(octets.hexEncode(sec.deriveKey("password", salt, 1, 32)));
+  print(octets.hexEncode(sec.deriveKey("password", salt, 2, 32)));
+  print(octets.hexEncode(sec.deriveKey("password", salt, 8, 32)));
+  // 40 bytes is longer than one SHA-256 block, so the block index runs.
+  print(octets.hexEncode(sec.deriveKey("password", salt, 16, 40)));
+  // A password outside ASCII travels as its UTF-8 bytes, so the digest is the
+  // one a UTF-8 implementation produces.
+  print(octets.hexEncode(sec.deriveKey("contrase\u00f1a \u00f1", salt, 1, 32)));
+  // Determinism: the same inputs always give the same key, which is why the
+  // salt must be random per stored password.
+  print(sec.constantTimeEqual(sec.deriveKey("password", salt, 8, 32),
+  sec.deriveKey("password", salt, 8, 32)));
+  // One byte of key material is legal, and a second block is only asked for
+  // when it is needed.
+  print(len(sec.deriveKey("password", salt, 1, 1)));
+  print(len(sec.deriveKey("password", salt, 1, 1024)));
+
+  // --- a stored hash from another implementation ------------------------
+  print(sec.verifyPassword("hunter2", kForeignStored));
+  print(sec.verifyPassword("hunter3", kForeignStored));
+  print(sec.verifyPassword("", kForeignStored));
+
+  // --- a stored hash this module wrote ----------------------------------
+  let mine = sec.hashPassword("correct horse battery staple", 8);
+  print(mine.startsWith("pbkdf2-sha256$8$"));
+  print(len(mine.split("$")));
+  print(sec.verifyPassword("correct horse battery staple", mine));
+  print(sec.verifyPassword("correct horse battery stapl", mine));
+  // The salt is fresh per call, so two hashes of one password differ -- and
+  // both still verify.
+  let again = sec.hashPassword("correct horse battery staple", 8);
+  print(mine != again);
+  print(sec.verifyPassword("correct horse battery staple", again));
+  // A higher work factor is a different hash of the same password, and the
+  // count travels in the stored text.
+  let stronger = sec.hashPassword("correct horse battery staple", 32);
+  print(stronger.startsWith("pbkdf2-sha256$32$"));
+  print(sec.verifyPassword("correct horse battery staple", stronger));
+
+  // --- a malformed stored value is a failed verification, never a raise --
+  print(sec.verifyPassword("x", ""));
+  print(sec.verifyPassword("x", "nonsense"));
+  print(sec.verifyPassword("x", "pbkdf2-sha1$16$c2FsdA$c2FsdA"));
+  print(sec.verifyPassword("x", "pbkdf2-sha256$0$c2FsdA$c2FsdA"));
+  print(sec.verifyPassword("x", "pbkdf2-sha256$-1$c2FsdA$c2FsdA"));
+  print(sec.verifyPassword("x", "pbkdf2-sha256$many$c2FsdA$c2FsdA"));
+  print(sec.verifyPassword("x", "pbkdf2-sha256$16$$"));
+  print(sec.verifyPassword("x", "pbkdf2-sha256$16$c2FsdA$"));
+  print(sec.verifyPassword("x", "pbkdf2-sha256$16$not base64!$c2FsdA"));
+  print(sec.verifyPassword("x", "pbkdf2-sha256$16$c2FsdA$c2FsdA$extra"));
+  // `$` is the separator, so a salt or digest that carries one cannot be
+  // smuggled in through the text.
+  print(sec.verifyPassword("x", "pbkdf2-sha256$16$c2Fs$dA$c2FsdA"));
+
+  // --- salts ------------------------------------------------------------
+  print(len(sec.newSalt(16)));
+  print(len(sec.newSalt(32)));
+  // A fresh salt is not the salt of the previous call.
+  print(sec.constantTimeEqual(sec.newSalt(16), sec.newSalt(16)));
+
+  // --- message authentication in constant time ---------------------------
+  let tag = hash.hmacSha256("shared key", "the message");
+  print(sec.hmacVerify("shared key", "the message", tag));
+  print(sec.hmacVerify("shared key", "the messagE", tag));
+  print(sec.hmacVerify("Shared key", "the message", tag));
+  // A truncated tag is not the tag.
+  print(sec.hmacVerify("shared key", "the message", [tag[0], tag[1]]));
+  // The hex form of a tag cannot be compared with the bytes.
+  print(sec.hmacVerify("shared key", "the message", hash.hmacSha256Hex("shared key", "the message")));
+  print(sec.constantTimeEqual("abc", "abc"));
+  print(sec.constantTimeEqual("abc", "abd"));
+  print(sec.constantTimeEqual("abc", "ab"));
+  print(sec.constantTimeEqual([1, 2, 3], [1, 2, 3]));
+
+  // --- key fingerprints --------------------------------------------------
+  // 16 hex characters of the key's SHA-256: an identifier, not a credential.
+  print(sec.fingerprint("a key"));
+  print(len(sec.fingerprint("a key")));
+  print(sec.fingerprint("a key") == sec.fingerprint("a key"));
+  print(sec.fingerprint("a key") != sec.fingerprint("another key"));
+  // A buffer-sized key fingerprints too.
+  print(len(sec.fingerprint(crypto.bytes(32))));
+
+  // --- the guards --------------------------------------------------------
+  // A work factor or a key length that cannot mean anything is a programmer
+  // error: it raises, and `pcall` is how a program observes it.
+  print(panicMessage(() => sec.deriveKey("p", salt, 0, 32)));
+  print(panicMessage(() => sec.deriveKey("p", salt, -1, 32)));
+  print(panicMessage(() => sec.deriveKey("p", salt, 1, 0)));
+  print(panicMessage(() => sec.deriveKey("p", salt, 1, 1025)));
+  print(panicMessage(() => sec.deriveKey("p", octets.fromString("short"), 1, 32)));
+  print(panicMessage(() => sec.deriveKey("p", [], 1, 32)));
+  print(panicMessage(() => sec.newSalt(15)));
+  print(panicMessage(() => sec.newSalt(0)));
+  print(panicMessage(() => sec.hashPassword("p", 0)));
+}
