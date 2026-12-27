@@ -210,8 +210,12 @@ int runPackageFile(const std::string& path, const std::vector<std::string>& scri
 // WebAssembly host drive the same parser, compiler and VM.
 void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, bool useJit) {
   // The session outlives `main`: a stored callback may run from an `atexit`
-  // handler after the REPL exits, and it needs the VM that registered it.
-  oskel::ReplSession& session = *new oskel::ReplSession(scriptArgs, argv0, useJit);
+  // handler after the REPL exits, and it needs the VM that registered it. The
+  // static pointer keeps it reachable, so a leak checker does not report it --
+  // the same shape `runChunk` uses for the engine.
+  static oskel::ReplSession* const processSession =
+      new oskel::ReplSession(scriptArgs, argv0, useJit);
+  oskel::ReplSession& session = *processSession;
   session.greet();
 
   std::string line;
