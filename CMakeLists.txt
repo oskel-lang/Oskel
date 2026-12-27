@@ -8161,8 +8161,16 @@ endif()
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The same application stdlib fixtures on the module: each must agree with
-    # the VM, so the three engines share one set of expectations.
+    # the VM, so the three engines share one set of expectations. The VM
+    # reference run is the slow half under GC stress -- `webview_wire` builds a
+    # buffer per assertion and takes ~100 s there against ~1 s in Release -- so
+    # it gets a wider cap than the harness's 60 s default while the module run
+    # keeps it.
     foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire)
+      set(std_module_vm_timeout "")
+      if(std_module STREQUAL "webview_wire")
+        set(std_module_vm_timeout "-DWASM_VM_TIMEOUT=300")
+      endif()
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -8171,6 +8179,7 @@ endif()
           "-DNODE_EXE=${OSKEL_NODE_EXE}"
           "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
           "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+          ${std_module_vm_timeout}
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
     endforeach()
 
@@ -8968,12 +8977,15 @@ endif()
   # line, which `std_docs` already carries the label for. It became an Oskel
   # program (`tools/backlog_numbers`) and the stress build then spent the whole
   # 1500 s timeout on the file walk; the Release matrix still runs it on every
-  # platform.
+  # platform. `unicode_case_tables` runs the generator over every vendored UCD
+  # file (several hundred thousand lines) and builds a string per line, so the
+  # stress job spent its whole timeout there once the word tables were added.
   foreach(gc_stress_slow_test IN ITEMS oskel.native_build_compress
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
       oskel.build_wasm_ui_virtual_views std_docs backlog_numbers
+      unicode_case_tables
       oskel.json_large)
     if(TEST "${gc_stress_slow_test}")
       set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
