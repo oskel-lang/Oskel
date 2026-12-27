@@ -34,6 +34,7 @@
  */
 
 import std.bytes as octets;
+import std.hash as hash;
 
 // The builtin is captured at load, like `std.mem` captures the pointer
 // builtins: builtins and program globals share one namespace, so a program-level
@@ -52,11 +53,13 @@ let _randomBytes = randomBytes;
  * @return the bytes, each an `int` in `0..255`
  * @raises when `count` is negative, above the ceiling, or not an integer, and
  * when the platform has no entropy source
- * @since 0.1.0
+ * @since 0.9.0
  * @see hex, base64Url, intBelow
  * @example
+ * ```oskl
  * let key = std.crypto.bytes(32);
  * print(len(key)); // 32
+ * ```
  */
 fn bytes(count: int): array {
   return _randomBytes(count);
@@ -72,9 +75,11 @@ fn bytes(count: int): array {
  * @param count the number of random bytes
  * @return the hexadecimal text, two characters per byte
  * @raises when `count` is not a valid byte count, as {@link bytes} does
- * @since 0.1.0
+ * @since 0.9.0
  * @example
+ * ```oskl
  * print(len(std.crypto.hex(16))); // 32
+ * ```
  */
 fn hex(count: int): string {
   return octets.hexEncode(_randomBytes(count));
@@ -91,11 +96,13 @@ fn hex(count: int): string {
  * @param count the number of random bytes
  * @return the URL-safe Base64 text, unpadded
  * @raises when `count` is not a valid byte count, as {@link bytes} does
- * @since 0.1.0
+ * @since 0.9.0
  * @see hex
  * @example
+ * ```oskl
  * let token = std.crypto.base64Url(24);
  * print(len(token)); // 32
+ * ```
  */
 fn base64Url(count: int): string {
   return octets.base64UrlEncode(_randomBytes(count));
@@ -114,10 +121,12 @@ fn base64Url(count: int): string {
  * @param bound the exclusive upper bound, which must be positive
  * @return a value in `[0, bound)`
  * @raises when `bound` is zero or negative
- * @since 0.1.0
+ * @since 0.9.0
  * @see pick
  * @example
+ * ```oskl
  * let die = std.crypto.intBelow(6) + 1; // 1..6, each equally likely
+ * ```
  */
 fn intBelow(bound: int): int {
   if (bound <= 0) {
@@ -151,11 +160,13 @@ fn intBelow(bound: int): int {
  * @param items the array to choose from, which must not be empty
  * @return one of its elements
  * @raises when `items` is empty
- * @since 0.1.0
+ * @since 0.9.0
  * @see intBelow
  * @example
+ * ```oskl
  * let alphabet = ["a", "b", "c"];
  * print(std.crypto.pick(alphabet));
+ * ```
  */
 fn pick(items: array): any {
   if (len(items) == 0) {
@@ -169,27 +180,23 @@ fn pick(items: array): any {
  *
  * A secret-dependent early exit is what turns a comparison into a timing oracle:
  * a loop that stops at the first mismatching byte tells an attacker how many
- * leading bytes of a token were right. This function reads every byte of both
- * arrays and folds the differences into one accumulator, so the work depends on
- * the lengths alone. Arrays of different lengths are `false` immediately --
- * length is not a secret.
+ * leading bytes of a token were right. The loop that avoids it lives in
+ * {@link std.hash.constantTimeEqual}, which reads every byte and folds the
+ * differences into one accumulator, so the work depends on the lengths alone;
+ * this entry point puts it beside the values it is meant for. Arrays of
+ * different lengths are `false` immediately -- length is not a secret.
  *
  * @param a the first byte array
  * @param b the second byte array
  * @return true when both hold the same bytes in the same order
- * @since 0.1.0
- * @see bytes
+ * @since 0.9.0
+ * @see bytes, constantTimeEqual
  * @example
+ * ```oskl
  * print(std.crypto.equalBytes([1, 2], [1, 2])); // true
  * print(std.crypto.equalBytes([1, 2], [1, 3])); // false
+ * ```
  */
 fn equalBytes(a: array, b: array): bool {
-  if (len(a) != len(b)) {
-    return false;
-  }
-  var diff = 0;
-  for i in 0..len(a) {
-    diff = diff | (a[i] ^ b[i]);
-  }
-  return diff == 0;
+  return hash.constantTimeEqual(a, b);
 }
