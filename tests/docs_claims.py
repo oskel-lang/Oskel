@@ -72,6 +72,10 @@ NUMBER_WORDS = {
 # to another command, to a file the tool reads, or to the program being run.
 SHELL_BREAK = {"|", "||", "&&", ";", ">", ">>", "<", "#"}
 SOURCE_SUFFIXES = (".oskl", ".oskc", ".oskpkg", ".o", ".obj", ".h", ".c", ".cpp")
+# Directories the test suite writes into while another test may be reading the
+# tree: a fixture's `target/` is not a source file, and scanning it races with
+# the test that deletes it.
+GENERATED_DIRS = {"target", ".oskel", "build", "build-web", "_site", "node_modules"}
 
 # Documents that record what happened rather than teach how to use the tree: a
 # removal is described there, so a flag named in one is history, not a claim.
@@ -125,9 +129,12 @@ def source_text(root):
     text = []
     for directory in ("src", "include", "tools", "packaging"):
         for path in glob.glob(os.path.join(root, directory, "**", "*"), recursive=True):
-            if os.path.isdir(path) or os.path.getsize(path) > 4 * 1024 * 1024:
+            relative = os.path.relpath(path, root)
+            if any(part in GENERATED_DIRS for part in relative.split(os.sep)):
                 continue
             try:
+                if os.path.isdir(path) or os.path.getsize(path) > 4 * 1024 * 1024:
+                    continue
                 with open(path, encoding="utf-8") as handle:
                     text.append(handle.read())
             except (UnicodeDecodeError, OSError):
