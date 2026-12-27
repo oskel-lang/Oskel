@@ -216,6 +216,11 @@ endif()
 # Testing aid: run the cycle collector at every safe point instead of only when
 # enough objects were allocated. Slow; meant for sanitizer runs.
 option(OSKEL_GC_STRESS "Collect cycles at every safe point (testing only)" OFF)
+
+# The browser demo (`hosts/wasm`) runs the engine itself, so the page can offer
+# a REPL without an install. It is an Emscripten tree: `emcmake cmake
+# -DOSKEL_WEB_REPL=ON` builds the module and nothing else.
+option(OSKEL_WEB_REPL "Build the engine as a WebAssembly REPL (Emscripten only)" OFF)
 if(OSKEL_GC_STRESS)
   add_compile_definitions(OSKEL_GC_STRESS)
 endif()
@@ -267,6 +272,55 @@ if(OSKEL_STRAY_SOURCES)
   endforeach()
   message(FATAL_ERROR
     "every source under src/ must be classified by its directory")
+endif()
+
+# --------------------------------------------------------------------------- web REPL
+# The browser demo (`hosts/wasm`) runs the engine itself, so a visitor can type
+# Oskel without installing anything: the compiler and the VM become a
+# WebAssembly module and the page only forwards lines to the session.
+#
+# The AOT backend is not part of this target. Its emitters are x86-64 and its
+# freestanding prelude is inline asm, and a page has neither a linker nor a
+# host C library. `src/frontend/native/method_table.cpp` stays because the VM
+# shares a class's method table through it. The branch returns before the
+# libraries, the tools and the suite: none of them exists in an Emscripten
+# tree.
+if(EMSCRIPTEN)
+  if(NOT OSKEL_WEB_REPL)
+    message(FATAL_ERROR
+      "an Emscripten build needs -DOSKEL_WEB_REPL=ON; the web REPL is the only "
+      "target such a tree builds")
+  endif()
+
+  set(OSKEL_WEB_FRONTEND_SOURCES ${OSKEL_FRONTEND_SOURCES})
+  list(FILTER OSKEL_WEB_FRONTEND_SOURCES EXCLUDE REGEX "/native/")
+  list(FILTER OSKEL_WEB_FRONTEND_SOURCES EXCLUDE REGEX "/cli_emit\\.cpp$")
+  list(APPEND OSKEL_WEB_FRONTEND_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/native/method_table.cpp")
+
+  add_executable(oskel-wasm
+    ${OSKEL_CORE_SOURCES}
+    ${OSKEL_WEB_FRONTEND_SOURCES}
+    ${OSKEL_RUNTIME_SOURCES})
+  target_include_directories(oskel-wasm PRIVATE src include)
+  # The compiler signals a rejected entry with a C++ exception, and Emscripten
+  # compiles those out by default; without this every `let` abort(0)s the page.
+  target_compile_options(oskel-wasm PRIVATE ${OSKEL_WARNINGS} -fwasm-exceptions)
+  target_link_options(oskel-wasm PRIVATE
+    -fwasm-exceptions
+    -sMODULARIZE=1
+    -sEXPORT_ES6=1
+    -sEXPORT_NAME=createOskelRepl
+    -sENVIRONMENT=web,node
+    -sALLOW_MEMORY_GROWTH=1
+    -sSTACK_SIZE=8388608
+    -sFILESYSTEM=1
+    -sEXIT_RUNTIME=0
+    -sEXPORTED_FUNCTIONS=_oskel_repl_start,_oskel_repl_feed,_oskel_repl_continuation,_malloc,_free
+    -sEXPORTED_RUNTIME_METHODS=ccall,cwrap
+    "--preload-file=${CMAKE_CURRENT_SOURCE_DIR}/std@/std")
+  set_target_properties(oskel-wasm PROPERTIES OUTPUT_NAME "oskel_repl")
+  return()
 endif()
 
 # --------------------------------------------------------------------------- library
