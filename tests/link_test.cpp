@@ -1431,7 +1431,6 @@ static void testExcept() {
 
 #endif  // __linux__
 
-
 int main() {
   testTargets();
 #ifdef __linux__
