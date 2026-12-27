@@ -1,0 +1,56 @@
+// The UAX #29 conformance suite: every boundary the Unicode Character
+// Database's `GraphemeBreakTest-15.1.0.txt` spells must be exactly what
+// `std.unicode.graphemes` computes. The runner passes the data file's path as
+// the first argument, so the test does not depend on the working directory.
+//
+// A case line is `÷ 0061 × 0301 ÷ 0062 ÷`: `÷` marks a boundary the expected
+// segmentation has and `×` joins the two code points around it. The script
+// turns each line into text, segments it, and compares the cumulative
+// code-point positions of the clusters with the expected boundaries.
+
+import std.fs;
+import std.unicode as u;
+
+if (len(args()) == 0) {
+  eprint("usage: grapheme_break.oskl <GraphemeBreakTest.txt>");
+  exit(64);
+}
+
+let lines = fs.readLines(args()[0]);
+var cases = 0;
+var failures = 0;
+for line in lines {
+  let body = line.split("#")[0].trim();
+  if (body == "") {
+    continue;
+  }
+  let tokens = body.split();
+  let codePoints = [];
+  let boundaries = [];
+  for token in tokens {
+    if (token == "÷") {
+      boundaries.push(len(codePoints));
+    } else if (token != "×") {
+      codePoints.push(int("0x" + token));
+    }
+  }
+  var text = "";
+  for codePoint in codePoints {
+    text = text + chr(codePoint);
+  }
+  let actual = [0];
+  var position = 0;
+  for cluster in u.graphemes(text) {
+    position = position + len(cluster);
+    actual.push(position);
+  }
+  if (actual != boundaries) {
+    failures = failures + 1;
+    eprint("case " + str(cases + 1) + ": expected " + str(boundaries) + ", got " + str(actual));
+  }
+  cases = cases + 1;
+}
+print("GraphemeBreakTest: " + str(cases) + " cases, " + str(failures) + " failures");
+if (failures > 0) {
+  exit(1);
+}

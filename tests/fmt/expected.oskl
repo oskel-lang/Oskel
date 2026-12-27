@@ -10,3 +10,8 @@ fn main(): void {
     default: { print("other"); }
   }
 }
+
+fn maybe(v: string?): string? {
+  let t = len(v ?? "") > 0 ? "y" : "n";
+  return t;
+}
