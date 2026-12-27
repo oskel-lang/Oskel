@@ -46,7 +46,7 @@
 
 #define AppName "Oskel"
 #define AppPublisher "Oskel contributors"
-#define AppUrl "https://github.com/yasmramos/Oskel"
+#define AppUrl "https://github.com/oskel-lang/Oskel"
 #define AppExeName "oskel.exe"
 
 [Setup]

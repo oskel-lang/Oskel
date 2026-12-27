@@ -1,0 +1,223 @@
+/**
+ * The self-hosted lexer's own suite (`oskelp test` from this directory).
+ *
+ * The corpus gate (`tests/check_lexer_parity.cmake`) says the two lexers agree
+ * over every source in the tree; this file says *what* they agree on, one rule
+ * per case, so a change that breaks a rule is named here instead of arriving as
+ * a diff line in a token dump. Every expectation below was read off the C++
+ * lexer (`oskelc --dump-tokens`) first: a test that pins a guess is worse than
+ * no test.
+ *
+ * It is a normal program over `std.test`, so the engine runs it whole and
+ * `oskelp test` runs it too. `\$` keeps a `${` in a source fragment from being
+ * interpolated by this file, and `chr(34)` builds a quote the outer literal
+ * cannot carry -- an interpolation part is code, so a string inside one is
+ * written with plain quotes.
+ */
+
+import oskelc.lexer as lexer;
+import oskelc.source as source;
+import std.test.*;
+
+let DUMP = "oskelc.dump";
+let QUOTE = chr(34);
+
+fn kinds(source: string): array {
+  let result = lexer.lex(source);
+  assertTrue(result.ok);
+  let names = [];
+  for token in result.tokens {
+    names.push(token.kind);
+  }
+  return names;
+}
+
+fn firstOf(tokens: array, kind: string): any {
+  for token in tokens {
+    if (token.kind == kind) {
+      return token;
+    }
+  }
+  return nil;
+}
+
+fn allOf(tokens: array, kind: string): array {
+  let found = [];
+  for token in tokens {
+    if (token.kind == kind) {
+      found.push(token);
+    }
+  }
+  return found;
+}
+
+fn expectMessage(source: string, message: string, line: int, col: int): void {
+  let result = lexer.lex(source);
+  assertFalse(result.ok);
+  assertEqual(message, result.message);
+  assertEqual(line, result.line);
+  assertEqual(col, result.col);
+}
+
+run(DUMP, () => {
+  test("a simple declaration lexes to the expected kinds", () => {
+    assertEqual("Let,Ident,Eq,Int,Semicolon,Eof", kinds("let x = 1;\n").join(","));
+  });
+
+  test("a block comment nests and is trivia", () => {
+    assertEqual("Let,Ident,Eq,Int,Semicolon,Eof",
+    kinds("let x = /* a /* nested */ b */ 1;\n").join(","));
+  });
+
+  test("an unterminated block comment fails at its opening", () => {
+    expectMessage("/* open\n", "unterminated block comment", 1, 1);
+  });
+
+  test("an unexpected character is reported with the character", () => {
+    expectMessage("let x = `;\n", "unexpected character '`'", 1, 9);
+  });
+
+  // A string token carries no lexeme: the parts are what it decodes to, and a
+  // part is bytes rather than text so a `\xNN` escape above 0x7f stays the byte
+  // it named.
+  test("a string literal splits into byte parts", () => {
+    let result = lexer.lex("let s = \"a \${ b } c\";\n");
+    assertTrue(result.ok);
+    let str = firstOf(result.tokens, "Str");
+    assertNotNil(str);
+    assertEqual("", str.lexeme);
+    assertEqual(3, len(str.parts));
+    assertFalse(str.parts[0].isExpr);
+    assertEqual("97,32", str.parts[0].bytes.join(","));
+    assertTrue(str.parts[1].isExpr);
+    assertEqual("32,98,32", str.parts[1].bytes.join(","));
+    assertEqual("32,99", str.parts[2].bytes.join(","));
+  });
+
+  test("a quoted interpolation inside a part is tracked", () => {
+    let text = "let s = " + QUOTE + "nested \${" + QUOTE + "inner \${name}" + QUOTE + "}" +
+    QUOTE + ";\n";
+    let result = lexer.lex(text);
+    assertTrue(result.ok);
+    let str = firstOf(result.tokens, "Str");
+    assertNotNil(str);
+    assertEqual(3, len(str.parts));
+    let expected = source.utf8Bytes(QUOTE + "inner \${name}" + QUOTE);
+    assertEqual(expected.join(","), str.parts[1].bytes.join(","));
+  });
+
+  test("an unterminated string names where it opened", () => {
+    expectMessage("let s = \"a;\n", "unterminated string", 1, 9);
+  });
+
+  test("escapes decode to bytes", () => {
+    let result = lexer.lex("let s = \"\\x41\\t\\u00e9\";\n");
+    assertTrue(result.ok);
+    let str = firstOf(result.tokens, "Str");
+    assertNotNil(str);
+    let bytes = str.parts[0].bytes;
+    assertEqual(65, bytes[0]);
+    assertEqual(9, bytes[1]);
+    assertEqual(0xc3, bytes[2]);
+    assertEqual(0xa9, bytes[3]);
+  });
+
+  test("an unknown escape names the sequence", () => {
+    expectMessage("let s = \"\\q\";\n", "unknown escape sequence '\\q'", 1, 10);
+  });
+
+  test("a short \\x escape is reported at the backslash", () => {
+    expectMessage("let s = \"\\x4\";\n", "expected two hexadecimal digits after '\\x'", 1, 10);
+  });
+
+  test("radix literals and separators carry their value", () => {
+    let result = lexer.lex("let a = 0x1F; let b = 0b1010; let c = 0o17; let d = 1_000;\n");
+    assertTrue(result.ok);
+    let values = [];
+    for token in allOf(result.tokens, "Int") {
+      values.push(token.intValue);
+    }
+    assertEqual("31,10,15,1000", values.join(","));
+  });
+
+  // 2^63 is the one literal that does not fit a positive `int`: it is stored as
+  // the minimum with the sign folded in, which is why `neg` exists.
+  test("the minimum integer literal folds its sign", () => {
+    let result = lexer.lex("let a = -9223372036854775808;\n");
+    assertTrue(result.ok);
+    let int = firstOf(result.tokens, "Int");
+    assertNotNil(int);
+    assertTrue(int.neg);
+    assertEqual(-9223372036854775808, int.intValue);
+  });
+
+  test("2^63 is stored as the minimum, and one past it is out of range", () => {
+    let wrapped = lexer.lex("let a = 9223372036854775808;\n");
+    assertTrue(wrapped.ok);
+    let int = firstOf(wrapped.tokens, "Int");
+    assertNotNil(int);
+    assertTrue(int.neg);
+    assertEqual(-9223372036854775808, int.intValue);
+    expectMessage("let a = 9223372036854775809;\n", "integer literal is out of range", 1, 9);
+  });
+
+  test("a float literal narrows to binary32", () => {
+    let result = lexer.lex("let a = 1.5f; let b = 1.5;\n");
+    assertTrue(result.ok);
+    let bits = [];
+    for token in result.tokens {
+      if (token.kind == "Float" || token.kind == "Double") {
+        bits.push("${token.kind}:${token.bits}");
+      }
+    }
+    assertEqual("Float:1069547520,Double:4609434218613702656", bits.join(","));
+  });
+
+  test("a float literal past binary32 and a double past binary64 are out of range", () => {
+    expectMessage("let a = 1e40f;\n", "float literal is out of range", 1, 9);
+    expectMessage("let a = 1e400;\n", "float literal is out of range", 1, 9);
+  });
+
+  test("a subnormal double is in range", () => {
+    let result = lexer.lex("let a = 1e-320;\n");
+    assertTrue(result.ok);
+    let number = firstOf(result.tokens, "Double");
+    assertNotNil(number);
+    assertTrue(number.bits != 0);
+  });
+
+  // A doc comment attaches to the next token, whatever stands between it and
+  // that token, and the one before the first token is *also* the file doc.
+  // Which of the two means "this documents the module" is the parser's rule.
+  test("a doc comment attaches to the next token", () => {
+    let result = lexer.lex("/** Doc. */\n\n/* plain */\nfn f(): void {}\n");
+    assertTrue(result.ok);
+    let number = firstOf(result.tokens, "Fn");
+    assertNotNil(number);
+    assertEqual("Doc.", number.doc);
+    assertEqual(1, number.docLine);
+    assertEqual(1, number.docCol);
+    assertEqual("Doc.", result.tokens[0].fileDoc);
+  });
+
+  test("a doc comment documents the token that follows it, not a later one", () => {
+    let result = lexer.lex("/** Doc. */\nlet x = 1;\nfn f(): void {}\n");
+    assertTrue(result.ok);
+    assertEqual("Doc.", firstOf(result.tokens, "Let").doc);
+    assertEqual("", firstOf(result.tokens, "Fn").doc);
+  });
+
+  test("a /// run joins into one doc comment", () => {
+    let result = lexer.lex("/// One.\n/// Two.\nfn f(): void {}\n");
+    assertTrue(result.ok);
+    assertEqual("One.\nTwo.", firstOf(result.tokens, "Fn").doc);
+  });
+
+  test("positions count bytes, not code points", () => {
+    let result = lexer.lex("let s = \"\u00e9\"; let y = 2;\n");
+    assertTrue(result.ok);
+    let lets = allOf(result.tokens, "Let");
+    assertEqual(2, len(lets));
+    assertEqual(15, lets[1].col);
+  });
+});

@@ -1,4 +1,4 @@
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/yasmramos/Oskel)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/oskel-lang/Oskel)
 
 # Oskel Programming Language
 
@@ -22,10 +22,10 @@ the desktop, the DOM and Canvas 2D in the browser.*
 ## Install and run
 
 **Try it first, without installing anything** — the gallery above compiled to
-WebAssembly, in the browser: <https://yasmramos.github.io/Oskel/>.
+WebAssembly, in the browser: <https://oskel-lang.github.io/Oskel/>.
 
 Linux: `.deb`/`.rpm` · Windows: `.zip`, or the setup `.exe` · macOS: the
-`.pkg` — all on the [releases page](https://github.com/yasmramos/Oskel/releases).
+`.pkg` — all on the [releases page](https://github.com/oskel-lang/Oskel/releases).
 
 ```sh
 oskel examples/hello.oskl                  # run a script on the VM
@@ -239,6 +239,9 @@ Shipped:
 - [x] The declarative UI toolkit (`std.ui`) over SDL3 and Skia, and the same
   widget tree in a browser (see the two screenshots above).
 - [x] Real OS threads with `Mutex` and `Channel`, and `async`/`await`.
+- [x] Unicode text: `std.unicode` grapheme-cluster and word segmentation
+  (UAX #29), full and locale-aware case mapping, titlecasing, and
+  `\UXXXXXXXX` string escapes.
 - [x] The project's own linker (`--linker own`) for ELF, PE and Mach-O.
 - [x] Package manager (`oskelp`), documentation generator (`oskeldoc`),
   linter (`oskelint`), image verifier (`oskelv`), formatter (`oskel fmt`) and
@@ -253,7 +256,6 @@ Next:
   come. A feature that does not run on all three engines is unfinished.
 - [ ] Completing the remaining AOT targets and container work (PHASE 7/10).
 - [ ] User-defined methods on structs.
-- [ ] Better Unicode support (grapheme clusters and locale-aware case mapping).
 - [ ] More tooling: a debugger.
 
 The runtime is a register VM with reference counting and a cycle collector; the
@@ -294,7 +296,7 @@ between minor versions.
 ## Releases
 
 Prebuilt packages are on the
-[releases page](https://github.com/yasmramos/Oskel/releases):
+[releases page](https://github.com/oskel-lang/Oskel/releases):
 `oskel-linux-x64.tar.gz`, `.deb` and `.rpm`; `oskel-windows-x64.zip` and
 `-setup.exe`; and `oskel-macos-arm64.tar.gz`, `.pkg` and `.dmg`. Every release
 ships a `SHA256SUMS` file; verify a download with `sha256sum -c SHA256SUMS`. The

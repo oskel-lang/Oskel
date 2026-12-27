@@ -487,8 +487,8 @@ std::uint64_t PlatformPosix::physicalMemory() const {
 // list unchanged.
 bool PlatformPosix::secureRandom(void* buffer, std::size_t length) {
   if (length == 0) return true;
-  auto* bytes = static_cast<unsigned char*>(buffer);
 #ifdef _WIN32
+  auto* bytes = static_cast<unsigned char*>(buffer);
   using GenRandomFn = BOOLEAN(WINAPI*)(PVOID, ULONG);
   static GenRandomFn genRandom = [] {
     HMODULE module = ::LoadLibraryA("advapi32.dll");
@@ -507,6 +507,7 @@ bool PlatformPosix::secureRandom(void* buffer, std::size_t length) {
   ::arc4random_buf(buffer, length);
   return true;
 #else
+  auto* bytes = static_cast<unsigned char*>(buffer);
   std::size_t done = 0;
   while (done < length) {
     const ssize_t got = ::getrandom(bytes + done, length - done, 0);

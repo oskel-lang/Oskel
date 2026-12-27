@@ -119,7 +119,24 @@ runtime, so the image itself stays a plain C-ABI consumer.
 | 6 | lexer/parser/checker, component by component | C++ bootstrap | differential tests; self-hosting |
 
 Phase 6 is the compiler rewrite, not a tool migration. It is the last step and
-needs a bootstrap plan; the earlier phases do not.
+needs a bootstrap plan; the earlier phases do not. It is tracked as PHASE 17 in
+`docs/selfhost.md`, which is where the slice plan, the gate and the layout live:
+
+| Slice | Oskel owns | C++ still owns | Gate |
+| --- | --- | --- | --- |
+| 17.1 | the lexer (`compiler/src/oskelc/`) | parser, checker, compilers | `--dump-tokens` byte for byte over the corpus — **done** |
+| 17.2 | the token-dump query and the command line | `oskelc --dump-tokens` | the same gate; `selfhost_token_kinds` pins the vocabulary — **done** |
+| 17.3 | the parser and the comptime half | the checker | `--dump-ast`, then `tests/errors/` diagnostics — **open** |
+| 17.4 | the checker and the bytecode compiler | the AOT backend | image to image |
+| 17.5 | the compiler builds itself | nothing | the two bootstrap images are identical |
+
+The seam for a compiler component is its **own text form**, not the C ABI: a
+component cannot be a client of the component it replaces, and a JSON round trip
+per token would make the gate measure the ABI instead of the port. Each slice
+adds a query the C++ side can already answer (`--dump-tokens` today,
+`--dump-ast` next) and compares the two over the corpus with
+`cmake -E compare_files`; the C++ implementation is deleted only once its
+replacement passes, per the migration rules below.
 
 Phase 1 and 2 are implemented in `tools/lsp/src/oskel_lsp/main.oskl`. The server
 owns JSON-RPC, the document store, capabilities, diagnostics, formatting and
@@ -156,10 +173,17 @@ engine rather than installed as tools:
 - `tools/backlog_dashboard` renders the priority table in `docs/BACKLOG.md`.
   CTest `backlog_dashboard` runs it with `--check`; `--write` rewrites the
   block.
-- `tools/gen_unicode_case` regenerates `include/unicode_case.h` and
-  `src/core/unicode_case.cpp` from the vendored Unicode Character Database
-  (`data/UnicodeData-15.1.0.txt` and `SpecialCasing-15.1.0.txt`). CTest
-  `unicode_case_tables` re-renders and compares.
+- `tools/gen_unicode_case` regenerates `include/unicode_case.h`,
+  `src/core/unicode_case.cpp` and `std/internal/unicode_tables.oskl` from the
+  vendored Unicode Character Database (`UnicodeData`, `SpecialCasing`,
+  `GraphemeBreakProperty`, `WordBreakProperty`, `emoji-data`,
+  `DerivedCoreProperties` and `PropList`, all 15.1.0). The Oskel module carries
+  the UAX #29 grapheme and word break classes, the casing properties, the
+  canonical combining class and the full, title and locale-specific mappings;
+  `std.unicode` reads it. CTest `unicode_case_tables` re-renders and compares,
+  and `unicode_graphemes` / `unicode_words` / `unicode_case_mapping` run the
+  official GraphemeBreakTest and WordBreakTest and replay every simple and
+  unconditional special mapping.
 - `tools/prepare_ui_deps` builds the SDL3/Skia/OpenSSL bundle. It runs on the
   engine, and the bundle is what the engine's UI build needs, so
   `tools/prepare_ui_deps.cmake` is the command: it configures the tree, builds
