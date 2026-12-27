@@ -1594,8 +1594,6 @@ static void testExcept() {
   }
 }
 
-#endif  // __linux__
-
 // A `-fPIC` object asks the loader's `__tls_get_addr` for its thread-local:
 // the general-dynamic model reads a `{module, offset}` pair out of the GOT, the
 // initial-exec one reads a single `TPOFF` word. Both are constants here -- the
@@ -1741,6 +1739,8 @@ static void testPie() {
   // `oskel.build_hosted_own_link_pie` pins with a real `-fno-pie` object: a
   // hand-built fixture here would need a symbol this file does not have.
 }
+
+#endif  // __linux__
 
 int main() {
   testTargets();
