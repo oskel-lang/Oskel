@@ -1,0 +1,299 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oskel REPL — the language in your browser</title>
+<meta name="description" content="Type Oskel and run it: the compiler and the VM are compiled to WebAssembly, so the language runs in the page with no install and no server.">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1220;
+    --panel: #111a2e;
+    --line: #1f2b45;
+    --text: #e5e7eb;
+    --muted: #93a4c3;
+    --accent: #60a5fa;
+    --good: #34d399;
+    --bad: #fca5a5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 50% -10%, #16233d 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1000px; margin: 0 auto; padding: 40px 20px 56px; }
+  header { margin-bottom: 18px; }
+  h1 { font-size: 26px; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h1 .mark { color: var(--accent); }
+  p.lede { margin: 0; color: var(--muted); max-width: 70ch; }
+  ul.stack { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; padding: 0; list-style: none; }
+  ul.stack li {
+    font-size: 12.5px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 999px;
+    padding: 3px 10px;
+  }
+  .term {
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #0f1524;
+    box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .term:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(96 165 250 / 0.2), 0 24px 60px rgb(0 0 0 / 0.45); }
+  #screen {
+    margin: 0;
+    padding: 16px 18px 6px;
+    height: min(56vh, 460px);
+    overflow-y: auto;
+    font: 13.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  #screen .cmd { color: var(--muted); }
+  #screen .err { color: var(--bad); }
+  #screen .note { color: var(--accent); }
+  .entry { display: flex; gap: 8px; align-items: center; padding: 10px 18px 14px; border-top: 1px solid var(--line); }
+  .entry label { color: var(--good); font: 13.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
+  #line {
+    flex: 1;
+    background: transparent;
+    border: 0;
+    outline: none;
+    color: var(--text);
+    font: 13.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  #line::placeholder { color: #5f7192; }
+  #run {
+    font: inherit;
+    font-size: 12.5px;
+    color: #0b1220;
+    background: var(--good);
+    border: 0;
+    border-radius: 999px;
+    padding: 4px 14px;
+    cursor: pointer;
+  }
+  #run:disabled { opacity: 0.4; cursor: default; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 2px 0; }
+  .bar button {
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px 12px;
+    cursor: pointer;
+  }
+  .bar button:hover { border-color: var(--accent); }
+  #status { color: var(--muted); font-size: 13px; margin-left: auto; }
+  #status.error { color: var(--bad); }
+  footer {
+    margin-top: 26px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 13.5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
+</style>
+
+<main>
+  <header>
+    <h1><span class="mark">Oskel</span> REPL in your browser</h1>
+    <p class="lede">
+      Type Oskel and run it. The compiler and the VM are compiled to WebAssembly,
+      so this is the language itself — no install, no server, no interpreter
+      rewritten in JavaScript. The same source is the binary you can build with
+      <code>oskel build</code>.
+    </p>
+  </header>
+
+  <ul class="stack">
+    <li>no install</li>
+    <li>same compiler</li>
+    <li>same VM</li>
+    <li><code>:help</code> lists the commands</li>
+  </ul>
+
+  <div class="term">
+    <pre id="screen" aria-live="polite" aria-label="REPL output"></pre>
+    <div class="entry">
+      <label id="prompt" for="line">oskel&gt; </label>
+      <input id="line" autocomplete="off" autocorrect="off" autocapitalize="off"
+             spellcheck="false" placeholder="1 + 2" aria-label="Oskel input">
+      <button type="button" id="run">Run</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button type="button" data-example="arith">1 + 2</button>
+    <button type="button" data-example="fib">fib(20)</button>
+    <button type="button" data-example="math">std.math</button>
+    <button type="button" data-example="arrays">arrays</button>
+    <button type="button" id="clear-screen">Clear screen</button>
+    <span id="status">Loading the engine…</span>
+  </div>
+
+  <footer>
+    <a href="./">The widget gallery</a>
+    <a href="https://github.com/oskel-lang/Oskel">Source on GitHub</a>
+    <a href="https://github.com/oskel-lang/Oskel/blob/main/docs/language.md">Language reference</a>
+    <span>No threads, C bindings or files here: the page has none of them.</span>
+  </footer>
+</main>
+
+<script type="module">
+  const screen = document.getElementById('screen');
+  const input = document.getElementById('line');
+  const prompt = document.getElementById('prompt');
+  const status = document.getElementById('status');
+
+  const fail = (message) => {
+    status.className = 'error';
+    status.textContent = String(message);
+  };
+
+  function write(text, kind) {
+    if (text === '') return;
+    const span = document.createElement('span');
+    if (kind) span.className = kind;
+    span.textContent = text + '\n';
+    screen.appendChild(span);
+    screen.scrollTop = screen.scrollHeight;
+  }
+
+  const history = [];
+  let historyAt = -1;
+
+  function setPrompt(open) {
+    prompt.textContent = open ? '...> ' : 'oskel> ';
+    prompt.style.color = open ? 'var(--accent)' : 'var(--good)';
+  }
+
+  // Each chip is a scripted entry: the multi-line ones show the continuation
+  // prompt, which is the one thing a single text box cannot demonstrate.
+  const examples = {
+    arith: ['1 + 2'],
+    fib: [
+      'fn fib(n: int): int {',
+      '  if (n < 2) { return n; }',
+      '  return fib(n - 1) + fib(n - 2);',
+      '}',
+      'fib(20)',
+    ],
+    math: ['import std.math;', 'sqrt(2)'],
+    arrays: ['let xs = [3, 1, 2];', 'xs.sort();', 'xs'],
+  };
+
+  let feed = null;
+  let exited = false;
+
+  function runLine(line) {
+    if (feed === null || exited) return;
+    write(prompt.textContent + line, 'cmd');
+    history.push(line);
+    historyAt = -1;
+    let answer;
+    try {
+      answer = feed(line);
+    } catch (error) {
+      fail(error && error.message ? error.message : error);
+      return;
+    }
+    if (answer === 1) {
+      setPrompt(true);
+      return;
+    }
+    setPrompt(false);
+    if (answer === 2) {
+      exited = true;
+      input.disabled = true;
+      input.placeholder = '';
+      document.getElementById('run').disabled = true;
+      write('Session ended. Reload the page to start again.', 'note');
+      status.textContent = 'Session ended.';
+    }
+  }
+
+  function submit() {
+    if (feed === null || exited) return;
+    const line = input.value;
+    input.value = '';
+    runLine(line);
+    input.focus();
+  }
+
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submit();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!history.length) return;
+      historyAt = historyAt < 0 ? history.length - 1 : Math.max(0, historyAt - 1);
+      input.value = history[historyAt];
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (historyAt < 0) return;
+      historyAt += 1;
+      if (historyAt >= history.length) {
+        historyAt = -1;
+        input.value = '';
+      } else {
+        input.value = history[historyAt];
+      }
+    } else if (event.key === 'Tab') {
+      // A tab is indentation inside a multi-line entry, not a focus change.
+      event.preventDefault();
+      const at = input.selectionStart;
+      input.setRangeText('  ', at, input.selectionEnd, 'end');
+    } else if (event.key === 'l' && event.ctrlKey) {
+      event.preventDefault();
+      screen.textContent = '';
+    }
+  });
+
+  document.getElementById('clear-screen').addEventListener('click', () => {
+    screen.textContent = '';
+    input.focus();
+  });
+
+  for (const button of document.querySelectorAll('[data-example]')) {
+    button.addEventListener('click', () => {
+      for (const line of examples[button.dataset.example] ?? []) runLine(line);
+      input.focus();
+    });
+  }
+
+  document.getElementById('run').addEventListener('click', submit);
+
+  document.querySelector('.term').addEventListener('click', () => input.focus());
+
+  try {
+    const factory = (await import('./repl/oskel_repl.js')).default;
+    const module = await factory({
+      noInitialRun: true,
+      locateFile: (file) => new URL(`repl/${file}`, import.meta.url).href,
+      print: (line) => write(line),
+      printErr: (line) => write(line, 'err'),
+    });
+    module.ccall('oskel_repl_start', null, []);
+    feed = (line) => module.ccall('oskel_repl_feed', 'number', ['string'], [line]);
+    status.textContent = 'Ready.';
+    input.focus();
+  } catch (error) {
+    fail('The engine could not load: ' + (error && error.message ? error.message : error));
+  }
+</script>

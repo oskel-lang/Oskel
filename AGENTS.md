@@ -2991,6 +2991,14 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   names the host instead of `unknown`. `secureRandom` fills from
   `crypto.getRandomValues` through `EM_JS` (`libc` has no `getrandom(2)`).
   The JIT is x86-64 code and is disabled; the session says so once.
+- The page is `hosts/wasm/repl.html` and it is published from `_site/repl.html`
+  with the three artifacts in `_site/repl/`: `pages.yml` builds `build-web` with
+  `-DOSKEL_WEB_REPL=ON` beside the AOT demos, because the REPL is the engine and
+  not an `oskel build` output. The page owns the prompt, the history, Tab
+  indentation and Ctrl+L; the chips run scripted entries so the `...>`
+  continuation prompt is the thing a visitor sees, and `:quit` disables the
+  entry. A UI change to it needs a screenshot in the pull request, like any
+  other widget.
 - `tests/run_web_repl.cjs` runs the native REPL and the module over
   `tests/repl/session.input` and diffs stdout and stderr (the terminal prompt is
   stripped). The CI job `web-repl` in `cmake-multi-platform.yml` builds both and

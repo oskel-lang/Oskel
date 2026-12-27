@@ -83,6 +83,14 @@ one is refused with a sentence rather than a crash:
 The JIT is x86-64 machine code, so the session runs interpreted and says so once.
 `platform()` answers `web`. `input()` reads end-of-input and returns `nil`.
 
+## Publishing
+
+`.github/workflows/pages.yml` builds `build-web` beside the AOT demos and copies
+`oskel_repl.js`, `.wasm` and `.data` into `_site/repl/`, with `repl.html` as
+`_site/repl.html`; the landing page links it. A push to `main` that touches
+`src/`, `std/`, `CMakeLists.txt`, `hosts/wasm/` or the workflow republishes it,
+so a merged change to the engine reaches the page without a release.
+
 ## Testing
 
 `tests/run_web_repl.cjs` feeds `tests/repl/session.input` to the native REPL and

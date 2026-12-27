@@ -64,6 +64,15 @@
   }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
+  .cta {
+    margin: 0 0 20px;
+    padding: 12px 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--muted);
+  }
+  .cta strong { color: var(--text); }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
 </style>
 
@@ -87,6 +96,12 @@
     <li>bare metal</li>
   </ul>
 
+  <p class="cta">
+    Prefer to type instead of click? <a href="repl.html">The Oskel REPL runs in
+    this page</a>: the compiler and the VM are compiled to WebAssembly, so you can
+    try the language with <strong>no install</strong>.
+  </p>
+
   <canvas id="frame" tabindex="0" aria-label="The Oskel widget gallery running in WebAssembly"></canvas>
   <input id="ime" autocomplete="off" autocorrect="off" autocapitalize="off"
          spellcheck="false" aria-hidden="true">
@@ -96,6 +111,7 @@
     <a href="https://github.com/oskel-lang/Oskel">Source on GitHub</a>
     <a href="https://github.com/oskel-lang/Oskel/blob/main/docs/language.md">Language reference</a>
     <a href="browser.html?module=hello.wasm">A smaller demo: hello.wasm</a>
+    <a href="repl.html">The REPL</a>
     <span>Click the canvas, then use the controls.</span>
   </footer>
 </main>
