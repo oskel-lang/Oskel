@@ -8417,9 +8417,10 @@ endif()
     # and strings, so a collection at every safe point makes its VM reference
     # run about two minutes under `OSKEL_GC_STRESS`. The harness's default
     # 60-second cap killed the fixture in the stress job (CI run 51967442324)
-    # while the same script finished in 110 s under the AOT harness. A longer
-    # cap keeps the module parity check in the stress and sanitizer jobs instead
-    # of dropping it with a `gc-stress-slow` label.
+    # while the same script finished in 110 s under the AOT harness; a 180 s
+    # cap still expired on run 52151936635, so it is 300 s. A longer cap keeps
+    # the module parity check in the stress and sanitizer jobs instead of
+    # dropping it with a `gc-stress-slow` label.
     add_test(NAME oskel.build_wasm_webview_wire
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_webview_wire"
@@ -8428,7 +8429,7 @@ endif()
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-        "-DWASM_VM_TIMEOUT=180"
+        "-DWASM_VM_TIMEOUT=300"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The media-type and cookie helpers are portable too, and `CookieJar`
@@ -9238,12 +9239,14 @@ endif()
   # platform. `unicode_case_tables` runs the generator over every vendored UCD
   # file (several hundred thousand lines) and builds a string per line, so the
   # stress job spent its whole timeout there once the word tables were added.
+  # `selfhost_ast_parity` parses the same corpus with the Oskel parser; under
+  # a collection per safe point it outlived the 1500 s cap.
   foreach(gc_stress_slow_test IN ITEMS oskel.native_build_compress
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
       oskel.build_wasm_ui_virtual_views std_docs backlog_numbers
-      unicode_case_tables
+      unicode_case_tables selfhost_ast_parity
       oskel.json_large)
     if(TEST "${gc_stress_slow_test}")
       set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")

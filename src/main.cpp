@@ -211,7 +211,8 @@ int runPackageFile(const std::string& path, const std::vector<std::string>& scri
 void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, bool useJit) {
   // The session outlives `main`: a stored callback may run from an `atexit`
   // handler after the REPL exits, and it needs the VM that registered it.
-  oskel::ReplSession& session = *new oskel::ReplSession(scriptArgs, argv0, useJit);
+  // Static storage gives it process lifetime without leaking the object.
+  static oskel::ReplSession session(scriptArgs, argv0, useJit);
   session.greet();
 
   std::string line;
