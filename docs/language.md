@@ -4101,7 +4101,7 @@ assertEq(sqrt(81), 9.0);
 | `random(high)` | `int` in `[0, high)`. |
 | `random(low, high)` | `int` in `[low, high)`. |
 | `seed(n)` | Reseeds the generator. |
-| `randomBytes(n)` | `n` bytes from the operating system's CSPRNG, as an array of `int`s in `0..255` (see `std.crypto` in §12.10). |
+| `randomBytes(n)` | `n` bytes from the operating system's CSPRNG, as an array of `int`s in `0..255` (see `std.crypto`). |
 | `clock()` | Seconds elapsed since the process started (monotonic, for timing — not a date). |
 | `time()` | Seconds since the Unix epoch, UTC, as an `int` (the wall clock; see `std.datetime` in §12.10). |
 | `platform()` | Host OS name: `"linux"`, `"windows"`, `"macos"` or `"freestanding"`. |
