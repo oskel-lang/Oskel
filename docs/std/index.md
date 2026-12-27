@@ -128,6 +128,7 @@
 - [std.path](std.path.md) — Standard library: filesystem paths.
 - [std.rand](std.rand.md) — Standard library: randomness, sampling and distributions.
 - [std.regex](std.regex.md) — Standard library: regular expressions.
+- [std.security](std.security.md) — Standard library: secure values -- password hashes, key derivation, salts, tokens and constant-time verification.
 - [std.semver](std.semver.md) — Standard library: semantic versions (SemVer 2.0.0) and ranges.
 - [std.sql](std.sql.md) — Standard library: SQL text.
 - [std.sqlite](std.sqlite.md) — Standard library: SQLite3.

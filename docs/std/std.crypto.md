@@ -53,7 +53,7 @@ platform for nothing.
 **Raises** — when `count` is negative, above the ceiling, or not an integer, and
 when the platform has no entropy source
 
-**Since** 0.1.0
+**Since** 0.9.0
 
 **See also**
 
@@ -61,8 +61,10 @@ when the platform has no entropy source
 
 **Example**
 
+```oskl
 let key = std.crypto.bytes(32);
 print(len(key)); // 32
+```
 
 ### `hex(count: int): string`
 
@@ -80,11 +82,13 @@ header or a value pasted into a configuration file.
 
 **Raises** — when `count` is not a valid byte count, as bytes does
 
-**Since** 0.1.0
+**Since** 0.9.0
 
 **Example**
 
+```oskl
 print(len(std.crypto.hex(16))); // 32
+```
 
 ### `base64Url(count: int): string`
 
@@ -103,7 +107,7 @@ value needs no escaping. `base64Url(24)` is a 32-character token, which is
 
 **Raises** — when `count` is not a valid byte count, as bytes does
 
-**Since** 0.1.0
+**Since** 0.9.0
 
 **See also**
 
@@ -111,8 +115,10 @@ value needs no escaping. `base64Url(24)` is a 32-character token, which is
 
 **Example**
 
+```oskl
 let token = std.crypto.base64Url(24);
 print(len(token)); // 32
+```
 
 ### `intBelow(bound: int): int`
 
@@ -133,7 +139,7 @@ likely.
 
 **Raises** — when `bound` is zero or negative
 
-**Since** 0.1.0
+**Since** 0.9.0
 
 **See also**
 
@@ -141,7 +147,9 @@ likely.
 
 **Example**
 
+```oskl
 let die = std.crypto.intBelow(6) + 1; // 1..6, each equally likely
+```
 
 ### `pick(items: array): any`
 
@@ -159,7 +167,7 @@ modulo of a wider draw would do.
 
 **Raises** — when `items` is empty
 
-**Since** 0.1.0
+**Since** 0.9.0
 
 **See also**
 
@@ -167,8 +175,10 @@ modulo of a wider draw would do.
 
 **Example**
 
+```oskl
 let alphabet = ["a", "b", "c"];
 print(std.crypto.pick(alphabet));
+```
 
 ### `equalBytes(a: array, b: array): bool`
 
@@ -176,10 +186,11 @@ Compares two byte arrays without leaking where they differ.
 
 A secret-dependent early exit is what turns a comparison into a timing oracle:
 a loop that stops at the first mismatching byte tells an attacker how many
-leading bytes of a token were right. This function reads every byte of both
-arrays and folds the differences into one accumulator, so the work depends on
-the lengths alone. Arrays of different lengths are `false` immediately --
-length is not a secret.
+leading bytes of a token were right. The loop that avoids it lives in
+std.hash.constantTimeEqual, which reads every byte and folds the
+differences into one accumulator, so the work depends on the lengths alone;
+this entry point puts it beside the values it is meant for. Arrays of
+different lengths are `false` immediately -- length is not a secret.
 
 **Parameters**
 
@@ -188,14 +199,16 @@ length is not a secret.
 
 **Returns** — true when both hold the same bytes in the same order
 
-**Since** 0.1.0
+**Since** 0.9.0
 
 **See also**
 
-- bytes
+- bytes, constantTimeEqual
 
 **Example**
 
+```oskl
 print(std.crypto.equalBytes([1, 2], [1, 2])); // true
 print(std.crypto.equalBytes([1, 2], [1, 3])); // false
+```
 

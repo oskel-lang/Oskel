@@ -6078,7 +6078,7 @@ if(BUILD_TESTING)
       ir_emitter_runtime ir_emitter_registers
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
-      native_build_random_bytes native_build_crypto
+      native_build_random_bytes native_build_crypto native_build_security
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -8400,7 +8400,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype crypto database glob hash http image ini log net rand random_bytes regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype crypto database glob hash http image ini log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
