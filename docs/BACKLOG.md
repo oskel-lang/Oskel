@@ -126,11 +126,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
-30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d) closes one or more
-    x86-64 Linux objects (and System V/GNU `ar` archives) into a dynamic ELF,
-    and `-r` combines them into a new `ET_REL`. It loads `.text*`, `.rodata*`,
-    `.data*`, `.bss*`, `.init_array`, `.fini_array`, `.tdata` and `.tbss` and
-    supports `R_X86_64_64/32/32S/PLT32/PC32/GOTPCREL*` and
+30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d/10.2e) closes one
+    or more x86-64 Linux objects (and System V/GNU `ar` archives) into a dynamic
+    ELF, and `-r` combines them into a new `ET_REL`. It loads `.text*`,
+    `.rodata*`, `.data*`, `.bss*`, `.init_array`, `.fini_array`, `.tdata`,
+    `.tbss`, `.eh_frame` and `.gcc_except_table*` and supports
+    `R_X86_64_64/32/32S/PLT32/PC32/GOTPCREL*` and
     `R_X86_64_TPOFF32/TPOFF64`. A C++ object links: the two arrays travel with
     `DT_INIT_ARRAY`/`DT_FINI_ARRAY` (and their `SZ` tags) through both the
     executable and the `-r` link, an undefined data symbol
@@ -140,23 +141,36 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the reference form is -- and a `__thread` variable's block is described by
     `PT_TLS`: every `.tdata` then every `.tbss`, with the offsets written into
     the `%fs:` displacements and carried unchanged through `-r`.
+    A C++ **exception** works end to end (PHASE 10.2e): `.eh_frame` is loaded
+    into the read-only segment, the linker reads it back once the patches have
+    made the encoded addresses final and generates `.eh_frame_hdr` (version 1,
+    `pcrel|sdata4` frame pointer, `udata4` count, and the `datarel|sdata4`
+    `(initial location, FDE)` table `_Unwind_Find_FDE` binary-searches), and
+    `PT_GNU_EH_FRAME` names it; `.gcc_except_table*` travels with `.rodata`, so
+    the LSDA pointers and their relocations survive; `-r` keeps `.eh_frame` and
+    `.rela.eh_frame` so a second link can still index the frames. A symbol name
+    is resolved against the **closure** of the libraries the image will load
+    (`DT_NEEDED`, transitively), which is what makes `-lstdc++` supply
+    `__gxx_personality_v0` while `libgcc_s` supplies the unwinder without a
+    second `--link-lib`; only the directly named libraries become `DT_NEEDED`.
+    `--link-lib` also accepts the versioned runtime file (`libstdc++.so.6`),
+    because a C++ toolchain keeps the `libstdc++.so` dev symlink in its own
+    private directory.
     Remaining gaps, and what unblocks each. Only the **local-exec** TLS model is
     expressible, so an object built `-fPIC` (general-dynamic, an
     `__tls_get_addr` call through `TLSGD`/`GOTTPOFF`) and an absolute reference
     to a thread-local symbol are refused by name; the dynamic model needs
     `DT_TLSDESC`/`__tls_get_addr` in the image and a `-fPIC` build of the
-    program. `.gcc_except_table` is only useful together with `-fexceptions`,
-    which needs `.eh_frame` loaded, a generated `.eh_frame_hdr` named by
-    `PT_GNU_EH_FRAME` (`ld` builds the binary-search table from the FDE list)
-    and the personality routine from `--link-lib stdc++`; the image has no
-    unwind path today. `.eh_frame`/`.note.*`/`.comment` are ignored
-    (not loaded); a symbol defined there is reported by name. Thin archives are
-    rejected; only regular System V/GNU `ar` archives are read.
+    program. Only the compact 32-bit DWARF form and the pointer encodings a
+    `-fno-pie` object uses are read: 64-bit DWARF, an indirect pointer and a
+    `textrel`/`funcrel`/`aligned` encoding are refused by name rather than
+    guessed. `.note.*`/`.comment` are ignored (not loaded); a symbol defined
+    there is reported by name. Thin archives are rejected; only regular System
+    V/GNU `ar` archives are read.
     The macOS Mach-O / Windows PE containers are PHASE 10.3. The image is
     non-PIE (fixed `0x400000`), so PIE/ASLR is later work. The hash is SysV
-    `.hash`, not `.gnu.hash` (glibc accepts both). `--link-lib` needs the dev
-    symlink (`libSDL3.so`) at link time to read the SONAME, while the binary
-    records the SONAME (`libSDL3.so.0`).
+    `.hash`, not `.gnu.hash` (glibc accepts both). `--link-lib` reads the
+    SONAME of what it loads and the binary records it (`libSDL3.so.0`).
     The Windows own linker (PHASE 10.3a) closes COFF objects into a PE32+
     image with a dynamic import table (`kernel32.dll`/`ucrtbase.dll`) and a
     generated `_start`. The `-r` COFF link (PHASE 10.3b.1), MSVC `.lib`
