@@ -216,6 +216,11 @@ endif()
 # Testing aid: run the cycle collector at every safe point instead of only when
 # enough objects were allocated. Slow; meant for sanitizer runs.
 option(OSKEL_GC_STRESS "Collect cycles at every safe point (testing only)" OFF)
+
+# The browser demo (`hosts/wasm`) runs the engine itself, so the page can offer
+# a REPL without an install. It is an Emscripten tree: `emcmake cmake
+# -DOSKEL_WEB_REPL=ON` builds the module and nothing else.
+option(OSKEL_WEB_REPL "Build the engine as a WebAssembly REPL (Emscripten only)" OFF)
 if(OSKEL_GC_STRESS)
   add_compile_definitions(OSKEL_GC_STRESS)
 endif()
@@ -267,6 +272,55 @@ if(OSKEL_STRAY_SOURCES)
   endforeach()
   message(FATAL_ERROR
     "every source under src/ must be classified by its directory")
+endif()
+
+# --------------------------------------------------------------------------- web REPL
+# The browser demo (`hosts/wasm`) runs the engine itself, so a visitor can type
+# Oskel without installing anything: the compiler and the VM become a
+# WebAssembly module and the page only forwards lines to the session.
+#
+# The AOT backend is not part of this target. Its emitters are x86-64 and its
+# freestanding prelude is inline asm, and a page has neither a linker nor a
+# host C library. `src/frontend/native/method_table.cpp` stays because the VM
+# shares a class's method table through it. The branch returns before the
+# libraries, the tools and the suite: none of them exists in an Emscripten
+# tree.
+if(EMSCRIPTEN)
+  if(NOT OSKEL_WEB_REPL)
+    message(FATAL_ERROR
+      "an Emscripten build needs -DOSKEL_WEB_REPL=ON; the web REPL is the only "
+      "target such a tree builds")
+  endif()
+
+  set(OSKEL_WEB_FRONTEND_SOURCES ${OSKEL_FRONTEND_SOURCES})
+  list(FILTER OSKEL_WEB_FRONTEND_SOURCES EXCLUDE REGEX "/native/")
+  list(FILTER OSKEL_WEB_FRONTEND_SOURCES EXCLUDE REGEX "/cli_emit\\.cpp$")
+  list(APPEND OSKEL_WEB_FRONTEND_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/native/method_table.cpp")
+
+  add_executable(oskel-wasm
+    ${OSKEL_CORE_SOURCES}
+    ${OSKEL_WEB_FRONTEND_SOURCES}
+    ${OSKEL_RUNTIME_SOURCES})
+  target_include_directories(oskel-wasm PRIVATE src include)
+  # The compiler signals a rejected entry with a C++ exception, and Emscripten
+  # compiles those out by default; without this every `let` abort(0)s the page.
+  target_compile_options(oskel-wasm PRIVATE ${OSKEL_WARNINGS} -fwasm-exceptions)
+  target_link_options(oskel-wasm PRIVATE
+    -fwasm-exceptions
+    -sMODULARIZE=1
+    -sEXPORT_ES6=1
+    -sEXPORT_NAME=createOskelRepl
+    -sENVIRONMENT=web,node
+    -sALLOW_MEMORY_GROWTH=1
+    -sSTACK_SIZE=8388608
+    -sFILESYSTEM=1
+    -sEXIT_RUNTIME=0
+    -sEXPORTED_FUNCTIONS=_oskel_repl_start,_oskel_repl_feed,_oskel_repl_continuation,_malloc,_free
+    -sEXPORTED_RUNTIME_METHODS=ccall,cwrap
+    "--preload-file=${CMAKE_CURRENT_SOURCE_DIR}/std@/std")
+  set_target_properties(oskel-wasm PROPERTIES OUTPUT_NAME "oskel_repl")
+  return()
 endif()
 
 # --------------------------------------------------------------------------- library
@@ -2486,7 +2540,10 @@ if(BUILD_TESTING)
   # a harness that collected the files both sides happen to agree on would be a
   # tautology -- and it never shrinks: the slice ported today covers expression
   # statements, and the constructs it cannot parse are refused by name instead
-  # of approximated.
+  # of approximated. It dumps the corpus twice per file -- once per parser, one
+  # of them the interpreted self-hosted one -- so it carries `ast_dump`'s two
+  # labels and its timeout: the GC-stress job collects per safe point and this
+  # gate timed out at 1500 s the first day it ran there.
   add_test(NAME selfhost_ast_parity
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2495,6 +2552,8 @@ if(BUILD_TESTING)
       "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-ast"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_parity.cmake")
+  set_tests_properties(selfhost_ast_parity PROPERTIES LABELS "asan-slow;gc-stress-slow"
+    TIMEOUT 900)
 
   # --- The self-hosted parser's own suite ---
   # `compiler/tests/parser.oskl` names each rule the parity list only implies:
@@ -3056,6 +3115,18 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `std.security` is the layer over that module and PBKDF2 is pure Oskel, so
+    # this fixture drives the arm64 lowering of the whole hashing surface the
+    # two share rather than the one builtin.
+    add_test(NAME oskel.build_arm64_linux_security
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_security"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_security.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     add_test(NAME oskel.build_arm64_linux_input
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
@@ -3121,6 +3192,14 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_arm64_crypto"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_security
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_security"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_security.oskl"
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
@@ -6187,6 +6266,7 @@ if(BUILD_TESTING)
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_security
+      native_build_dead_builtin_calls
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the

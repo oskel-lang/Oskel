@@ -9086,8 +9086,14 @@ void ProgramImage::emitPreludeAndRuntime() {
   extras.gcStateSlot = gcStateSlot;
   extras.channelTableSlot = channelTableSlot;
   for (const Bytecode* p : protos) {
-    if (reachable.count(p) == 0) continue;
-    extras.usedMethods.insert(p->usedMethods.begin(), p->usedMethods.end());
+    // A builtin's *body* is emitted only when `usedBuiltins` names it, while
+    // the name is seeded as a global from a read in any proto -- and an
+    // unreachable proto is emitted as a nil-returning stub, so its own read
+    // never reaches the image. Scanning only the reachable protos therefore
+    // left a seeded slot whose label was never bound, and the build died with
+    // "codegen: finalize with unbound label references" for a program that
+    // named `pow` or `randomBytes` in a function nothing called: exactly the
+    // shape a module with an unused helper produces.
     for (const Instruction& ins : p->code) {
       if (ins.op == OpCode::POW) extras.needsPow = true;
       if (ins.op != OpCode::GETGLOBAL || ins.b < 0 ||
@@ -9099,6 +9105,8 @@ void ProgramImage::emitPreludeAndRuntime() {
         extras.usedBuiltins.insert(name.asStr());
       }
     }
+    if (reachable.count(p) == 0) continue;
+    extras.usedMethods.insert(p->usedMethods.begin(), p->usedMethods.end());
   }
 
   std::vector<std::uint8_t> traceRangeBytes;

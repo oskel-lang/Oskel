@@ -5718,7 +5718,8 @@ lowercase text, so a value composes with maps, JSON and the file system.
 
 | Function | Description |
 | --- | --- |
-| `v4()` | A random (version 4) UUID. The stream follows `seed(n)`. |
+| `v4()` | A random (version 4) UUID from the operating system's CSPRNG. Unpredictable, and it does not follow `seed(n)`. |
+| `v4FromBytes(bytes)` | A version 4 UUID from sixteen bytes the caller supplies (a fixed text for a test, a database row). |
 | `v5(namespace, name)` | A deterministic (version 5) UUID: SHA-1 of the namespace bytes and the name bytes. |
 | `parse(text)` / `tryParse(text)` / `isValid(text)` | The 16 bytes, the `{ok, value, error}` form, or the check. |
 | `format(bytes)` | The canonical text of 16 bytes. |
@@ -5736,9 +5737,18 @@ namespaces.
 import std.uuid.*;
 
 print(v5(NAMESPACE_DNS, "python.org")); // 886313e1-3b8a-5372-9b90-0c9aee199e5d
-seed(42);
-print(v4()); // the same value on the VM, `oskel build` and WebAssembly
+print(v4()); // a fresh identifier; no `seed()` can predict or repeat it
+print(v4FromBytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]));
+// 00010203-0405-4607-8809-0a0b0c0d0e0f
 ```
+
+`v4` takes its sixteen bytes from `randomBytes`, the same source `std.crypto`
+uses, because a UUID is a capability as often as it is a name: a session id, a
+password-reset link and an idempotency key are all v4 UUIDs in real programs,
+and a stream that `seed(n)` reproduces is a stream anyone who learns the seed
+reproduces with it. When the value has to be reproducible, use `v5` (from a
+name) or `v4FromBytes` (from bytes you already have) -- both are deterministic
+and both are what a fixture pins.
 
 `v3` (MD5) and `v1` (time and MAC address) are not provided. The module is
 plain Oskel over arrays, strings and integer arithmetic.

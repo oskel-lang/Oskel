@@ -448,6 +448,36 @@ run(SUITE, () => {
     "'x => expr' or '(a, b) => expr', found '('", failure("fn (x) { }\n").message);
   });
 
+  test("an import prints its path, its binding mode and what it introduced", () => {
+    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Qualified\talias=\tnames=",
+    lineAt("import std.math;\n", "-.stmt.0"));
+    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Qualified\talias=m" +
+    "\tnames=", lineAt("import std.math as m;\n", "-.stmt.0"));
+    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Wildcard\talias=" +
+    "\tnames=", lineAt("import std.math.*;\n", "-.stmt.0"));
+    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Selective\talias=" +
+    "\tnames=sqrt,pow", lineAt("import { sqrt, pow } from std.math;\n", "-.stmt.0"));
+  });
+
+  test("an import is top level only and its doc comment travels with it", () => {
+    assertEqual("'import' is only allowed at the top level of a module",
+    failure("fn f() { import std.math; }\n").message);
+    let text = "/// Mod doc\nimport std.math;\n";
+    assertEqual("-.stmt.0\tImportStmt\tat=2:1\tmodule=std.math\tmode=Qualified\talias=" +
+    "\tnames=\tdoc=Mod doc\tdocAt=1:1", lineAt(text, "-.stmt.0"));
+  });
+
+  test("'from' is a separator, not a name the import may introduce", () => {
+    assertEqual("'from' cannot be used as an imported name, found 'from'",
+    failure("import { from } from std.math;\n").message);
+    assertEqual("'from' is a keyword and cannot name a module; rename the module or import " +
+    "it under another name", failure("import from;\n").message);
+    assertEqual("'from' is a keyword and cannot be a module path segment",
+    failure("import std.from;\n").message);
+    assertEqual("expected 'from' after the imported names, found 'std'",
+    failure("import { sqrt } std.math;\n").message);
+  });
+
   test("'case' outside a switch is reported without the found-tail", () => {
     assertEqual("'case' is only allowed inside a 'switch'", failure("case 1:\n").message);
   });

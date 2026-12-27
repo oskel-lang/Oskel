@@ -13,10 +13,15 @@ canonical form in either case, the 32-digit form without hyphens, a value in
 braces and the `urn:uuid:` form, and always returns the 16 bytes; `format`
 goes back to the canonical lowercase text.
 
-`v4` is random and needs `random`/`seed`; `v5` is deterministic and is the
-SHA-1 of the namespace bytes followed by the name bytes, so both engines
-agree after the same `seed(n)` and on the same input. `v3` (MD5) and `v1`
-(time and MAC address) are not provided.
+`v4` draws its sixteen bytes from the operating system's CSPRNG
+(`randomBytes`), so the identifier is unpredictable and does **not** follow
+`seed(n)`: a seeded stream is reproducible by anyone who knows the seed, and
+a UUID serves as a capability at least as often as it serves as a name.
+`v4FromBytes` builds a version 4 UUID from sixteen bytes the caller already
+has, which is what a fixture needs to pin a fixed text, and `v5` is the
+deterministic form by design -- the SHA-1 of the namespace bytes followed by
+the name bytes -- so reach for it when the value must be reproducible from its
+input. `v3` (MD5) and `v1` (time and MAC address) are not provided.
 
 The module is plain Oskel over the portable primitive surface, so it behaves
 identically on the development VM, under `oskel build` and on WebAssembly.
@@ -65,7 +70,17 @@ Returns `-1`, `0` or `1` for the byte order of two UUIDs.
 
 ### `v4(): string`
 
-Generates a random (version 4) UUID.
+Generates a random (version 4) UUID from the operating system's CSPRNG.
+
+### `v4FromBytes(bytes: array): string`
+
+Builds a version 4 UUID from sixteen bytes of the caller's choosing.
+
+Use it when the bytes come from somewhere else -- a database row, a protocol
+that hands over sixteen raw bytes, a fixture that needs a fixed text -- and
+`v4` when a fresh unpredictable identifier is what is wanted. The version and
+variant bits are set, so the result is a valid v4 UUID whatever the input
+holds.
 
 ### `v5(namespace: any, name: any): string`
 

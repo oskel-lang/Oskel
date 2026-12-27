@@ -57,6 +57,10 @@ may change between minor versions.
   `chr(...)` concatenation (`"\U0001F468"` is 👨). It is lexer-only: the
   bytecode already carried UTF-8. The escape rejects a value above `U+10FFFF`
   and a lone surrogate, and `\uXXXX` keeps its four-digit form.
+- **`std.uuid.v4FromBytes(bytes)`.** Builds a version 4 UUID from sixteen bytes
+  the caller supplies, setting the version and variant bits, so a fixture or a
+  protocol that already holds the bytes gets a valid canonical text without
+  reaching for the random path. `v4()` is `v4FromBytes(randomBytes(16))`.
 
 ### Fixed
 - **A nullable return type stays tight under the formatter.** `fn f(): int? {`
@@ -64,6 +68,32 @@ may change between minor versions.
   formatter wrote `int ?` and left the ternary depth open: every following
   parameter colon in the file took spaces (`fn g(x : array)`). The `?` before a
   `{` is a type suffix now, and `tests/fmt` pins the shape.
+
+### Fixed
+- **A builtin named only in dead code no longer stops the build.** The AOT
+  backend seeded a builtin's global from a read in *any* proto and emitted its
+  body only for a read in a *reachable* one, so a `pow` or `randomBytes` call
+  inside a function nothing calls left a slot pointing at a label nothing bound
+  and the build ended with `oskelc: codegen: finalize with unbound label
+  references`. The shape is rare in one file and ordinary in a library -- it is
+  how `std.uuid`'s move to the CSPRNG broke `examples/ledger`, which imports the
+  module for `v5` alone -- and `tests/native_build_dead_builtin_calls.oskl`
+  pins it. Only programs that previously did not build change their image.
+
+### Security
+- **`std.uuid.v4()` no longer draws from `seed`-reproducible `random()`.** The
+  version 4 UUID was built from `random(0, 256)`, the `mt19937_64` stream, and
+  the documentation sold the consequence as a feature ("the stream follows
+  `seed(n)`"). A UUID is a capability as often as it is a name -- a session id,
+  a password-reset link, an idempotency key -- and the state of an MT19937 is
+  recoverable from its own output, so the identifier was predictable to anyone
+  who saw a few of them, and fully predictable when the program seeded the
+  stream. It now takes its sixteen bytes from `randomBytes`, the operating
+  system's CSPRNG, through the new `v4FromBytes`; a program that needs a
+  reproducible value uses `v5` (from a name) or `v4FromBytes` (from bytes it
+  already has), which is what the fixtures pin now. `tests/74_std_uuid.oskl`
+  seeds the stream twice and asserts the two UUIDs differ, so the regression
+  cannot come back.
 
 ## [0.8.0] - 2026-12-26
 

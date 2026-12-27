@@ -1,0 +1,38 @@
+// The REPL transcript the web module and the terminal engine must agree on.
+// `run_web_repl.cjs` feeds it to both and compares the two outputs, so a page
+// entry cannot compile, run or report differently from `oskel`.
+1 + 2
+let x = 5;
+x * 2
+_
+:vars
+fn add(a: int, b: int): int {
+  return a + b;
+}
+add(2, 3)
+class P {
+  n: int;
+  fn init(n: int) {
+    self.n = n;
+  }
+  fn twice(): int {
+    return self.n * 2;
+  }
+}
+let p = P(21);
+p.twice()
+"unterminated
+string"
+let bad = ;
+if (true) {
+  print("block");
+}
+import std.math;
+floor(3.7)
+import std.collections;
+collections.sum([1, 2, 3])
+:help
+:vars
+:clear
+:vars
+:quit

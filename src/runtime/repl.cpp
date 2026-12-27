@@ -32,7 +32,7 @@ void printReplHelp() {
                "  :vars            list global variables\n";
 }
 
-} // namespace
+}  // namespace
 
 // The compile-time state a REPL entry inherits from the entries before it: the
 // interfaces the session has discovered plus the compiler's struct, class and
@@ -54,8 +54,10 @@ struct ReplSession::Impl {
   std::string buffer;
 
   Impl(std::vector<std::string> args, std::string program, bool useJit)
-      : vm(std::make_unique<VM>()), resolver(resolverFor("<repl>", program)),
-        scanners(makeModuleScanners(resolver)), argv0(std::move(program)),
+      : vm(std::make_unique<VM>()),
+        resolver(resolverFor("<repl>", program)),
+        scanners(makeModuleScanners(resolver)),
+        argv0(std::move(program)),
         scriptArgs(std::move(args)) {
     vm->sourceName = "<repl>";
     vm->scriptArgs = scriptArgs;
@@ -336,4 +338,4 @@ bool ReplSession::continuation() const { return !impl_->buffer.empty(); }
 
 VM& ReplSession::vm() { return *impl_->vm; }
 
-} // namespace oskel
+}  // namespace oskel

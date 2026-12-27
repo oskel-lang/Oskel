@@ -58,6 +58,16 @@ bool ModuleResolver::resolve(const std::string& path, std::string& file,
   std::string relative = modulePathToFile(path);
 
   if (isReservedStd(path)) {
+#if defined(__EMSCRIPTEN__)
+    // `std.thread` builds a `Mutex` while it loads, and this host has no
+    // threads: the load would raise halfway and leave the session's module
+    // tables inconsistent. Refuse the import and name the reason.
+    if (path == "std.thread") {
+      message =
+          "module 'std.thread' is unavailable in the browser: the WebAssembly host runs one thread";
+      return false;
+    }
+#endif
     std::string rest = path == "std" ? std::string() : path.substr(4);
     if (!rest.empty() && !stdlibDir_.empty()) {
       std::string relative = modulePathToFile(rest);
@@ -170,6 +180,13 @@ std::string standardLibraryDir(const std::string& argv0) {
   };
 
   if (hasStd("std")) return "std";
+
+#if defined(__EMSCRIPTEN__)
+  // The browser module carries the standard library in its virtual file system
+  // (CMake `--preload-file std@/std`); there is no working directory to walk
+  // from.
+  if (hasStd("/std")) return "/std";
+#endif
 
   std::string dir = directoryOf(executablePath(argv0));
   for (int depth = 0; depth < 4; ++depth) {

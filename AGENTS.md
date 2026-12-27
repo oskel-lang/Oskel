@@ -136,6 +136,14 @@ what is not true rather than reporting it as a caveat:
   number**, never `github.ref`: on a `closed` event the ref names the base
   branch, and a ref-keyed group made every merge cancel the `main` build
   instead of its own.
+- **A pull request whose base is not `main` gets no CI at all.** Both
+  workflows filter on `pull_request.branches: ["main"]`, which matches the
+  *base*, and the trigger list is `opened, synchronize, reopened, closed` --
+  `edited` is not in it. A stacked pull request therefore shows no checks until
+  it is retargeted, and retargeting alone starts nothing: push a commit or
+  reopen the pull request. That silence is indistinguishable from a queued run
+  in the PR page, so check `GET /actions/runs?branch=<head>` before believing a
+  stack is verified.
 - The `cmake-multi-platform.yml` matrix is `os` × `c_compiler` with
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
@@ -2977,6 +2985,51 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   table. Removing the comparisons needs a second analysis, not a bigger
   `kEntries`.
 
+## The browser REPL (`hosts/wasm`)
+
+- **The page runs the engine, not a reimplementation.** `src/runtime/repl.cpp`
+  is the one interactive session (the terminal's `main.cpp` drives it too), and
+  an Emscripten build of the whole engine exposes it through
+  `src/runtime/web_repl.cpp`: `oskel_repl_start()`, `oskel_repl_feed(line)`
+  (`0` ready, `1` open, `2` exit) and `oskel_repl_continuation()`. The page owns
+  the prompt; the session prints on `std::cout`/`std::cerr`, which the module
+  routes to `Module.print`/`printErr`. Never format the same text twice in JS.
+- Build with `emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+  -DOSKEL_WEB_REPL=ON`; the output is `oskel_repl.js` (ES module factory
+  `createOskelRepl`), `oskel_repl.wasm` and `oskel_repl.data`. The `.data` is
+  `--preload-file std@/std`, and `standardLibraryDir` has an `__EMSCRIPTEN__`
+  branch that answers `/std` because the module has no working directory to
+  walk from.
+- **`-fwasm-exceptions` is required.** The compiler reports a rejected entry by
+  throwing `CompileError`, Emscripten compiles C++ exceptions out by default,
+  and the module then `abort()`s on the first `let` instead of printing the
+  caret diagnostic.
+- **The target is not the AOT backend.** `EMSCRIPTEN` returns before the
+  libraries, the tools and the suite, and its source list drops
+  `src/frontend/native/` (x86-64 emitters and inline asm) and
+  `src/frontend/cli_emit.cpp` (the linker and containers). It keeps
+  `src/frontend/native/method_table.cpp`, which the VM shares a class's method
+  table through. The build has no `main`: `src/main.cpp` is not in any glob.
+- **Three hosts capabilities are refused, each where it fails, never by
+  aborting.** A browser has no pthreads, so constructing a `std::thread` aborts
+  the module: `registerBuiltins` registers the thirteen `std.thread` entry
+  points as natives that raise, and `ModuleResolver::resolve` refuses
+  `import std.thread` outright. It has no C library: `compileExternBlock` fails
+  the compile with `extern "C" is unavailable in the browser ...`, because a
+  module that raised while binding its C symbols left every later `import`
+  reporting an undefined `$module$...` (the namespace table is written after the
+  bindings). It has no file system: `:load` reports the missing file and only
+  `/std` imports resolve.
+- `host_platform.cpp` answers `web` under `__EMSCRIPTEN__`, so `platform()`
+  names the host instead of `unknown`. `secureRandom` fills from
+  `crypto.getRandomValues` through `EM_JS` (`libc` has no `getrandom(2)`).
+  The JIT is x86-64 code and is disabled; the session says so once.
+- `tests/run_web_repl.cjs` runs the native REPL and the module over
+  `tests/repl/session.input` and diffs stdout and stderr (the terminal prompt is
+  stripped). The CI job `web-repl` in `cmake-multi-platform.yml` builds both and
+  runs it; a native `ctest` cannot, because the module is not part of that tree.
+  The design note is `docs/web-repl.md`.
+
 ## Safe memory (`std/mem.oskl`, PHASE 14)
 
 - `std.mem` is a **library layer**, not a language type: `Buffer` owns a
@@ -3992,6 +4045,20 @@ What still couples the three trees, and what that costs:
   into `nil`; `tests/build_binary.cmake` feeds the same `OSKEL_STDIN` file to
   the VM and the image, and `native_build_input` is out of the VM glob because
   the glob would block on a terminal.
+- **A builtin whose slot is seeded must have its body emitted.**
+  `extras.usedBuiltins` is what makes `runtime.cpp` emit a gated body, and it
+  used to be collected from the reachable protos only, while the slot comes
+  from a read in *any* proto and an unreachable proto compiles to a
+  nil-returning stub. The mismatch is not a size trade, it is a build failure
+  with no useful text -- `oskelc: codegen: finalize with unbound label
+  references`, naming neither the builtin nor the function -- and it appears
+  the moment a module gains an unused helper that reads `pow`, `randomBytes` or
+  any other gated name (`std.uuid.v4` did, and `examples/ledger`, which imports
+  the module for `v5`, stopped building). The scan now visits every proto; the
+  `reachable` filter stays for `usedMethods`, whose gate is not a label.
+  `tests/native_build_dead_builtin_calls.oskl` fails on the previous lowering
+  and passes now, so plant it back and watch it die before trusting a change to
+  that loop.
 - **A native never owns its argument vector.** The VM keeps one vector per
   native call depth (`VM::nativeArgsSlot`, a `std::deque` so a deeper call never
   moves the slot a live one is reading), `CALL` refills it and `callNativeAt`

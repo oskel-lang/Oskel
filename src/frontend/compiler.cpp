@@ -5014,6 +5014,16 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
 // `bc_.externs` for the engine to resolve, and then follows the `native fn`
 // path so the call site is type-checked and the binding is emitted.
 void Compiler::compileExternBlock(const ExternBlockStmt& block, int line, int col) {
+#if defined(__EMSCRIPTEN__)
+  // A WebAssembly module has no C library: `dlsym` answers nothing, so the first
+  // declaration would fail while the module loads -- after its imports were
+  // compiled but before their tables were all written, which left every later
+  // `import` reporting an undefined `$module$...`. Refuse the construct and name
+  // the reason instead, and the session keeps importing.
+  (void)block;
+  fail("extern \"C\" is unavailable in the browser: the WebAssembly host has no C library", line,
+       col);
+#else
   for (const FnDeclStmt& fn : block.decls) {
     std::vector<ffi::TypeSpec> paramTypes;
     paramTypes.reserve(fn.params.size());
@@ -5050,6 +5060,7 @@ void Compiler::compileExternBlock(const ExternBlockStmt& block, int line, int co
     bc_.externs.push_back(std::move(symbol));
     compileFnDecl(fn, line, col);
   }
+#endif
 }
 
 // The signature rule. `any` is the one spelling that keeps a value dynamic, so

@@ -1,4 +1,5 @@
-// VM/AOT/WASM parity for `std.uuid` (deterministic v5 and a seeded v4).
+// VM/AOT/WASM parity for `std.uuid` (the deterministic v5 and the
+// caller-supplied v4; the CSPRNG v4 is compared by shape, not by text).
 import std.uuid.*;
 print("nil =", nilUuid());
 print("v5 dns python =", v5(NAMESPACE_DNS, "python.org"));
@@ -14,10 +15,20 @@ print("normalize =", normalize(x.upper()));
 print("version =", version(x), "variant =", variant(x));
 print("isNil =", isNil(nilUuid()), isNil(x));
 print("compare =", compare(x, x), compare(x, nilUuid()), compare(nilUuid(), x));
-seed(42);
 let a = v4();
-print("v4 seeded =", a, version(a), variant(a), isValid(a));
-print("v4 next =", v4());
+let b = v4();
+print("v4 shape =", version(a), variant(a), isValid(a), len(a));
+print("v4 differs =", a != b);
+seed(42);
+let s1 = v4();
+seed(42);
+let s2 = v4();
+print("v4 ignores seed =", s1 != s2);
+let fixed = v4FromBytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+print("v4 fixed =", fixed, version(fixed), variant(fixed));
+print("v4 bytes kept =", parse(fixed)[0], parse(fixed)[5], parse(fixed)[15]);
+print("v4 short =", pcall(() => v4FromBytes([1, 2, 3])).ok);
+print("v4 not a byte =", pcall(() => v4FromBytes([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 256])).ok);
 print("bad =", tryParse("nope").ok, tryParse("nope").error);
 print("bad2 =", tryParse("886313e1-3b8a-5372-9b90-0c9aee199e5").ok);
 print("bad3 =", tryParse(42).ok);
