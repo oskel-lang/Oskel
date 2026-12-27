@@ -180,4 +180,4 @@ TEST(ReplSession, LoadRunsTheFileInTheSameSession) {
   std::filesystem::remove(script, ignored);
 }
 
-} // namespace
+}  // namespace
