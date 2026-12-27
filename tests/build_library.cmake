@@ -99,7 +99,8 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
   file(REMOVE "${out}")
   if("$ENV{OSKEL_CC_KIND}" STREQUAL "msvc")
     # The object carries no `.drectve` asking for the CRT, so the libraries are
-    # named explicitly, exactly like the backend's own hosted link.
+    # named explicitly, exactly like the backend's own hosted link. `advapi32`
+    # is where the runtime's CSPRNG (`SystemFunction036`) lives.
     if(cc_prepared MATCHES "\\.bat$")
       set(cc_link cmd /c call "${cc_prepared}")
     else()
@@ -108,6 +109,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     execute_process(
       COMMAND ${cc_link} /MT "/Fe${out}" ${include_args} "${OSKEL_HELPER}" "${lib_obj}"
               /link /SUBSYSTEM:CONSOLE libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib
+              advapi32.lib
       RESULT_VARIABLE cc_exit
       OUTPUT_VARIABLE cc_out
       ERROR_VARIABLE cc_err
@@ -116,7 +118,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     # A POSIX-dialect Windows compiler (the mingw cross build): the same command
     # line the hosted link uses.
     execute_process(
-      COMMAND ${cc_prepared} -o "${out}" ${include_args} "${OSKEL_HELPER}" "${lib_obj}" -lm
+      COMMAND ${cc_prepared} -o "${out}" ${include_args} "${OSKEL_HELPER}" "${lib_obj}" -lm -ladvapi32
       RESULT_VARIABLE cc_exit
       OUTPUT_VARIABLE cc_out
       ERROR_VARIABLE cc_err

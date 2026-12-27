@@ -73,6 +73,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     execute_process(
       COMMAND ${cc_link} /MT "/Fe${out}" "${OSKEL_HELPER}" "${dir}/expfn.lib"
               /link /SUBSYSTEM:CONSOLE libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib
+              advapi32.lib
       RESULT_VARIABLE cc_exit
       OUTPUT_VARIABLE cc_out
       ERROR_VARIABLE cc_err
@@ -81,7 +82,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     # A POSIX-dialect Windows compiler (the mingw cross build). The DLL sits
     # beside the executable, which is where Windows looks first.
     execute_process(
-      COMMAND "${cc_prepared}" -o "${out}" "${OSKEL_HELPER}" -L${dir} -lexpfn -lm
+      COMMAND "${cc_prepared}" -o "${out}" "${OSKEL_HELPER}" -L${dir} -lexpfn -lm -ladvapi32
       RESULT_VARIABLE cc_exit
       OUTPUT_VARIABLE cc_out
       ERROR_VARIABLE cc_err
