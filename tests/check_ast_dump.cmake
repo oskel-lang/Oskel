@@ -36,16 +36,44 @@ endif()
 
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
-# The whole corpus in one process: the AST dump is C++, so it costs about a
-# second, and a batch keeps the run to one command line on every platform.
-execute_process(
-  COMMAND "${OSKELC_EXE}" --dump-ast ${corpus}
-  OUTPUT_FILE "${WORK_DIR}/corpus.dump"
-  ERROR_VARIABLE dump_errors
-  RESULT_VARIABLE dump_status)
-if(NOT dump_status EQUAL 0 AND NOT dump_status EQUAL 65)
-  message(FATAL_ERROR "check_ast_dump: --dump-ast exited ${dump_status}\n${dump_errors}")
-endif()
+# The corpus travels in batches, and the parts are concatenated. Windows caps a
+# process command line at 32767 characters and the corpus is past it, so one
+# `--dump-ast` over every file failed there with "name too long" while every
+# other platform was green. A batch is a slice of the same sorted list, so the
+# concatenation is the bytes one process writes for the same files in the same
+# order -- 256 files, about 18 KB of command line, under half of that cap.
+set(batch_size 256)
+# `file(APPEND)` does not truncate, and the parts are the whole dump: a second
+# run would otherwise concatenate onto the first one's output and every check
+# below would read two copies of the corpus.
+file(WRITE "${WORK_DIR}/corpus.dump" "")
+set(batch_from 0)
+set(batch_index 0)
+set(dump_status 0)
+while(batch_from LESS corpus_size)
+  math(EXPR remaining "${corpus_size} - ${batch_from}")
+  if(remaining GREATER batch_size)
+    set(batch_count ${batch_size})
+  else()
+    set(batch_count ${remaining})
+  endif()
+  list(SUBLIST corpus ${batch_from} ${batch_count} batch)
+  execute_process(
+    COMMAND "${OSKELC_EXE}" --dump-ast ${batch}
+    OUTPUT_FILE "${WORK_DIR}/corpus-${batch_index}.dump"
+    ERROR_VARIABLE batch_errors
+    RESULT_VARIABLE batch_status)
+  if(NOT batch_status EQUAL 0 AND NOT batch_status EQUAL 65)
+    message(FATAL_ERROR "check_ast_dump: --dump-ast exited ${batch_status}\n${batch_errors}")
+  endif()
+  if(batch_status EQUAL 65)
+    set(dump_status 65)
+  endif()
+  file(READ "${WORK_DIR}/corpus-${batch_index}.dump" batch_dump)
+  file(APPEND "${WORK_DIR}/corpus.dump" "${batch_dump}")
+  math(EXPR batch_from "${batch_from} + ${batch_count}")
+  math(EXPR batch_index "${batch_index} + 1")
+endwhile()
 
 file(READ "${WORK_DIR}/corpus.dump" dump)
 string(LENGTH "${dump}" dump_size)

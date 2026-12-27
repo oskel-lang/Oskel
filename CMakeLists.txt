@@ -2468,7 +2468,8 @@ if(BUILD_TESTING)
   # `.oskl` file in the tree dumps, a file that does not parse carries one error
   # record and exit 65, no block holds a hole (the defect that emptied
   # interface defaults), and two runs of the same input are byte-identical.
-  # It reads the whole corpus in one process, so the two jobs that build a
+  # It reads the whole corpus in batches -- Windows caps a command line at
+  # 32767 characters and the corpus is past it -- so the two jobs that build a
   # Debug VM skip it through the labels; the Release matrix is the gate.
   add_test(NAME ast_dump
     COMMAND ${CMAKE_COMMAND}
@@ -2495,6 +2496,12 @@ if(BUILD_TESTING)
       "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-ast"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_parity.cmake")
+  # Two seconds in a Release build and past the 1500-second CTest timeout in the
+  # GC-stress job, which runs the self-hosted parser over the whole list with a
+  # collection at every safe point -- the same shape the lexer-parity slices
+  # carry the label for. Both jobs that build a Debug VM skip it; the Release
+  # matrix on three platforms is the gate.
+  set_tests_properties(selfhost_ast_parity PROPERTIES LABELS "gc-stress-slow")
 
   # --- The self-hosted parser's own suite ---
   # `compiler/tests/parser.oskl` names each rule the parity list only implies:
