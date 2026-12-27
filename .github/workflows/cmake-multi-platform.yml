@@ -385,7 +385,8 @@ jobs:
 
       - name: Build the WebAssembly REPL
         run: |
-          emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSKEL_WEB_REPL=ON
+          emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOSKEL_WERROR=ON -DOSKEL_WEB_REPL=ON
           cmake --build build-web -j"$(nproc)"
 
       # The module is the engine, so the two must answer a transcript line for

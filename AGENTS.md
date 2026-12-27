@@ -136,6 +136,14 @@ what is not true rather than reporting it as a caveat:
   number**, never `github.ref`: on a `closed` event the ref names the base
   branch, and a ref-keyed group made every merge cancel the `main` build
   instead of its own.
+- **A pull request whose base is not `main` gets no CI at all.** Both
+  workflows filter on `pull_request.branches: ["main"]`, which matches the
+  *base*, and the trigger list is `opened, synchronize, reopened, closed` --
+  `edited` is not in it. A stacked pull request therefore shows no checks until
+  it is retargeted, and retargeting alone starts nothing: push a commit or
+  reopen the pull request. That silence is indistinguishable from a queued run
+  in the PR page, so check `GET /actions/runs?branch=<head>` before believing a
+  stack is verified.
 - The `cmake-multi-platform.yml` matrix is `os` × `c_compiler` with
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
