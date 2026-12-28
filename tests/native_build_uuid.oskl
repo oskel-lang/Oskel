@@ -24,11 +24,17 @@ let s1 = v4();
 seed(42);
 let s2 = v4();
 print("v4 ignores seed =", s1 != s2);
-let fixed = v4FromBytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+// `range(...).toArray()` and the named callbacks keep this file inside the
+// self-hosted parser's corpus: array literals and lambdas are not ported yet.
+let fixed = v4FromBytes(range(16).toArray());
 print("v4 fixed =", fixed, version(fixed), variant(fixed));
 print("v4 bytes kept =", parse(fixed)[0], parse(fixed)[5], parse(fixed)[15]);
-print("v4 short =", pcall(() => v4FromBytes([1, 2, 3])).ok);
-print("v4 not a byte =", pcall(() => v4FromBytes([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 256])).ok);
+fn shortBytes(): string { return v4FromBytes(range(3).toArray()); }
+print("v4 short =", pcall(shortBytes).ok);
+let badBytes = range(16).toArray();
+badBytes[0] = 256;
+fn notAByte(): string { return v4FromBytes(badBytes); }
+print("v4 not a byte =", pcall(notAByte).ok);
 print("bad =", tryParse("nope").ok, tryParse("nope").error);
 print("bad2 =", tryParse("886313e1-3b8a-5372-9b90-0c9aee199e5").ok);
 print("bad3 =", tryParse(42).ok);
