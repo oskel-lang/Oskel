@@ -29,7 +29,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 9 | 1 | 58 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
-| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
+| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 5 | 2 | 8 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 0 | 2 | 6 | 2 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
-| | **Total** | **0** | **9** | **30** | **15** | **235** | **54** |
+| | **Total** | **0** | **9** | **31** | **15** | **235** | **55** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1932,6 +1932,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 9. **[P3]** `PtrObj::released` is not reset if a handle is reused; impossible
    today (the `PtrObj` is freed), but assert it.
+
+10. **[P2]** An 8-byte hosted `Value` (NaN boxing) was analysed and rejected.
+    `int` is `int64` end to end, so one 64-bit word cannot carry both the value
+    and a tag (a quiet NaN leaves 51 payload bits); the two escapes are 51-bit
+    integers, which break the `intToPtr`/`ptrToInt` address round trip, or
+    heap-boxed wide integers, which cost the JIT its integer fast path (`arith`
+    14.4 ms with the JIT against 2428 ms without it, and the JIT has no side
+    exit). It stays here as the record of the decision and of what reopens it:
+    a deoptimization path in the JIT or a language decision to box wide
+    integers, with the `memory` row (5-11% of a 33.2 MiB peak) as the number
+    the change has to beat. The reasoning is in `docs/architecture.md` §3.2.
 
 ---
 

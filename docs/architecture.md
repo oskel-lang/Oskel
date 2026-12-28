@@ -317,6 +317,55 @@ destructor, so the object has no vtable and a `Ref<T>` released through the
 base type still runs the derived cleanup. Destruction drains an explicit
 pending list, so tearing down a deep structure costs constant C++ stack.
 
+**Why not an 8-byte, NaN-boxed value.** Packing a value into one 64-bit word is
+the obvious size to ask for, and LuaJIT, JavaScriptCore and SpiderMonkey all do
+it: a real double keeps its IEEE-754 bits and every other kind hides in the
+quiet-NaN space. `int` is the reason it does not work here.
+
+A quiet NaN leaves 51 payload bits (the sign, an all-ones exponent and the
+quiet bit are fixed), so a boxed word can carry a pointer or a small integer
+but never an `int64`. Oskel integers span the full range --
+`tests/44_range_length.oskl` names `9223372036854775807` -- and
+`intToPtr`/`ptrToInt` (`src/runtime/builtins.cpp`) round-trip a machine address
+through `int`, which the FFI surface depends on. By pigeonhole, an 8-byte slot
+whose 2^64 words must all be distinct `int` values has no word left to spell
+`nil`, `bool` or a pointer: *8 bytes + `int64` + distinguishable tags do not
+exist*. The only escapes are 51-bit integers (a language change, and it breaks
+the address round trip) or integers boxed on the heap above the inline range.
+
+Heap boxing costs the JIT its integer fast path. It needs a range check on every
+arithmetic result and an allocation on overflow, and the JIT compiles only a
+proto whose values "carry no reference count and own no memory"
+(`src/runtime/jit/jit.cpp`). It has no side exit, so it would either refuse
+integer arithmetic -- `arith` measures 14.4 ms with the JIT and 2428 ms
+without it -- or grow a deoptimization path, which is a JIT rewrite rather than
+a value-layout change. The interpreter would pay the same check per operation.
+
+Two wins the argument usually claims are already here. A scalar is inline in
+the union and never reached the heap, and the collector already skips it:
+`gcVisit` visits `Array`, `Map` and `Func` only, because the collector reclaims
+reference cycles and a cycle needs a container.
+
+A program can also mint any bit pattern as a double: `bitsDouble` and
+`std.mem`'s `f64LE`/`f64BE` reinterpret eight bytes as a double, so the
+reserved NaN space is reachable from Oskel source. A NaN box would have to
+canonicalize those patterns, and `doubleBits(bitsDouble(x))` would then stop
+returning `x` for them while the AOT backend, which keeps the exact bits, still
+did.
+
+Finally the measured ceiling is small. `Value` is 16 bytes, so 200 000 live
+strings spend 3.05 MiB on slots (up to 6.1 with the vector's capacity) inside
+the 33.2 MiB peak `docs/benchmarks.md` records; 5.5 MiB of it is the process
+floor and most of the rest is the string bodies themselves. Halving the slots
+is 5-11% of that row, and no timing row is slot-bandwidth bound. What the 16
+bytes buy is the layout the JIT and the FFI staging area address as memory, and
+a payload that is already a full `int64`, a double's bits or a pointer with no
+unpacking. The lever for memory per element is elsewhere -- an `int` or
+`double` local that never needs a box at all, which is what the IR
+specialization (BACKLOG item 42c) and the JIT's typed slots do.
+`docs/BACKLOG.md` §9 item 10 keeps the reconsideration and what would reopen
+it.
+
 ### 3.3 The native `AotValue`
 
 `AotValue` is two 64-bit words, asserted to be 16 bytes and trivially copyable:
