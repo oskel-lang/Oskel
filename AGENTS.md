@@ -2559,9 +2559,10 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   including `arch`, `memSize`, `clock`, `exit`, `write`, `eprint` and `input`
   (the last one over a `read(2)` line reader, so a line arrives without its
   newline and a partial line before the end of the input is the answer);
-  `random`/`seed` are the pair still missing (§6 item 75), and a `pcall`-caught
-  arity failure loses the `, got N` tail (§6 item 76). What remains of the
-  larger surface is the struct/callback/variadic half of the extern thunk
+  `random`/`seed` are bound too, and so is the `, got N` tail of a `pcall`-caught
+  arity failure (§6 items 75 and 76, closed -- the numbers are live again and
+  name other work, so do not read the old sentence here as a gap). What remains
+  of the larger surface is the struct/callback/variadic half of the extern thunk
   (item 30) and the quadratic bulk-string rendering (item 70); the `-r` merge
   itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input
