@@ -5692,8 +5692,11 @@ function accepts a string (hashed as its UTF-8 bytes) or an array of bytes in
 | Function | Description |
 | --- | --- |
 | `sha256(input)` / `sha256Hex(input)` | The 32-byte SHA-256 digest, or its 64-character hex form. |
+| `sha512(input)` / `sha512Hex(input)` | The 64-byte SHA-512 digest, or its 128-character hex form. |
+| `sha384(input)` / `sha384Hex(input)` | The 48-byte SHA-384 digest: SHA-512's compression with a different initial value. |
 | `sha1(input)` / `sha1Hex(input)` | The 20-byte SHA-1 digest (legacy; use it only for an old protocol or UUID v5). |
 | `hmacSha256(key, message)` / `hmacSha256Hex(key, message)` | The RFC 2104 HMAC-SHA256 tag. A key longer than the 64-byte block is hashed first. |
+| `hmacSha512(key, message)` / `hmacSha512Hex(key, message)` | The RFC 2104 HMAC-SHA512 tag over the 128-byte block (HS512). |
 | `crc32(input)` | The CRC-32 (IEEE 802.3) checksum as an unsigned 32-bit integer. |
 | `constantTimeEqual(left, right)` | Compares two byte strings without stopping at the first difference. |
 
@@ -5705,11 +5708,20 @@ print(hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog"));
 print(crc32("123456789")); // 3421780262 (0xCBF43926)
 ```
 
-SHA-256, SHA-1 and HMAC are implemented over 32-bit arithmetic, so the module
-is plain Oskel and the three engines agree. It is not a streaming API and not a
-replacement for a vetted crypto library when the threat model needs one; it has
-no SHA-512, no key derivation and no constant-time digest. `constantTimeEqual`
-is the comparison helper for a tag or a digest that an attacker can time.
+SHA-256, SHA-1 and their HMAC forms are implemented over 32-bit arithmetic and
+SHA-512, SHA-384 and HMAC-SHA512 over 64-bit words, so the module is plain Oskel
+and the three engines agree byte for byte (the standard library's fixture pins
+FIPS 180-4's values, including the 111/112-byte padding boundary). It is not a
+streaming API and not a replacement for a vetted crypto library when the threat
+model needs one: it has no AES and no constant-time digest, and key derivation
+lives in `std.security` (`deriveKey` for a password, `hkdf` for a secret).
+`constantTimeEqual` is the comparison helper for a tag or a digest that an
+attacker can time.
+
+One trap for anyone extending the 64-bit half: `>>` is an *arithmetic* shift, so
+a word whose top bit is set keeps ones above it. The rotation masks them out and
+the sigma functions use a logical helper; `x >> 7` on a 64-bit word is a wrong
+digest, not a slow one.
 
 ### 12.21 UUIDs
 

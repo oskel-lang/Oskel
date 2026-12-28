@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.hash`: SHA-512, SHA-384 and HMAC-SHA512.** The 64-bit half of the
+  module, over 80 rounds of 64-bit words, sharing one compression function
+  between SHA-512 and SHA-384 (a different initial value and a 48-byte answer).
+  `hmacSha512` is the tag HS512 asks for, with the 128-byte block and the
+  hash-a-long-key rule. The digest is plain Oskel -- `+` wraps, so no masking is
+  needed -- and the one subtlety is that `>>` is arithmetic: the rotations mask
+  the sign bits out and the sigma functions use a logical shift, because writing
+  `x >> 7` on a 64-bit word produces a wrong digest instead of a slow one. The
+  tables are FIPS 180-4's, with every constant at or above 2^63 written as the
+  negative `int` that holds the same pattern. `tests/136_std_hash.oskl` and
+  `tests/native_build_hash.oskl` pin the vectors on the VM, in both AOT emitters
+  and on WebAssembly.
 - **`std.security.hkdf`: HKDF-SHA256 key derivation (RFC 5869).** `hkdf(secret,
   salt, info, length)` derives up to 8160 bytes from a secret that is already
   random -- a key, a token, a key-exchange output -- with the context string
