@@ -7347,6 +7347,9 @@ for a test and unfit for a secret.
 | `hashPassword(password, iterations)` | A salted PBKDF2-HMAC-SHA256 hash as `pbkdf2-sha256$<iterations>$<salt>$<digest>`. |
 | `verifyPassword(password, stored)` | Checks a password against that text in constant time; `false` for a malformed row, never a raise. |
 | `deriveKey(password, salt, iterations, length)` | The PBKDF2-HMAC-SHA256 primitive (RFC 8018), 1 to 1024 key bytes. |
+| `hkdf(secret, salt, info, length)` | HKDF-SHA256 (RFC 5869) over a secret that is already random, 1 to 8160 key bytes. |
+| `hkdfExtract(salt, secret)` | HKDF-Extract alone: the 32-byte pseudo-random key, for a caller that expands it several ways. |
+| `hkdfExpand(prk, info, length)` | HKDF-Expand alone: the key material for one context string. |
 | `newSalt(length)` | `length` random bytes (at least 16), from `std.crypto`. |
 | `hmacVerify(key, message, tag)` | Checks an HMAC-SHA256 tag without an early exit. |
 | `constantTimeEqual(left, right)` | `std.hash.constantTimeEqual`, for a tag, a digest or a session id. |
@@ -7374,6 +7377,25 @@ that verifies the password (~2 500 in a native image, ~175 on the VM), and treat
 a host-backed KDF as the next step for a deployment that needs the recommended
 strength. The module is pure Oskel over the portable primitive surface, so the
 VM, `oskel build` and WebAssembly produce the same values.
+
+`deriveKey` is for a *password*; `hkdf` is for a secret that is already
+unpredictable -- a key, a token, the output of a key exchange. It has no work
+factor (there is nothing to stretch), and what it gives instead is domain
+separation: one master secret expanded under two `info` strings yields two
+unrelated keys, so a session key, a MAC key and a storage key can come from one
+secret without any of them revealing the others. Changing `salt` is what makes
+the keys of one deployment useless in another.
+
+```oskl
+let master = std.crypto.bytes(32);                      // the long-lived secret
+let session = hkdf(master, newSalt(16), "app:session", 32);
+let storage = hkdf(master, newSalt(16), "app:storage", 32); // unrelated to it
+```
+
+Never pass a password to `hkdf`: with no work factor, a low-entropy input stays
+cheap to brute-force. The fixture pins the three test vectors of RFC 5869
+appendix A, so the derivation is checked against the published numbers rather
+than against itself.
 
 Neither module is a vetted cryptographic library: there is no Argon2, no scrypt,
 no AES and no TLS here. What they compose -- SHA-256, HMAC-SHA256 and the

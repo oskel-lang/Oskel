@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.security.hkdf`: HKDF-SHA256 key derivation (RFC 5869).** `hkdf(secret,
+  salt, info, length)` derives up to 8160 bytes from a secret that is already
+  random -- a key, a token, a key-exchange output -- with the context string
+  `info` separating one use from another, so one master secret yields a session
+  key, a MAC key and a storage key that reveal nothing about each other.
+  `hkdfExtract` and `hkdfExpand` are exposed separately for a caller that
+  expands one pseudo-random key several ways. It has no work factor on purpose:
+  a password belongs in `deriveKey` (PBKDF2), which is the one that stretches.
+  Pure Oskel over `hmacSha256`, so the VM, `oskel build` and WebAssembly agree;
+  `tests/native_build_security.oskl` pins the three test vectors of RFC 5869
+  appendix A.
 - **The own linker reads the dynamic TLS models and writes `--pie` images.**
   `oskel build --mode hosted --linker own` now links a `-fPIC` object whose
   `__thread` variables are reached through the GOT -- general dynamic (`TLSGD`
