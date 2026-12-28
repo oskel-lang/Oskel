@@ -54,7 +54,32 @@
  * as the next step when a deployment needs the recommended strength, and do not
  * lower the count to make a test fast: pass a small count in the test itself.
  *
- * ## What this module is not
+ * ## Deriving a key from a secret
+
+PBKDF2 is for a *password*: a low-entropy human secret that must be stretched
+until guessing it is expensive. When the input is already a strong secret -- a
+key from {@link std.crypto.bytes}, a token, the output of a Diffie-Hellman
+exchange -- the stretch is wasted work, and what is needed is a domain-separated
+derivation. That is HKDF (RFC 5869), and it is `hkdf`:
+
+  import std.security.*;
+
+  let master = std.crypto.bytes(32);            // the long-lived secret
+  let session = hkdf(master, newSalt(16), "app:session:2026-12", 32);
+
+`hkdf` is two steps and both are exposed. `hkdfExtract(salt, secret)` condenses
+the secret into a fixed 32-byte pseudo-random key, and `hkdfExpand(prk, info,
+length)` stretches it to as many bytes as needed under a context string. The
+domain separation is the point: the same master key with two different `info`
+values yields two unrelated keys, so one secret can feed a session key, a MAC
+key and a storage key without any of them revealing the others. Changing `salt`
+is what makes the output of one deployment useless in another.
+
+HKDF is *not* a password hash: it has no work factor, so a low-entropy input
+stays cheap to brute-force. Use `deriveKey` for a password and `hkdf` for a
+secret that is already random.
+
+## What this module is not
  *
  * It is not a vetted cryptographic library and it does not try to be one: there
  * is no Argon2, no scrypt, no AES, no TLS. The primitives it composes are
@@ -215,6 +240,151 @@ fn deriveKey(password: string, salt: array, iterations: int, length: int): array
     block = block + 1;
   }
   return out;
+}
+
+// --- hkdf -----------------------------------------------------------------
+
+// RFC 5869 caps the output at 255 blocks of the hash's own size. SHA-256 is 32
+// bytes, so the ceiling is 8160 and the counter fits one byte.
+const _HKDF_HASH_BYTES = 32;
+const _HKDF_MAX_BYTES = 255 * _HKDF_HASH_BYTES;
+
+// `std.hash` normalizes its own input, but the expansion concatenates `info`
+// with the previous block and the counter byte, so the bytes are needed here.
+// The rule is the one every hashing function in the library follows: a string
+// is its UTF-8 bytes and an array must hold integers in 0..255.
+@MustUse
+fn _bytesOf(value: any, what: string): array {
+  if (type(value) == "string") {
+    return octets.fromString(value as string);
+  }
+  if (type(value) == "array" && octets.isValid(value)) {
+    return _copyBytes(value);
+  }
+  panic("security.hkdf: " + what + " must be a string or an array of bytes");
+}
+
+/**
+ * Condenses a secret into a 32-byte pseudo-random key with HKDF-Extract
+ * (RFC 5869 §2.2).
+ *
+ * `PRK = HMAC-SHA256(salt, secret)`. The step is what turns a secret of any
+ * length -- including one with weak structure, such as a shared Diffie-Hellman
+ * value -- into a uniformly distributed key of the hash's size, and it is the
+ * half that fixes the security of the expansion below.
+ *
+ * The result is not a key to use directly: it is the input of
+ * {@link hkdfExpand}, which is where a context string separates one use from
+ * another. {@link hkdf} runs both steps.
+ *
+ * @param salt the per-protocol random salt; an empty array is allowed (RFC 5869
+ * §2.2 defines it as 32 zero bytes, which HMAC's own key padding produces), but
+ * a random one is what keeps two deployments from deriving the same keys
+ * @param secret the input key material, taken as UTF-8 bytes when it is a string
+ * @return the 32-byte pseudo-random key
+ * @raises when `salt` is not an array of bytes, and when `secret` is neither a
+ * string nor an array of bytes (`hash.hmacSha256` reports that one, since it is
+ * the call that reads it)
+ * @since 0.9.0
+ * @see hkdfExpand, hkdf, deriveKey
+ * @example
+ * ```oskl
+ * let prk = std.security.hkdfExtract([], "a strong secret");
+ * print(len(prk)); // 32
+ * ```
+ */
+@MustUse
+fn hkdfExtract(salt: array, secret: any): array {
+  if (type(salt) != "array" || !octets.isValid(salt)) {
+    panic("security.hkdfExtract: the salt must be an array of bytes");
+  }
+  // An empty salt and 32 zero bytes hash identically: HMAC pads its key to the
+  // block size with zeros either way, which is exactly what RFC 5869 §2.2 asks
+  // for, so there is no special case to get wrong here.
+  return hash.hmacSha256(salt, secret);
+}
+
+/**
+ * Expands a pseudo-random key into `length` bytes of key material with
+ * HKDF-Expand (RFC 5869 §2.3).
+ *
+ * `T(1) = HMAC(prk, info || 0x01)`, `T(i) = HMAC(prk, T(i-1) || info || i)`, and
+ * the answer is the first `length` bytes of the concatenation. `info` is the
+ * domain separator: two expansions of one `prk` under two different values are
+ * independent keys, so the context belongs in it (`"app:session"`,
+ * `"app:storage"`, the protocol version, the user id) and never a secret.
+ *
+ * @param prk the pseudo-random key from {@link hkdfExtract}, at least 32 bytes
+ * @param info the context that separates this use from every other one, taken
+ * as UTF-8 bytes when it is a string; may be empty
+ * @param length how many key bytes to answer, 1 to 8160 (255 blocks of 32)
+ * @return the derived key bytes
+ * @raises when `prk` is shorter than 32 bytes, when `length` is outside
+ * 1..8160, or when `info` is neither a string nor an array of bytes
+ * @since 0.9.0
+ * @see hkdfExtract, hkdf
+ * @example
+ * ```oskl
+ * let prk = std.security.hkdfExtract([], "a strong secret");
+ * print(len(std.security.hkdfExpand(prk, "app:session", 32))); // 32
+ * ```
+ */
+@MustUse
+fn hkdfExpand(prk: array, info: any, length: int): array {
+  if (type(prk) != "array" || len(prk) < _HKDF_HASH_BYTES) {
+    panic("security.hkdfExpand: the pseudo-random key must be at least 32 bytes");
+  }
+  if (length < 1 || length > _HKDF_MAX_BYTES) {
+    panic("security.hkdfExpand: the key length must be between 1 and 8160 bytes");
+  }
+  let infoBytes = _bytesOf(info, "info");
+  let out = [];
+  var block = [];
+  var counter = 1;
+  while (len(out) < length) {
+    block = hash.hmacSha256(prk, _concatBytes(_concatBytes(block, infoBytes), [counter]));
+    var i = 0;
+    while (i < len(block) && len(out) < length) {
+      out[len(out)] = block[i];
+      i = i + 1;
+    }
+    counter = counter + 1;
+  }
+  return out;
+}
+
+/**
+ * Derives `length` bytes of key material from a strong secret with HKDF-SHA256
+ * (RFC 5869), the context in `info` separating one use from another.
+ *
+ * This is the primitive for a secret that is already unpredictable -- a key,
+ * a token, the output of a key exchange -- where {@link deriveKey} (PBKDF2) is
+ * the one for a password: HKDF has no work factor, so a low-entropy input stays
+ * cheap to brute-force and must not be passed here.
+ *
+ * The salt may be empty and should not be: `newSalt(16)` costs nothing and
+ * keeps two deployments from deriving the same keys from the same secret.
+ *
+ * @param secret the input key material, taken as UTF-8 bytes when it is a string
+ * @param salt the per-protocol random salt, 0 bytes or more (`newSalt` produces 16)
+ * @param info the context that separates this use from every other one, taken
+ * as UTF-8 bytes when it is a string; empty when the protocol has one purpose
+ * @param length how many key bytes to answer, 1 to 8160
+ * @return the derived key bytes
+ * @raises when `length` is outside 1..8160, or when a value is neither a string
+ * nor an array of bytes
+ * @since 0.9.0
+ * @see deriveKey, hkdfExtract, hkdfExpand, newSalt
+ * @example
+ * ```oskl
+ * let key = std.security.hkdf("a strong master secret", std.security.newSalt(16),
+ * "app:session", 32);
+ * print(len(key)); // 32
+ * ```
+ */
+@MustUse
+fn hkdf(secret: any, salt: array, info: any, length: int): array {
+  return hkdfExpand(hkdfExtract(salt, secret), info, length);
 }
 
 /**

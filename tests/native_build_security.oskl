@@ -120,6 +120,69 @@ fn main(): void {
   // A buffer-sized key fingerprints too.
   print(len(sec.fingerprint(crypto.bytes(32))));
 
+  // --- HKDF-SHA256 (RFC 5869), the three published test vectors ---------
+  // A.1: 22 bytes of 0x0b, salt 0x00..0x0c, info 0xf0..0xf9, 42 output bytes.
+  let ikm1 = [];
+  var i = 0;
+  while (i < 22) {
+    ikm1[len(ikm1)] = 0x0b;
+    i = i + 1;
+  }
+  let salt1 = [];
+  i = 0;
+  while (i < 13) {
+    salt1[len(salt1)] = i;
+    i = i + 1;
+  }
+  let info1 = [];
+  i = 0xf0;
+  while (i <= 0xf9) {
+    info1[len(info1)] = i;
+    i = i + 1;
+  }
+  let prk1 = sec.hkdfExtract(salt1, ikm1);
+  print(octets.hexEncode(prk1));
+  print(octets.hexEncode(sec.hkdfExpand(prk1, info1, 42)));
+  print(octets.hexEncode(sec.hkdf(ikm1, salt1, info1, 42)));
+  // A.2: a long input key material, salt and info (80 bytes each), 82 out.
+  let ikm2 = [];
+  i = 0x00;
+  while (i < 0x50) {
+    ikm2[len(ikm2)] = i;
+    i = i + 1;
+  }
+  let salt2 = [];
+  i = 0x60;
+  while (i < 0xb0) {
+    salt2[len(salt2)] = i;
+    i = i + 1;
+  }
+  let info2 = [];
+  i = 0xb0;
+  while (i <= 0xff) {
+    info2[len(info2)] = i;
+    i = i + 1;
+  }
+  print(octets.hexEncode(sec.hkdf(ikm2, salt2, info2, 82)));
+  // A.3: an empty salt and an empty info, 42 out. HMAC's key padding is what
+  // makes "no salt" mean 32 zero bytes, so this vector is the one that proves
+  // nothing special-cases the empty case.
+  print(octets.hexEncode(sec.hkdfExtract([], ikm1)));
+  print(octets.hexEncode(sec.hkdf(ikm1, [], [], 42)));
+  // The context is the domain separation: one pseudo-random key, two uses.
+  let prk = sec.hkdfExtract(salt1, ikm1);
+  print(sec.hkdfExpand(prk, "app:session", 32) != sec.hkdfExpand(prk, "app:storage", 32));
+  print(sec.constantTimeEqual(sec.hkdfExpand(prk, "app:session", 32),
+  sec.hkdfExpand(prk, "app:session", 32)));
+  // A string and the same text as bytes are one input, and the block counter
+  // runs when the output is longer than 32 bytes.
+  print(sec.constantTimeEqual(sec.hkdf("secret", salt1, "ctx", 32),
+  sec.hkdf(octets.fromString("secret"), salt1, octets.fromString("ctx"), 32)));
+  print(len(sec.hkdf("secret", salt1, "ctx", 1)));
+  print(len(sec.hkdf("secret", salt1, "ctx", 65)));
+  // The maximum the RFC allows is 255 blocks of SHA-256.
+  print(len(sec.hkdf("secret", salt1, "", 8160)));
+
   // --- the guards --------------------------------------------------------
   // A work factor or a key length that cannot mean anything is a programmer
   // error: it raises, and `pcall` is how a program observes it.
@@ -132,4 +195,10 @@ fn main(): void {
   print(panicMessage(() => sec.newSalt(15)));
   print(panicMessage(() => sec.newSalt(0)));
   print(panicMessage(() => sec.hashPassword("p", 0)));
+  print(panicMessage(() => sec.hkdf("secret", salt1, "ctx", 0)));
+  print(panicMessage(() => sec.hkdf("secret", salt1, "ctx", 8161)));
+  print(panicMessage(() => sec.hkdfExpand([], "ctx", 32)));
+  print(panicMessage(() => sec.hkdfExpand(octets.fromString("short"), "ctx", 32)));
+  print(panicMessage(() => sec.hkdfExtract([0, 256], "secret")));
+  print(panicMessage(() => sec.hkdf("secret", salt1, 5, 32)));
 }
