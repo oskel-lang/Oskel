@@ -1563,21 +1563,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     *across* a call: that needs a spill, which the plan does not do -- and the
     same live-range rule is what would let §12.5's slot homes land.
 
-70. **[P2] An arm64 image renders a large join, `str` or `repr` quadratically.**
-    The x86-64 backend appends every part to an `AotStringBuilder` (whose block
-    doubles on growth) and the WebAssembly backend totals the parts once and
-    copies into one string, but `arm64_lower.cpp` joins the pieces with
-    `oskel_concat`: `xs.join(sep)` concatenates each item onto the accumulator,
-    and `oskel_repr` does the same for the parts of an array or a map. Both
-    reallocate and copy the whole accumulator per part, so a 20 000-part join
-    is quadratic in time and in arena growth. It is a real divergence from the
-    two other engines, not a slow path: `tests/native_build_join_large.oskl`
-    pins 20 000 parts for the VM, the binary and the module, and nothing pins
-    the arm64 image. Unblocked by an arm64 string builder (the x86-64
-    `AotStringBuilder` is the reference, with the parts staged in the frame),
-    after which the join-shaped and large-container fixtures can be added to
-    `tests/native_build_arm64.oskl` and run under `oskel.build_arm64_linux`.
-
 71. **[P3] The arm64 hosted network fixtures are compiled but never executed.**
     `oskel.arm64_tls_objects` builds `tests/tls/http_tls.oskl` and
     `http_tls_server.oskl` for both arm64 destinations on every host, so a

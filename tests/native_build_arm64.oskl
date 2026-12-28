@@ -531,6 +531,29 @@ print(" 12".parseIntAtByte(1), "2.5".parseDoubleAtByte(0));
 print("-42x".parseIntAtByte(0), "3.5e2 and".parseDoubleAtByte(0), "1e".parseDoubleAtByte(0));
 print("12 34".parseIntAtByte(3), "+7".parseIntAtByte(0), "0.5".parseDoubleAtByte(0));
 
+// A large join and a large container render are linear, not quadratic: the
+// arm64 image appends into a string builder like the x86-64 one, so a 5000-part
+// join or a 5000-element array renders in one pass (BACKLOG §6 item 70). The
+// fixture prints the lengths rather than the whole text, so the diff stays small
+// and every engine agrees on an integer.
+let big = [];
+for i in 0..5000 {
+  big.push("x");
+}
+let joined = big.join("");
+print(joined.length, len(joined));
+print(big.join(",").length);
+let nums = [];
+for i in 0..5000 {
+  nums.push(i);
+}
+print(len(str(nums)), str(nums).length);
+// A map nested in a map renders its inner entries: the recursive `repr` runs
+// between the outer key and the outer value, so the entry must be recomputed
+// from the index rather than kept in a scratch register.
+let nested = {"outer": {"inner": 1, "two": 2}};
+print(nested);
+
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);
 print(type(platform()), platform() == "macos" || platform() == "linux");
