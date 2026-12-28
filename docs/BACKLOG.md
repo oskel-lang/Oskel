@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 8 | 1 | 59 | 17 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 8 | 1 | 59 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 5 | 2 | 8 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
-| | **Total** | **0** | **9** | **30** | **15** | **236** | **54** |
+| | **Total** | **0** | **10** | **30** | **15** | **236** | **55** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1594,7 +1594,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     today). Unblocked by registering the loopback fixtures for
     `aarch64-linux-aapcs64` under `OSKEL_EMULATOR` on the Linux runners, where
     `gcc-aarch64-linux-gnu`, `libc6-arm64-cross` and `qemu-user` are already
-    installed for `oskel.build_arm64_linux`.
+    installed for `oskel.build_arm64_linux`. **Blocked by §6 item 78**: the
+    fixtures go through `std.mem`, and constructing a `Buffer` in an arm64
+    image segfaults today (`tests/132_http_client.oskl` builds but dies right
+    after `connect`), so they cannot be registered for execution until that is
+    fixed.
 
 72. **[P1] A value is read before it is written, in a layer both emitters
     share.** The hosted image of `tests/170_std_http_server.oskl` fails between
@@ -1909,6 +1913,53 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     freestanding and a WebAssembly destination, the VM's `dlsym` path, and the
     fixtures that pin both halves. Until then the pure-Oskel path stays the
     portable one and the count stays the caller's decision.
+
+78. **[P1] An arm64 image reads `self` for a module global inside a class
+    method of an imported module.** A class defined in an imported module whose
+    method reads a module-level global answers the instance instead of the
+    global. Minimal reproducer:
+
+    ```oskel
+    // m.oskl
+    let _v = 7;
+    class C {
+      h: int;
+      fn init() { self.h = 0; }
+      fn fetch(): int { return _v; }
+    }
+    // main.oskl
+    import m;
+    print(m.C().fetch());
+    ```
+
+    The VM and the x86-64 AOT image print `7`; the arm64 image
+    (`--target aarch64-linux-aapcs64`, under `qemu-aarch64`) prints the
+    instance (`{"h": 0}`). A plain function in the same imported module reads
+    `_v` correctly (`fn fetchg(): int { return _v; }` answers `7`), and a class
+    method in the *same* file answers `7`, so the trigger is the class method
+    (a closure) crossed with the module boundary. `GETGLOBAL` reads
+    `x22 + 16*slot`, so `x22` (the globals base) is not the table the method's
+    `plan.globals` slot was computed against when the class lives in an
+    imported module -- the read lands on a slot that holds `self`.
+
+    **Impact:** `std.mem.Buffer`/`CString` capture their builtins at load
+    (`let _buffer = buffer;`) and call them from `init`, so *constructing* a
+    `Buffer` or a `CString` in an arm64 image segfaults (the alias resolves to
+    `self`, then a call on a map). That makes `std.mem`, and every module over
+    it (`std.bytes` helpers that go through `mem.fromString`, `std.http.client`,
+    `std.http.server`, `std.internal.net.sendAll`/`recvExact`), unusable on
+    arm64: `tests/132_http_client.oskl` builds but dies with a null deref right
+    after `connect` (`qemu-aarch64 -strace` shows the SIGSEGV at
+    `si_addr=NULL`). It also blocks §6 item 71 (the arm64 hosted network
+    fixtures cannot run while this holds).
+
+    **What unblocks it:** the arm64 globals base across module boundaries -- the
+    slot `collectGlobals` assigns to a name, the `x22` a class-method closure
+    runs with when the class was compiled in an imported module, and the
+    self-binding path that leaves the wrong base. `native_build_arm64` is one
+    file and never crosses the boundary, which is why the gap is invisible to
+    it; the guard to add with the fix is a fixture that puts the class in a
+    second module and reads a global from one of its methods.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

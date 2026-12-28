@@ -401,6 +401,63 @@ fn memberExpr(position: Pos, object: Node, name: string, safe: bool): Node {
   return child(created, "object", object);
 }
 
+/** An array literal: its elements, in source order. */
+fn arrayExpr(position: Pos, elements: array): Node {
+  let created = at(node("ArrayExpr"), position);
+  var index = 0;
+  for element in elements {
+    listChild(created, "element", index, element);
+    index = index + 1;
+  }
+  return created;
+}
+
+/** A map literal entry whose key is a literal: the key is the text it stores. */
+fn mapEntryLiteral(key: string, value: Node): Node {
+  let created = node("MapEntry");
+  field(created, "kind", "literal");
+  field(created, "key", key);
+  return child(created, "value", value);
+}
+
+/** A map literal entry whose key is computed: `[expr]`. */
+fn mapEntryComputed(key: Node, value: Node): Node {
+  let created = node("MapEntry");
+  field(created, "kind", "computed");
+  child(created, "key", key);
+  return child(created, "value", value);
+}
+
+/** A map literal: its entries, in source order. */
+fn mapExpr(position: Pos, entries: array): Node {
+  let created = at(node("MapExpr"), position);
+  var index = 0;
+  for entry in entries {
+    listChild(created, "entry", index, entry);
+    index = index + 1;
+  }
+  return created;
+}
+
+/**
+ * A slice: `object[start:end:step]`, where each bound is optional. A bound the
+ * source did not write is absent from the tree, never a zero.
+ */
+fn sliceExpr(position: Pos, object: Node, start: any, end: any, step: any): Node {
+  let created = at(node("SliceExpr"), position);
+  child(created, "object", object);
+  if (start != nil) {
+    child(created, "start", start);
+  }
+  if (end != nil) {
+    child(created, "end", end);
+  }
+  if (step != nil) {
+    child(created, "step", step);
+  }
+  return created;
+}
+
 /** `object[index]`: `at` is the `[`. */
 fn indexExpr(position: Pos, object: Node, index: Node): Node {
   let created = at(node("IndexExpr"), position);
