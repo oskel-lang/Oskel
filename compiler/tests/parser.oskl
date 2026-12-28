@@ -478,20 +478,60 @@ run(SUITE, () => {
     failure("import { sqrt } std.math;\n").message);
   });
 
+  test("an array literal prints its elements under one parent", () => {
+    assertEqual("-.stmt.0.init\tArrayExpr\tat=1:9", lineAt("let a = [];\n", "-.stmt.0.init"));
+    assertEqual("-.stmt.0.init.element.1\tLiteralExpr\tat=1:13\tlit=int\ti=2",
+    lineAt("let a = [1, 2];\n", "-.stmt.0.init.element.1"));
+    // A trailing comma ends the list without adding an element.
+    assertEqual("-\tBlockStmt\tat=1:1", lineAt("let a = [1, 2,];\n", "-"));
+  });
+
+  test("a map literal keys every entry by the text the map stores", () => {
+    let text = "let m = {a: 1, \"b\": 2, 3: 3, 1.5: 4, true: 5, nil: 6, [k]: 7};\n";
+    assertEqual("-.stmt.0.init.entry.0\tMapEntry\tkind=literal\tkey=a",
+    lineAt(text, "-.stmt.0.init.entry.0"));
+    assertEqual("-.stmt.0.init.entry.1\tMapEntry\tkind=literal\tkey=b",
+    lineAt(text, "-.stmt.0.init.entry.1"));
+    assertEqual("-.stmt.0.init.entry.2\tMapEntry\tkind=literal\tkey=3",
+    lineAt(text, "-.stmt.0.init.entry.2"));
+    assertEqual("-.stmt.0.init.entry.3\tMapEntry\tkind=literal\tkey=1.5",
+    lineAt(text, "-.stmt.0.init.entry.3"));
+    assertEqual("-.stmt.0.init.entry.5\tMapEntry\tkind=literal\tkey=nil",
+    lineAt(text, "-.stmt.0.init.entry.5"));
+    assertEqual("-.stmt.0.init.entry.6\tMapEntry\tkind=computed",
+    lineAt(text, "-.stmt.0.init.entry.6"));
+    assertEqual("-.stmt.0.init.entry.6.key\tVariableExpr\tat=1:56\tname=k",
+    lineAt(text, "-.stmt.0.init.entry.6.key"));
+  });
+
+  test("a slice prints only the bounds the source wrote", () => {
+    assertEqual("-.stmt.0.init\tSliceExpr\tat=1:11", lineAt("let s = xs[:];\n", "-.stmt.0.init"));
+    assertEqual("-.stmt.0.init.end\tLiteralExpr\tat=1:13\tlit=int\ti=2",
+    lineAt("let s = xs[:2];\n", "-.stmt.0.init.end"));
+    assertEqual("-.stmt.0.init.step\tLiteralExpr\tat=1:16\tlit=int\ti=3",
+    lineAt("let s = xs[1:2:3];\n", "-.stmt.0.init.step"));
+    // `x[i]` is an index, and the '[' is where the node sits.
+    assertEqual("-.stmt.0.init\tIndexExpr\tat=1:11", lineAt("let s = xs[1];\n", "-.stmt.0.init"));
+  });
+
+  test("a literal reports its own malformed shapes", () => {
+    // The text has to spell an interpolation without this file writing one.
+    let dollar = chr(36);
+    let interpolated = "let m = {\"a" + dollar + "{b}\": 1};\n";
+    assertEqual("map keys must be plain strings or identifiers, found a string literal",
+    failure(interpolated).message);
+    assertEqual("expected ']' after the computed map key, found ','",
+    failure("let m = {[1, 2]: 3};\n").message);
+    assertEqual("expected ']' to close the array literal, found ';'",
+    failure("let a = [1, 2;\n").message);
+    assertEqual("expected ']' after the slice, found ';'", failure("let s = xs[1:2;\n").message);
+  });
+
   test("'case' outside a switch is reported without the found-tail", () => {
     assertEqual("'case' is only allowed inside a 'switch'", failure("case 1:\n").message);
   });
 
   test("a construct outside the slice is refused by name", () => {
-    let slice = failure("print(xs[1:2]);\n");
-    assertFalse(slice.ok);
-    assertEqual("a slice expression is not ported yet", slice.message);
-    let array = failure("print([1, 2]);\n");
-    assertFalse(array.ok);
-    assertEqual("an array literal is not ported yet", array.message);
-    let map = failure("print({a: 1});\n");
-    assertFalse(map.ok);
-    assertEqual("a map literal is not ported yet", map.message);
     let lambda = failure("print(fn (x) => x);\n");
     assertFalse(lambda.ok);
     assertEqual("a lambda is not ported yet", lambda.message);

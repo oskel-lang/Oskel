@@ -1049,12 +1049,28 @@ class Parser {
         expr = ast.callExpr(self.pos(open), expr, args, "");
       } else if (self.accept("LBracket")) {
         let open = self.previous();
-        let first = self.parseExpression();
-        if (self.check("Colon")) {
-          return self.refuse(self.ahead(), "a slice expression");
+        // A ':' inside the brackets starts a slice, and a bound the source
+        // omits stays absent: `x[:]`, `x[a:]`, `x[:b]` and `x[::2]` print four
+        // different child sets.
+        var first = nil;
+        if (!self.check("Colon")) {
+          first = self.parseExpression();
         }
-        self.consume("RBracket", "expected ']' after the index");
-        expr = ast.indexExpr(self.pos(open), expr, first);
+        if (self.accept("Colon")) {
+          var end = nil;
+          var step = nil;
+          if (!self.check("RBracket") && !self.check("Colon")) {
+            end = self.parseExpression();
+          }
+          if (self.accept("Colon") && !self.check("RBracket")) {
+            step = self.parseExpression();
+          }
+          self.consume("RBracket", "expected ']' after the slice");
+          expr = ast.sliceExpr(self.pos(open), expr, first, end, step);
+        } else {
+          self.consume("RBracket", "expected ']' after the index");
+          expr = ast.indexExpr(self.pos(open), expr, first);
+        }
       } else if (self.accept("Dot")) {
         let dot = self.previous();
         let name = self.consumeMemberName("expected a member name after '.'");
@@ -1079,6 +1095,61 @@ class Parser {
       return self.advance();
     }
     return self.failFound(self.ahead(), message);
+  }
+
+  /**
+   * A map literal's key: an identifier, a plain string, a scalar literal or
+   * `[expr]`. The literal forms carry the *rendered* text, because that string
+   * is what the map stores as its key: `{1.5: x}` and `{"1.5": x}` name one
+   * entry.
+   */
+  fn parseMapKey(): map {
+    let token = self.ahead();
+    if (token.kind == "Ident") {
+      self.advance();
+      return {"kind": "literal", "key": token.lexeme};
+    }
+    if (token.kind == "Str") {
+      self.advance();
+      if (len(token.parts) != 1 || token.parts[0].isExpr) {
+        return self.failFound(token, "map keys must be plain strings or identifiers");
+      }
+      return {"kind": "literal", "key": _bytes.toString(token.parts[0].bytes)};
+    }
+    if (token.kind == "Int") {
+      self.advance();
+      if (token.neg) {
+        panic(_failure(token, "integer literal is out of range"));
+      }
+      return {"kind": "literal", "key": "${token.intValue}"};
+    }
+    if (token.kind == "Double") {
+      self.advance();
+      return {"kind": "literal", "key": str(bitsToDouble(token.bits))};
+    }
+    if (token.kind == "Float") {
+      self.advance();
+      return {"kind": "literal", "key": str(bitsToFloat(token.bits))};
+    }
+    if (token.kind == "True") {
+      self.advance();
+      return {"kind": "literal", "key": "true"};
+    }
+    if (token.kind == "False") {
+      self.advance();
+      return {"kind": "literal", "key": "false"};
+    }
+    if (token.kind == "Nil") {
+      self.advance();
+      return {"kind": "literal", "key": "nil"};
+    }
+    if (self.accept("LBracket")) {
+      let keyExpr = self.parseExpression();
+      self.consume("RBracket", "expected ']' after the computed map key");
+      return {"kind": "computed", "key": keyExpr};
+    }
+    return self.failFound(self.ahead(),
+    "expected a string, identifier, scalar literal or [expr] map key");
   }
 
   fn parsePrimary(): ast.Node {
@@ -1109,11 +1180,46 @@ class Parser {
       self.advance();
       return ast.variableExpr(self.pos(token), token.lexeme);
     }
-    if (token.kind == "LBracket") {
-      return self.refuse(token, "an array literal");
+    if (self.accept("LBracket")) {
+      let open = self.previous();
+      let elements = [];
+      if (!self.check("RBracket")) {
+        while (true) {
+          if (self.check("RBracket")) {
+            break;
+          }
+          elements.push(self.parseExpression());
+          if (!self.accept("Comma")) {
+            break;
+          }
+        }
+      }
+      self.consume("RBracket", "expected ']' to close the array literal");
+      return ast.arrayExpr(self.pos(open), elements);
     }
-    if (token.kind == "LBrace") {
-      return self.refuse(token, "a map literal");
+    if (self.accept("LBrace")) {
+      let open = self.previous();
+      let entries = [];
+      if (!self.check("RBrace")) {
+        while (true) {
+          if (self.check("RBrace")) {
+            break;
+          }
+          let key = self.parseMapKey();
+          self.consume("Colon", "expected ':' after the map key");
+          let value = self.parseExpression();
+          if (key["kind"] == "computed") {
+            entries.push(ast.mapEntryComputed(key["key"], value));
+          } else {
+            entries.push(ast.mapEntryLiteral(key["key"], value));
+          }
+          if (!self.accept("Comma")) {
+            break;
+          }
+        }
+      }
+      self.consume("RBrace", "expected '}' to close the map literal");
+      return ast.mapExpr(self.pos(open), entries);
     }
     if (token.kind == "Fn" || token.kind == "Async") {
       return self.refuse(token, "a lambda");
