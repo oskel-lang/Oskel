@@ -759,8 +759,8 @@ std::string platformNameForTarget(const Target& target);
 // Returns 0 on success, 65 for a lowering error and 74 for a write failure.
 int emitNativeImage(const Bytecode& bytecode, const std::string& output, const Target& target,
                     LinkMode mode, Linker linker, bool emitObject, bool emitShared,
-                    bool autoHostedForUi, bool staticUi, bool sourcePositions, bool sourceTable,
-                    bool sourceSnippet, const HostRequirements& host,
+                    bool autoHostedForUi, bool staticUi, bool pie, bool sourcePositions,
+                    bool sourceTable, bool sourceSnippet, const HostRequirements& host,
                     const std::vector<std::string>& linkLibs,
                     const std::vector<std::string>& libraryPaths,
                     const std::vector<std::string>& linkObjects, const std::string& tool,
@@ -1004,6 +1004,7 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         options.libraries = effectiveLinkLibs;
         options.libraryPaths = effectiveLibraryPaths;
         options.subsystem = subsystem;
+        options.pie = pie;
         image = linkHostedExecutable(inputs, options);
       } else {
         // The historical path: the host C compiler resolves libc and writes the
@@ -1109,7 +1110,7 @@ std::string platformNameForTarget(const Target& target) {
 
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool emitShared, bool autoHostedForUi, bool staticUi,
+                bool emitObject, bool emitShared, bool autoHostedForUi, bool staticUi, bool pie,
                 bool sourcePositions, bool sourceTable, bool sourceSnippet,
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
@@ -1172,7 +1173,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
 
   const int status =
       emitNativeImage(bytecode, output, target, mode, linker, emitObject, emitShared,
-                      autoHostedForUi, staticUi, sourcePositions, sourceTable, sourceSnippet,
+                      autoHostedForUi, staticUi, pie, sourcePositions, sourceTable, sourceSnippet,
                       hostRequirements(compiler.loadedModulePaths(), bytecode), linkLibs,
                       libraryPaths, linkObjects, tool, name, subsystem);
   if (status == 0 && !headerPath.empty()) return writeExportHeader(bytecode, headerPath, tool);
@@ -1244,19 +1245,17 @@ bool loadBytecodeImage(const std::string& path, const ffi::AbiCapabilities& dest
 //
 // Returns 0 on success, 65 for a lowering error, 66 for an unreadable or
 // malformed file and 74 for a write failure.
-int buildBinaryFromBytecode(const std::string& path, const std::string& output,
-                            const Target& target, LinkMode mode, Linker linker, bool emitObject,
-                            bool emitShared, bool staticUi, bool sourcePositions, bool sourceTable,
-                            bool sourceSnippet, const std::vector<std::string>& linkLibs,
-                            const std::vector<std::string>& libraryPaths,
-                            const std::vector<std::string>& linkObjects,
-                            const std::string& headerPath, const std::string& tool,
-                            std::optional<PeSubsystem> subsystem) {
+int buildBinaryFromBytecode(
+    const std::string& path, const std::string& output, const Target& target, LinkMode mode,
+    Linker linker, bool emitObject, bool emitShared, bool staticUi, bool pie, bool sourcePositions,
+    bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
+    const std::vector<std::string>& libraryPaths, const std::vector<std::string>& linkObjects,
+    const std::string& headerPath, const std::string& tool, std::optional<PeSubsystem> subsystem) {
   Bytecode chunk;
   std::uint32_t needs = 0;
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool)) return 66;
   const int status = emitNativeImage(chunk, output, target, mode, linker, emitObject, emitShared,
-                                     /*autoHostedForUi=*/true, staticUi, sourcePositions,
+                                     /*autoHostedForUi=*/true, staticUi, pie, sourcePositions,
                                      sourceTable, sourceSnippet, HostRequirements::fromBits(needs),
                                      linkLibs, libraryPaths, linkObjects, tool, path, subsystem);
   if (status == 0 && !headerPath.empty()) return writeExportHeader(chunk, headerPath, tool);
@@ -1642,6 +1641,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   bool buildEmitObject = false;
   bool buildEmitShared = false;
   bool buildStaticUi = false;
+  bool buildPie = false;
   std::string buildHeader;
   std::vector<std::string> buildLinkLibs;
   std::vector<std::string> buildLibraryPaths;
@@ -1790,6 +1790,10 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
       buildStaticUi = true;
       continue;
     }
+    if (arg == "--pie") {
+      buildPie = true;
+      continue;
+    }
     if (arg == "--emit-header") {
       if (i + 1 >= arguments.size()) {
         std::cerr << tool << ": option '" << arg << "' needs an argument\n";
@@ -1892,6 +1896,26 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
               << "'\n";
     return 64;
   }
+  // A position-independent image is an artefact only the own linker writes, and
+  // only for x86-64 Linux: `--pie` next to a library build or the host linker
+  // would silently change nothing.
+  if (buildPie && buildLinker != Linker::Own) {
+    std::cerr << tool << ": '--pie' requires '--linker own'\n";
+    return 64;
+  }
+  if (buildPie && (buildEmitObject || buildEmitShared)) {
+    std::cerr << tool << ": '--pie' writes an executable, not an object or a shared library\n";
+    return 64;
+  }
+  if (buildPie && buildMode != LinkMode::Hosted) {
+    std::cerr << tool << ": '--pie' requires '--mode " << linkModeName(LinkMode::Hosted) << "'\n";
+    return 64;
+  }
+  if (buildPie && buildTarget.os != Os::Linux) {
+    std::cerr << tool << ": '--pie' is available for " << targetName(Target::linuxX64())
+              << " only\n";
+    return 64;
+  }
   if (buildStaticUi && buildEmitObject) {
     std::cerr << tool << ": '--static-ui' and '--emit-object' are mutually exclusive\n";
     return 64;
@@ -1971,8 +1995,9 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   if (isBytecodeImagePath(buildFile)) {
     const int code = buildBinaryFromBytecode(
         buildFile, buildOutput, buildTarget, buildMode, buildLinker, buildEmitObject,
-        buildEmitShared, buildStaticUi, buildSourcePositions, buildSourceTable, buildSourceSnippet,
-        buildLinkLibs, buildLibraryPaths, buildLinkObjects, buildHeader, tool, buildSubsystem);
+        buildEmitShared, buildStaticUi, buildPie, buildSourcePositions, buildSourceTable,
+        buildSourceSnippet, buildLinkLibs, buildLibraryPaths, buildLinkObjects, buildHeader, tool,
+        buildSubsystem);
     // An image carries its own modules, so the list is the image alone.
     if (code == 0 && !buildDepsFile.empty()) {
       buildDeps.push_back(buildFile);
@@ -1990,7 +2015,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   buildDeps.push_back(buildFile);
   const int code = buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
                                buildLinker, buildEmitObject, buildEmitShared, !buildModeExplicit,
-                               buildStaticUi, buildSourcePositions, buildSourceTable,
+                               buildStaticUi, buildPie, buildSourcePositions, buildSourceTable,
                                buildSourceSnippet, buildLinkLibs, buildLibraryPaths,
                                buildLinkObjects, buildHeader, tool, buildSubsystem, &buildDeps);
   if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {

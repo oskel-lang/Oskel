@@ -321,7 +321,7 @@ its own dump and its own differential gate:
   and `;`, over expressions that cover literals, names, the prefix operators,
   the binary chain, the ternary, calls, member access, indexing, grouping,
   **interpolated strings** and **ranges**. The gate is
-  `compiler/tests/ast_corpus.txt` (233 files today, and the list never
+  `compiler/tests/ast_corpus.txt` (232 files today, and the list never
   shrinks).
   A `fn` declaration is part of it: parameters (untyped, annotated, `rest...`),
   the return type and the type grammar it belongs to -- a name, a nullable one,

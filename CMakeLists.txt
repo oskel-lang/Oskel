@@ -4249,6 +4249,89 @@ if(BUILD_TESTING)
           "-DOSKEL_EXPECTED_OUTPUT=tdata 41\\npair 709\\nbump 42\\nagain 42\\ntbss 0\\nafter 5 42"
           "-DOSKEL_AR=${OSKEL_AR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
+      # PHASE 10.2f: the dynamic TLS models. A `-fPIC` object cannot assume its
+      # thread-local block sits at a fixed distance from the thread pointer, so
+      # it reaches it through the GOT: `__tls_get_addr` and a `{module, offset}`
+      # pair (general dynamic), one `TPOFF` slot (initial-exec) or a shared pair
+      # plus `DTPOFF` (local dynamic). The executable is module 1, so the linker
+      # fills all three from its own block layout.
+      add_library(oskel_link_tls_gd_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_tls_dynamic_helper.cpp")
+      set_target_properties(oskel_link_tls_gd_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE ON)
+      add_library(oskel_link_tls_ie_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_tls_dynamic_helper.cpp")
+      set_target_properties(oskel_link_tls_ie_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE ON)
+      target_compile_options(oskel_link_tls_ie_helper PRIVATE -ftls-model=initial-exec)
+      add_library(oskel_link_tls_ld_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_tls_dynamic_helper.cpp")
+      set_target_properties(oskel_link_tls_ld_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE ON)
+      target_compile_options(oskel_link_tls_ld_helper PRIVATE -ftls-model=local-dynamic)
+      foreach(tls_target oskel_link_tls_gd_helper oskel_link_tls_ie_helper
+                        oskel_link_tls_ld_helper)
+        if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+          target_compile_options(${tls_target} PRIVATE -fno-sanitize=all)
+        endif()
+      endforeach()
+      # The `gnu2` dialect is refused by name, so its object is only built when
+      # the compiler knows how to write one.
+      set(oskel_tls_desc_object "")
+      include(CheckCXXCompilerFlag)
+      check_cxx_compiler_flag("-mtls-dialect=gnu2" OSKEL_TLS_DESC_SUPPORTED)
+      if(OSKEL_TLS_DESC_SUPPORTED)
+        add_library(oskel_link_tls_desc_helper OBJECT
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_tls_dynamic_helper.cpp")
+        set_target_properties(oskel_link_tls_desc_helper PROPERTIES
+          POSITION_INDEPENDENT_CODE ON)
+        target_compile_options(oskel_link_tls_desc_helper PRIVATE -mtls-dialect=gnu2)
+        if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+          target_compile_options(oskel_link_tls_desc_helper PRIVATE -fno-sanitize=all)
+        endif()
+        set(oskel_tls_desc_object "$<TARGET_OBJECTS:oskel_link_tls_desc_helper>")
+      endif()
+      add_test(NAME oskel.build_hosted_own_link_tls_dynamic
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_tls_dynamic"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_tls_dynamic.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_tls_gd_helper>"
+          "-DOSKEL_HELPER_OBJECT_IE=$<TARGET_OBJECTS:oskel_link_tls_ie_helper>"
+          "-DOSKEL_HELPER_OBJECT_LD=$<TARGET_OBJECTS:oskel_link_tls_ld_helper>"
+          "-DOSKEL_HELPER_OBJECT_DESC=${oskel_tls_desc_object}"
+          "-DOSKEL_EXPECTED_OUTPUT=tdata 5\\nbump 42\\nagain 42\\nworker 105\\nmain 42\\ntbss 0\\nafter 9"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_link_tls_dynamic.cmake")
+      # PHASE 10.2f: the position-independent image. `--pie` writes `ET_DYN` at
+      # a base of 0 and records every absolute word as an `R_X86_64_RELATIVE`,
+      # so the loader can place the image anywhere. The helper reports the base
+      # `dl_iterate_phdr` gives the main object, which is 0 for a fixed image.
+      add_library(oskel_link_pie_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_pie_helper.cpp")
+      set_target_properties(oskel_link_pie_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE ON)
+      add_library(oskel_link_pie_absolute_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_pie_absolute_helper.c")
+      set_target_properties(oskel_link_pie_absolute_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE OFF)
+      target_compile_options(oskel_link_pie_absolute_helper PRIVATE -fno-pie)
+      foreach(pie_target oskel_link_pie_helper oskel_link_pie_absolute_helper)
+        if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+          target_compile_options(${pie_target} PRIVATE -fno-sanitize=all)
+        endif()
+      endforeach()
+      add_test(NAME oskel.build_hosted_own_link_pie
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_pie"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_pie.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_pie_helper>"
+          "-DOSKEL_ABSOLUTE_OBJECT=$<TARGET_OBJECTS:oskel_link_pie_absolute_helper>"
+          "-DOSKEL_EXPECTED_OUTPUT=pie true\\npage true\\ncounter 1\\npointer 42\\ncounter 2"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_link_pie.cmake")
       # PHASE 10.2e: a C++ exception. The throw needs the frame records
       # (`.eh_frame`), the table `PT_GNU_EH_FRAME` names (`.eh_frame_hdr`), the
       # landing pads (`.gcc_except_table`) and `libstdc++`'s personality, whose
@@ -9062,6 +9145,16 @@ endif()
     # `native_build_link_except` throws in a C++ helper: the frames, landing pads
     # and `libstdc++` personality are the image's, so the VM has nothing to run.
     if(name STREQUAL "native_build_link_except")
+      continue()
+    endif()
+    # `native_build_link_tls_dynamic` reaches its thread-locals through
+    # `__tls_get_addr`, and `native_build_link_pie` reads the base the loader
+    # chose: both bind helper objects the VM cannot resolve, so their
+    # `oskel.build_hosted_own_link_*` tests are the coverage.
+    if(name STREQUAL "native_build_link_tls_dynamic")
+      continue()
+    endif()
+    if(name STREQUAL "native_build_link_pie")
       continue()
     endif()
     # A struct in a C variadic's fixed prefix binds a helper the VM cannot

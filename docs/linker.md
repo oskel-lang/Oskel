@@ -12,7 +12,7 @@ The core lives in `include/native/link.h` and `src/frontend/native/`, inside
 
 | file | object format | output |
 |------|---------------|--------|
-| `link.cpp` | ELF64 | non-PIE `ET_EXEC` (Linux), `-r` `ET_REL` |
+| `link.cpp` | ELF64 | `ET_EXEC` (Linux, fixed `0x400000`) or `ET_DYN` (`--pie`), `-r` `ET_REL` |
 | `pe_link.cpp` | COFF `IMAGE_FILE_MACHINE_AMD64` | PE32+ (Windows), `-r` COFF |
 | `macho.cpp` | Mach-O | non-PIE `MH_EXECUTE` (macOS), `-r` `MH_OBJECT` |
 | `codesign.h` | Mach-O | ad-hoc code signature |
@@ -128,7 +128,7 @@ identical (`tests/build_hosted_own.cmake`).
 
 ## ELF64 (Linux)
 
-`linkHostedExecutable` emits a non-PIE `ET_EXEC` at `0x400000` with four
+`linkHostedExecutable` emits a fixed-address `ET_EXEC` at `0x400000` with four
 `PT_LOAD` segments, `PT_INTERP` (`/lib64/ld-linux-x86-64.so.2`), a SysV `.hash`
 (glibc accepts it; `.gnu.hash` is not used), a `.dynsym`/`.dynstr` of the
 undefined symbols, a standard PLT and `.got.plt`, and a `.dynamic` naming
@@ -145,8 +145,10 @@ reports an undefined name with exit 65. A library's `DT_SONAME` becomes its
 `DT_NEEDED`, so `--link-lib SDL3` records `libSDL3.so.0`, not the dev symlink.
 
 Supported relocations: `R_X86_64_64`, `R_X86_64_32`, `R_X86_64_32S`,
-`R_X86_64_PLT32`, `R_X86_64_PC32`, `R_X86_64_GOTPCREL`, `R_X86_64_GOTPCRELX`
-and `R_X86_64_REX_GOTPCRELX`. An undefined symbol is resolved by its kind: a
+`R_X86_64_PLT32`, `R_X86_64_PC32`, `R_X86_64_GOTPCREL`, `R_X86_64_GOTPCRELX`,
+`R_X86_64_REX_GOTPCRELX`, the thread-local family
+(`R_X86_64_TPOFF32/64`, `TLSGD`, `TLSLD`, `GOTTPOFF`, `DTPMOD64`,
+`DTPOFF32/64`) and, in a `--pie` image, `R_X86_64_RELATIVE` in the output. An undefined symbol is resolved by its kind: a
 function takes a PLT entry whatever form the reference has (`PLT32` *and*
 `PC32`/absolute, since in a non-PIE image the function's address is its stub),
 and a data symbol gets a copy relocation -- the executable defines it in
@@ -163,9 +165,52 @@ addend are combined. `.data`/`.bss`/`.init_array`/`.fini_array` join the RW
 `PT_LOAD` (`p_filesz` ends before `.bss`, `p_memsz` covers it), and the two
 arrays are named by `DT_INIT_ARRAY`/`DT_FINI_ARRAY` (plus their `SZ` tags), so
 a C++ object's static constructors run before the entry point and its
-destructors after the program returns. `.tbss`/`.tdata` and
-`.gcc_except_table` are ignored (TLS and C++ exceptions are not supported);
-`.eh_frame` is not loaded; a symbol defined there is reported by name.
+destructors after the program returns. `.tdata`/`.tbss` join the RW
+`PT_LOAD` and are described by `PT_TLS` (every `.tdata`, then every `.tbss`
+aligned to the largest of its alignments), so the loader copies the
+initialised half into each thread's block and zeroes the rest; `TPOFF32/64`
+resolve to `offset - roundUp(p_memsz, p_align)`, the dynamic models write a
+constant `{module, offset}` pair or offset word into the GOT (see below), and
+`-r` keeps both sections and their relocations. `.eh_frame` is loaded as
+read-only data and `.gcc_except_table*` merges into `.rodata`, so a C++
+`throw` unwinds: the linker reads `.eh_frame` back once the patches make the
+encodings final and generates the `.eh_frame_hdr` index `PT_GNU_EH_FRAME`
+names. A symbol defined in `.note.*`/`.comment` is reported by name.
+
+### Thread-local variables
+
+A thread-local reference is a block offset, never a process address, so the
+four models have four shapes and the linker resolves each one from its own
+layout:
+
+| model | relocations | what the image holds |
+|-------|-------------|----------------------|
+| local-exec | `TPOFF32`, `TPOFF64` | the displacement in the instruction |
+| initial-exec | `GOTTPOFF` | one GOT word holding the same displacement |
+| general dynamic | `TLSGD` (+ `__tls_get_addr`) | a two-word `{1, offset}` `tls_index` in the GOT |
+| local dynamic | `TLSLD`, `DTPMOD64`, `DTPOFF32/64` | a shared `{1, 0}` pair and the positive offset |
+
+An executable is module 1, so the pair needs no dynamic TLS relocation. The
+three TLSDESC relocations (`R_X86_64_GOTPC32_TLSDESC`, `TLSDESC`, `TLSDESC_CALL`)
+are refused by name: their descriptor is authored by the loader's resolver at
+run time and emulating it is a different design, so an object built with
+`-mtls-dialect=gnu2` is told to use `gnu`.
+
+### Position-independent images (`--pie`)
+
+`oskel build --pie --mode hosted --linker own` (and `oskelld --pie`) writes
+`ET_DYN` with a base of 0 and `DF_1_PIE` in `DT_FLAGS_1`, so the kernel places
+the image wherever ASLR likes. Every address in the file is then an offset:
+`e_entry`, the program headers, the dynamic table, `.eh_frame_hdr` and the
+`TPOFF` words as usual, and the three places the image itself stores an
+absolute address -- GOT slot 0 (`_DYNAMIC`), each local GOT slot and each
+`R_X86_64_64` -- become an `R_X86_64_RELATIVE` whose addend is the value the
+layout already produced. A 32-bit absolute reference (`R_X86_64_32`/`32S`)
+cannot be re-based and is refused with the `-fPIC`/`-fPIE` advice; the
+`R_X86_64_COPY` slots a data import needs keep working because the loader
+fills them. `--pie` requires `--linker own`, `--mode hosted` and the
+x86-64 Linux target, and it is an executable: `--emit-object`/`--emit-shared`
+reject it.
 
 ## PE32+ (Windows)
 
@@ -276,11 +321,13 @@ lowering/link messages and never writes a mis-compiled binary.
 
 - A runnable image is x86-64 only; the arm64 container is structural until the
   arm64 emitter lands.
-- TLS and C++ exceptions are not supported on ELF: `.tdata`/`.tbss` and
-  `.gcc_except_table` are ignored, and a symbol defined in an ignored section
-  is reported by name. A C++ object whose constructors and destructors travel
-  in `.init_array`/`.fini_array` does link, and a libc data symbol it reads
-  (`stdout`, `environ`) is satisfied by a copy relocation.
+- ELF reads only the compact 32-bit DWARF form, the pointer encodings a
+  `-fno-pie` object uses and the local-exec/initial-exec/general-dynamic/
+  local-dynamic TLS models. 64-bit DWARF, an indirect or
+  `textrel`/`funcrel`/`aligned` encoding, the `gnu2` TLSDESC dialect and thin
+  archives are refused by name. A libc data symbol (`stdout`, `environ`) is
+  satisfied by a copy relocation, and constructors travel in
+  `.init_array`/`.fini_array`.
 - The Mach-O executable link takes one object (use `-r` to combine several).
 - Writable data is emitted for every x86-64 object and placed by every linker:
   ELF `.data` in the RW `PT_LOAD`, COFF `.data` in a writable PE section,

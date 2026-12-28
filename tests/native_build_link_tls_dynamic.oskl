@@ -1,0 +1,21 @@
+// PHASE 10.2f: the general-dynamic TLS model. The helper is built `-fPIC`, so
+// its `__thread` variables are reached through `__tls_get_addr` and a
+// `{module, offset}` pair the own linker fills: `tdata` proves the loader copied
+// the initialised half into the thread's copy, `worker` proves the worker wrote
+// its own, and `main` proves the two do not interfere. The VM cannot resolve
+// these symbols, so `oskel.build_hosted_own_link_tls_dynamic` pins the literal
+// output and runs the same image under all three dynamic models.
+extern fn oskel_gd_read(): int;
+extern fn oskel_gd_bump(by: int): int;
+extern fn oskel_gd_zero_read(): int;
+extern fn oskel_gd_zero_set(value: int): void;
+extern fn oskel_gd_thread_bump(): int;
+
+print("tdata " + str(oskel_gd_read()));
+print("bump " + str(oskel_gd_bump(37)));
+print("again " + str(oskel_gd_read()));
+print("worker " + str(oskel_gd_thread_bump()));
+print("main " + str(oskel_gd_read()));
+print("tbss " + str(oskel_gd_zero_read()));
+oskel_gd_zero_set(9);
+print("after " + str(oskel_gd_zero_read()));

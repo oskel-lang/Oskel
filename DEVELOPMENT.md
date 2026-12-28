@@ -2993,9 +2993,8 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `%fs:` displacement; `-r` keeps both sections (with the `SHF_TLS` flag, and
   `.tbss` still `SHT_NOBITS`) and their relocations, so a second link derives
   the same block from the merged `.tdata` size, and its symbols keep
-  section-relative values. Only the local-exec model is expressible: the
-  general-dynamic model (`TLSGD`/`TLSLD`/`GOTTPOFF`, i.e. a `-fPIC` object's
-  `__tls_get_addr` call) and an absolute reference to a thread-local symbol are
+  section-relative values. Only the local-exec model is expressible here; the
+  dynamic ones are 10.2f, and an absolute reference to a thread-local symbol is
   reported by name instead of patched with an address that means something else.
 - **10.2e (done) — C++ exceptions (`.eh_frame`, `.gcc_except_table`).** A
   `throw` needs four things at once and the own linker now provides all of them.
@@ -3026,6 +3025,50 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   (`tests/hosted/link_except_helper.cpp`) whose throw crosses two frames,
   catches by type and rethrows, through the own link, `oskelld`, `oskelc`, `-r`
   and the host linker, and requires all six images to print the same output.
+- **10.2f (done) — the dynamic TLS models.** A `-fPIC` object cannot assume its
+  thread-local block sits at a fixed distance from the thread pointer, so it
+  reaches the block through the GOT: `TLSGD` names a two-word `tls_index` and
+  calls `__tls_get_addr`, `GOTTPOFF` reads one word holding the symbol's
+  `TPOFF`, and `TLSLD` plus `DTPMOD64`/`DTPOFF32|64` names the block and then
+  the symbol inside it. All three are constants once the link is over -- an
+  executable is module 1, and the symbol's offset inside its own block is known
+  -- so the linker writes them into the GOT and needs no dynamic TLS
+  relocation: the pair is `{1, offset}`, the initial-exec slot is the same
+  `offset - roundUp(p_memsz, p_align)` local-exec folds into the instruction,
+  and `TLSLD`'s pair is `{1, 0}`. The `TLSGD`/`TLSLD`/`GOTTPOFF` references are
+  `PC32` against that word, so they are patched like a `GOTPCREL`; `DTPMOD64`
+  writes 1 and `DTPOFF32|64` writes the positive offset from the block's start
+  (positive, unlike `TPOFF`, because `__tls_get_addr` adds it). `__tls_get_addr`
+  itself resolves through the PLT against libc like any other function import.
+  The three TLSDESC relocations (`GOTPC32_TLSDESC`/`TLSDESC`/`TLSDESC_CALL`) are
+  refused by name: the descriptor is a pair of words the loader's resolver
+  authors at run time, and emulating it is a different design, so an object
+  built `-mtls-dialect=gnu2` is told to use `gnu`. `tests/link_test.cpp::
+  testTlsDynamic` builds one hand-written object per model and asserts the
+  word's contents and the instruction that names it;
+  `oskel.build_hosted_own_link_tls_dynamic` links a real `-fPIC` C++ helper
+  (`tests/hosted/link_tls_dynamic_helper.cpp`) once per model and runs it, and
+  the worker thread in it is what proves the model is real: it writes its own
+  copy of a `.tdata` and a `.tbss` variable and the main thread must still read
+  the values it had.
+- **10.2g (done) — the position-independent image (`--pie`).** The image is
+  `ET_DYN` with a base of 0, `DF_1_PIE` in `DT_FLAGS_1`, and `e_entry`, the
+  program headers and the dynamic table all carry offsets rather than
+  addresses, so the kernel may place it anywhere. Every absolute word the
+  image itself writes -- GOT slot 0 (`_DYNAMIC`), each local GOT slot, and each
+  `R_X86_64_64` -- becomes an `R_X86_64_RELATIVE` whose addend is the value
+  already in the field, which is exactly the offset the layout produced, so the
+  file's bytes differ only in `e_type`, the flags word and the relocation
+  table. A 32-bit absolute reference (`R_X86_64_32`/`32S`) cannot be re-based at
+  all and is refused by name with the `-fPIC`/`-fPIE` advice it deserves.
+  `--pie` is opt-in, requires `--linker own` and `--mode hosted`, is available
+  on x86-64 Linux only, and is spelled the same way on `oskel build`,
+  `oskelc` and `oskelld`. `tests/link_test.cpp::testPie` asserts `e_type`,
+  `DF_1_PIE`, the first segment at 0, the RELATIVE that names `.dynamic`, and
+  that the same object without `--pie` is still `ET_EXEC`;
+  `oskel.build_hosted_own_link_pie` runs the image twice and requires the two
+  page numbers to differ (ASLR), checks the fixed image reports base 0, and
+  pins the `-fno-pie` refusal.
 - **10.3a (done) — Windows PE.** `linkWindowsExecutable`
   (`include/native/pe_link.h`, `src/frontend/native/pe_link.cpp`) parses COFF
   `IMAGE_FILE_MACHINE_AMD64` objects, merges `.text*`/`.rdata*`/`.data*`/

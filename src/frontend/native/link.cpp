@@ -66,13 +66,21 @@ constexpr std::uint32_t kR_x86_64Plt32 = 4;
 constexpr std::uint32_t kR_x86_64Copy = 5;
 constexpr std::uint32_t kR_x86_64GlobDat = 6;
 constexpr std::uint32_t kR_x86_64JumpSlot = 7;
+constexpr std::uint32_t kR_x86_64Relative = 8;
 constexpr std::uint32_t kR_x86_64GotPcRel = 9;
 constexpr std::uint32_t kR_x86_64_32 = 10;
 constexpr std::uint32_t kR_x86_64_32S = 11;
 constexpr std::uint32_t kR_x86_64DtpMod64 = 16;
 constexpr std::uint32_t kR_x86_64DtpOff64 = 17;
 constexpr std::uint32_t kR_x86_64Tpoff64 = 18;
+constexpr std::uint32_t kR_x86_64TlsGd = 19;
+constexpr std::uint32_t kR_x86_64TlsLd = 20;
+constexpr std::uint32_t kR_x86_64DtpOff32 = 21;
+constexpr std::uint32_t kR_x86_64GotTpOff = 22;
 constexpr std::uint32_t kR_x86_64Tpoff32 = 23;
+constexpr std::uint32_t kR_x86_64GotPc32TlsDesc = 34;
+constexpr std::uint32_t kR_x86_64TlsDesc = 36;
+constexpr std::uint32_t kR_x86_64TlsDescCall = 37;
 constexpr std::uint32_t kR_x86_64GotPcRelX = 41;
 constexpr std::uint32_t kR_x86_64RexGotPcRelX = 42;
 
@@ -111,6 +119,8 @@ constexpr std::int64_t kDtInitArraySz = 27;
 constexpr std::int64_t kDtFiniArraySz = 28;
 constexpr std::int64_t kDtFlags = 30;
 constexpr std::uint64_t kDfBindNow = 0x8;
+constexpr std::int64_t kDtFlags1 = 0x6ffffffb;
+constexpr std::uint64_t kDf1Pie = 0x08000000;
 
 constexpr std::uint64_t kEhdrSize = 64;
 constexpr std::uint64_t kPhdrSize = 56;
@@ -1332,6 +1342,14 @@ std::vector<std::uint8_t> linkHostedExecutable(
     throw LinkError(
         "the own linker supports x86_64-linux-sysv, x86_64-windows-win64 and x86_64-macos-sysv");
   }
+  // A position-independent image is loaded wherever the kernel's ASLR puts it,
+  // so every address in it is relative to a base this link does not choose.
+  // Only the ELF writer speaks `ET_DYN`; the PE and Mach-O images have their own
+  // base rules and no `R_X86_64_RELATIVE`.
+  if (options.pie && options.target.os != Os::Linux) {
+    throw LinkError("--pie writes a position-independent image for x86_64-linux-sysv only");
+  }
+  const std::uint64_t imageBase = options.pie ? 0 : kBaseAddress;
   std::vector<ObjectFile> objects = resolveInputs(inputs, {"main"});
   if (objects.empty()) throw LinkError("no input objects");
 
@@ -1403,6 +1421,10 @@ std::vector<std::uint8_t> linkHostedExecutable(
     bool defined = false;
     bool localGot = false;
     std::uint32_t localGotIndex = 0;
+    bool tlsPair = false;
+    std::uint32_t tlsPairIndex = 0;
+    bool tlsOffsetSlot = false;
+    std::uint32_t tlsOffsetSlotIndex = 0;
     Definition definition;
     std::int64_t addend = 0;
   };
@@ -1426,6 +1448,50 @@ std::vector<std::uint8_t> linkHostedExecutable(
   const auto addLocalGot = [&](const Definition& definition) {
     localGotSymbols.push_back(definition);
     return static_cast<std::uint32_t>(localGotSymbols.size() - 1);
+  };
+  // A thread-local reference through `__tls_get_addr` -- the general-dynamic
+  // model a `-fPIC` object uses -- reads a two-word `tls_index` from the GOT:
+  // the module number, then the offset of the symbol inside that module's
+  // block. An executable is one module (number 1, which the loader registers
+  // before `main`), so both words are constants known here: the pair needs no
+  // dynamic TLS relocation, only the `lea` that names it. The initial-exec
+  // model instead reads one word holding the symbol's `TPOFF`, which is the
+  // same constant local-exec folds into the instruction.
+  std::vector<Definition> tlsPairs;
+  std::unordered_map<std::string, std::uint32_t> tlsPairIndex;
+  const auto addTlsPair = [&](const Definition& definition, const std::string& name) {
+    const auto existing = tlsPairIndex.find(name);
+    if (existing != tlsPairIndex.end()) return existing->second;
+    tlsPairs.push_back(definition);
+    const auto index = static_cast<std::uint32_t>(tlsPairs.size() - 1);
+    tlsPairIndex.emplace(name, index);
+    return index;
+  };
+  std::vector<Definition> tlsOffsetSlots;
+  std::unordered_map<std::string, std::uint32_t> tlsOffsetSlotIndex;
+  const auto addTlsOffsetSlot = [&](const Definition& definition, const std::string& name) {
+    const auto existing = tlsOffsetSlotIndex.find(name);
+    if (existing != tlsOffsetSlotIndex.end()) return existing->second;
+    tlsOffsetSlots.push_back(definition);
+    const auto index = static_cast<std::uint32_t>(tlsOffsetSlots.size() - 1);
+    tlsOffsetSlotIndex.emplace(name, index);
+    return index;
+  };
+  // `TLSLD` names the block itself rather than a symbol in it, so one shared
+  // pair serves every such reference: module 1, offset 0.
+  bool hasTlsLdPair = false;
+  std::uint32_t tlsLdPairIndex = 0;
+  const auto addTlsLdPair = [&]() {
+    if (!hasTlsLdPair) {
+      Definition block;
+      block.section = SectionKind::Tdata;
+      block.offset = 0;
+      block.binding = kStbLocal;
+      tlsPairs.push_back(block);
+      tlsLdPairIndex = static_cast<std::uint32_t>(tlsPairs.size() - 1);
+      hasTlsLdPair = true;
+    }
+    return tlsLdPairIndex;
   };
   const auto isGotPcRel = [](std::uint32_t type) {
     return type == kR_x86_64GotPcRel || type == kR_x86_64GotPcRelX ||
@@ -1459,6 +1525,16 @@ std::vector<std::uint8_t> linkHostedExecutable(
       // only the local-exec model resolves, and the others get their own
       // message rather than this one.
       const bool tls = isTlsRelocationType(rela.type);
+      // TLSDESC -- the `gnu2` dialect -- calls a resolver through a descriptor
+      // whose two words the loader has to author, so it is refused by name
+      // instead of guessed. Its numbers sit outside the TLS range, which is why
+      // the refusal is not inside the branch that resolves the other models.
+      if (rela.type == kR_x86_64GotPc32TlsDesc || rela.type == kR_x86_64TlsDesc ||
+          rela.type == kR_x86_64TlsDescCall) {
+        throw LinkError("object '" + object.name + "' uses the TLSDESC TLS dialect for '" + label +
+                        "'; the own linker reads local-exec, general-dynamic and initial-exec "
+                        "-- rebuild it with -mtls-dialect=gnu");
+      }
       if (!isPcRelative(rela.type) && !absolute64 && !absolute32 && !tls) {
         throw LinkError("unsupported relocation type " +
                         std::to_string(rela.type) + " for '" + label + "'");
@@ -1551,10 +1627,28 @@ std::vector<std::uint8_t> linkHostedExecutable(
           patch.definition = definition;
         }
       }
-      if (isTlsRelocationType(rela.type) && rela.type != kR_x86_64Tpoff32 &&
-          rela.type != kR_x86_64Tpoff64) {
-        throw LinkError("object '" + object.name + "' needs the dynamic TLS model for '" +
-                        symbol.name + "'; the own linker supports the local-exec one (TPOFF32)");
+      if (isTlsRelocationType(rela.type)) {
+        // A thread-local reference has four shapes. Local-exec (`TPOFF32/64`)
+        // folds the offset from the thread pointer into the instruction.
+        // General dynamic (`TLSGD`) and initial-exec (`GOTTPOFF`) read a word
+        // from the GOT instead, which this linker fills with the same
+        // constants. Local dynamic (`TLSLD` plus `DTPMOD/DTPOFF`) names the
+        // block and then the symbol inside it.
+        const bool threadLocal = isDefined && (definition.section == SectionKind::Tdata ||
+                                               definition.section == SectionKind::Tbss);
+        if (!threadLocal && rela.type != kR_x86_64TlsLd && rela.type != kR_x86_64DtpMod64) {
+          throw LinkError("TLS relocation for '" + label + "' does not name a thread-local symbol");
+        }
+        if (rela.type == kR_x86_64TlsGd || rela.type == kR_x86_64TlsLd) {
+          patch.tlsPair = true;
+          patch.tlsPairIndex =
+              rela.type == kR_x86_64TlsLd ? addTlsLdPair() : addTlsPair(definition, label);
+          patch.defined = false;
+        } else if (rela.type == kR_x86_64GotTpOff) {
+          patch.tlsOffsetSlot = true;
+          patch.tlsOffsetSlotIndex = addTlsOffsetSlot(definition, label);
+          patch.defined = false;
+        }
       }
       patches.push_back(std::move(patch));
     }
@@ -1670,6 +1764,10 @@ std::vector<std::uint8_t> linkHostedExecutable(
   std::unordered_map<std::string, std::size_t> copyIndex;
   for (const Patch& patch : patches) {
     if (patch.defined || patch.localGot) continue;
+    // A thread-local reference was resolved to its GOT pair or slot while the
+    // relocation was read, so it is not an undefined symbol at all: the pair
+    // holds the module number and the offset, never an import.
+    if (patch.tlsPair || patch.tlsOffsetSlot) continue;
     if (patch.type == kR_x86_64Plt32) {
       addPlt(patch.symbol);
       continue;
@@ -1774,13 +1872,34 @@ std::vector<std::uint8_t> linkHostedExecutable(
   const std::uint64_t chainCount = 1 + dynSymbols.size();
   const std::uint64_t bucketCount = std::max<std::uint64_t>(1, chainCount);
   const std::uint64_t hashSize = 8 + 4 * bucketCount + 4 * chainCount;
+  // A position-independent image cannot write a final address into a file: the
+  // base is the kernel's choice. Every absolute word the image itself stores --
+  // the `_DYNAMIC` pointer in GOT slot 0, each local GOT slot, and each
+  // 64-bit relocation -- becomes an `R_X86_64_RELATIVE` whose addend is the
+  // value already in the field, so the layout stays identical and only the
+  // loader's arithmetic differs.
+  std::uint64_t relativeCount = 0;
+  if (options.pie) {
+    relativeCount = 1 + localGotSymbols.size();
+    for (const Patch& patch : patches) {
+      if (patch.type == kR_x86_64_64) ++relativeCount;
+    }
+  }
   const std::uint64_t relaPltSize = pltSymbols.size() * kRelaSize;
-  const std::uint64_t relaDynSize = (gotSymbols.size() + copySymbols.size()) * kRelaSize;
+  const std::uint64_t relaDynSize =
+      (gotSymbols.size() + copySymbols.size() + relativeCount) * kRelaSize;
   const std::uint64_t pltSize = 16 * (1 + pltSymbols.size());
+  // The GOT is three header words, one PLT slot per imported function, one
+  // GLOB_DAT slot per imported datum, one address per local symbol, and then the
+  // thread-local words: two per `__tls_get_addr` pair and one per initial-exec
+  // offset. Every entry is 8 bytes and the table starts 8-aligned, so a pair
+  // never straddles an alignment boundary.
+  const std::uint64_t tlsGotWords = 2 * tlsPairs.size() + tlsOffsetSlots.size();
   const std::uint64_t gotSize =
-      8 * (3 + pltSymbols.size() + gotSymbols.size() + localGotSymbols.size());
+      8 * (3 + pltSymbols.size() + gotSymbols.size() + localGotSymbols.size() + tlsGotWords);
   const std::uint64_t dynamicEntries = needed.size() + 12 + (relaDynSize == 0 ? 0 : 3) +
-                                       (initArraySize == 0 ? 0 : 2) + (finiArraySize == 0 ? 0 : 2);
+                                       (initArraySize == 0 ? 0 : 2) + (finiArraySize == 0 ? 0 : 2) +
+                                       (options.pie ? 1 : 0);
   const std::uint64_t dynamicSize = (dynamicEntries + 1) * kDynSize;
   const bool hasRodata = rodataSize != 0;
   const bool hasData = dataSize != 0;
@@ -1801,9 +1920,9 @@ std::vector<std::uint8_t> linkHostedExecutable(
   const bool hasRoSection = hasRodata || hasEhFrame;
   const std::uint64_t phnum = 7 + (hasRoSection ? 1 : 0) + (hasTls ? 1 : 0) + (hasEhFrame ? 1 : 0);
 
-  // --- Layout. `vaddr(offset) == kBaseAddress + offset` for every allocated
+  // --- Layout. `vaddr(offset) == imageBase + offset` for every allocated
   // block, because each segment starts page-aligned with p_offset == p_vaddr -
-  // kBaseAddress. ---
+  // imageBase. ---
   std::uint64_t offset = kEhdrSize + phnum * kPhdrSize;
   const std::uint64_t interpOff = offset;
   offset += interpSize;
@@ -2012,10 +2131,13 @@ std::vector<std::uint8_t> linkHostedExecutable(
   put8(out, 5, kElfDataLsb);
   put8(out, 6, kEvCurrent);
   put8(out, 7, 0);
-  put16(out, 16, kEtExec);
+  // `ET_DYN` with a base of 0 is what makes the image position independent: the
+  // loader picks where it lands and `DF_1_PIE` says the entry point is an
+  // offset, not an address.
+  put16(out, 16, options.pie ? kEtDyn : kEtExec);
   put16(out, 18, kEmX86_64);
   put32(out, 20, kEvCurrent);
-  put64(out, 24, kBaseAddress + startOff);  // e_entry
+  put64(out, 24, imageBase + startOff);     // e_entry
   put64(out, 32, kEhdrSize);                // e_phoff
   put64(out, 40, shoff);                    // e_shoff
   put32(out, 48, 0);                        // e_flags
@@ -2042,32 +2164,28 @@ std::vector<std::uint8_t> linkHostedExecutable(
     put64(out, ph + 48, alignment);
     ph += kPhdrSize;
   };
-  phdr(kPtPhdr, kPfR, kEhdrSize, kBaseAddress + kEhdrSize, phnum * kPhdrSize,
-       phnum * kPhdrSize, 8);
-  phdr(kPtInterp, kPfR, interpOff, kBaseAddress + interpOff, interpSize, interpSize, 1);
-  phdr(kPtLoad, kPfR, 0, kBaseAddress, readOnlyEnd, readOnlyEnd, kPageSize);
-  phdr(kPtLoad, kPfR | kPfX, rxStart, kBaseAddress + rxStart, rxEnd - rxStart,
-       rxEnd - rxStart, kPageSize);
+  phdr(kPtPhdr, kPfR, kEhdrSize, imageBase + kEhdrSize, phnum * kPhdrSize, phnum * kPhdrSize, 8);
+  phdr(kPtInterp, kPfR, interpOff, imageBase + interpOff, interpSize, interpSize, 1);
+  phdr(kPtLoad, kPfR, 0, imageBase, readOnlyEnd, readOnlyEnd, kPageSize);
+  phdr(kPtLoad, kPfR | kPfX, rxStart, imageBase + rxStart, rxEnd - rxStart, rxEnd - rxStart,
+       kPageSize);
   if (hasRoSection) {
-    phdr(kPtLoad, kPfR, roStart, kBaseAddress + roStart, roEnd - roStart, roEnd - roStart,
-         kPageSize);
+    phdr(kPtLoad, kPfR, roStart, imageBase + roStart, roEnd - roStart, roEnd - roStart, kPageSize);
   }
   if (hasEhFrame) {
     // The table names where each FDE starts, so the unwinder finds one without
     // anything registering the frame: glibc asks this segment before falling
     // back to a run-time registration this image never performs.
-    phdr(kPtGnuEhFrame, kPfR, ehFrameHdrOff, kBaseAddress + ehFrameHdrOff, ehFrameHdrSize,
+    phdr(kPtGnuEhFrame, kPfR, ehFrameHdrOff, imageBase + ehFrameHdrOff, ehFrameHdrSize,
          ehFrameHdrSize, 8);
   }
-  phdr(kPtLoad, kPfR | kPfW, rwStart, kBaseAddress + rwStart, rwEnd - rwStart,
-       rwMemSize, kPageSize);
-  phdr(kPtDynamic, kPfR | kPfW, dynamicOff, kBaseAddress + dynamicOff, dynamicSize,
-       dynamicSize, 8);
+  phdr(kPtLoad, kPfR | kPfW, rwStart, imageBase + rwStart, rwEnd - rwStart, rwMemSize, kPageSize);
+  phdr(kPtDynamic, kPfR | kPfW, dynamicOff, imageBase + dynamicOff, dynamicSize, dynamicSize, 8);
   if (hasTls) {
     // The loader copies `p_filesz` bytes out of the mapped `.tdata` and zeroes
     // the rest of the block, then places it relative to the thread pointer:
     // `TPOFF` is measured from the end of the block rounded to `p_align`.
-    phdr(kPtTls, kPfR, tdataOff, kBaseAddress + tdataOff, tdataSize, tlsMemSize, tlsAlign);
+    phdr(kPtTls, kPfR, tdataOff, imageBase + tdataOff, tdataSize, tlsMemSize, tlsAlign);
   }
   phdr(kPtGnuStack, kPfR | kPfW, 0, 0, 0, 0, 0x10);
 
@@ -2088,7 +2206,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
       put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | kSttObject));
       put8(out, sym + 5, 0);
       put16(out, sym + 6, static_cast<std::uint16_t>(bssSection));
-      put64(out, sym + 8, kBaseAddress + bssOff + entry.offset);
+      put64(out, sym + 8, imageBase + bssOff + entry.offset);
       put64(out, sym + 16, entry.size);
     } else {
       put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | kSttNotype));
@@ -2123,7 +2241,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   // .rela.plt and .rela.dyn
   std::uint64_t relaOff = relaPltOff;
   for (std::size_t i = 0; i < pltSymbols.size(); ++i) {
-    put64(out, relaOff, kBaseAddress + gotOff + 8 * (3 + i));
+    put64(out, relaOff, imageBase + gotOff + 8 * (3 + i));
     put64(out, relaOff + 8,
           (static_cast<std::uint64_t>(dynIndex.at(pltSymbols[i])) << 32) |
               kR_x86_64JumpSlot);
@@ -2132,7 +2250,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   }
   relaOff = relaDynOff;
   for (std::size_t i = 0; i < gotSymbols.size(); ++i) {
-    put64(out, relaOff, kBaseAddress + gotOff + 8 * (3 + pltSymbols.size() + i));
+    put64(out, relaOff, imageBase + gotOff + 8 * (3 + pltSymbols.size() + i));
     put64(out, relaOff + 8,
           (static_cast<std::uint64_t>(dynIndex.at(gotSymbols[i])) << 32) |
               kR_x86_64GlobDat);
@@ -2140,7 +2258,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
     relaOff += kRelaSize;
   }
   for (const CopySymbol& copy : copySymbols) {
-    put64(out, relaOff, kBaseAddress + bssOff + copy.offset);
+    put64(out, relaOff, imageBase + bssOff + copy.offset);
     put64(out, relaOff + 8,
           (static_cast<std::uint64_t>(dynIndex.at(copy.name)) << 32) | kR_x86_64Copy);
     put64(out, relaOff + 16, 0);
@@ -2199,36 +2317,74 @@ std::vector<std::uint8_t> linkHostedExecutable(
       default: return 0;
     }
   };
+  const std::uint64_t tlsGotStart =
+      gotOff + 8 * (3 + pltSymbols.size() + gotSymbols.size() + localGotSymbols.size());
+  // Every absolute word this loop stores, plus GOT slot 0 and the local GOT
+  // slots, is an `R_X86_64_RELATIVE` in a position-independent image. The value
+  // written is already relative to the image's base (that base is 0), so the
+  // entry only records where the loader has to add its own.
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> relativeWrites;
+  const auto recordRelative = [&](std::uint64_t at, std::uint64_t value) {
+    if (options.pie) relativeWrites.emplace_back(at, value);
+  };
   for (const Patch& patch : patches) {
     const std::uint64_t base = sectionBase(patch.writeSection);
-    const std::uint64_t place = kBaseAddress + base + patch.writeOffset;
+    const std::uint64_t place = imageBase + base + patch.writeOffset;
     std::uint64_t target = 0;
-    if (patch.defined) {
-      target = kBaseAddress + sectionBase(patch.definition.section) +
-               patch.definition.offset;
+    if (patch.tlsPair) {
+      target = imageBase + tlsGotStart + 16 * patch.tlsPairIndex;
+    } else if (patch.tlsOffsetSlot) {
+      target = imageBase + tlsGotStart + 16 * tlsPairs.size() + 8 * patch.tlsOffsetSlotIndex;
+    } else if (patch.defined) {
+      target = imageBase + sectionBase(patch.definition.section) + patch.definition.offset;
     } else if (patch.localGot) {
-      target = kBaseAddress + gotOff +
-               8 * (3 + pltSymbols.size() + gotSymbols.size() +
-                    patch.localGotIndex);
+      target = imageBase + gotOff +
+               8 * (3 + pltSymbols.size() + gotSymbols.size() + patch.localGotIndex);
     } else {
       const auto copy = copyIndex.find(patch.symbol);
       if (copy != copyIndex.end()) {
-        target = kBaseAddress + bssOff + copySymbols[copy->second].offset;
+        target = imageBase + bssOff + copySymbols[copy->second].offset;
       } else if (pltIndex.count(patch.symbol) != 0) {
-        target = kBaseAddress + pltOff + 16 * (1 + pltIndex.at(patch.symbol));
+        target = imageBase + pltOff + 16 * (1 + pltIndex.at(patch.symbol));
       } else {
-        target = kBaseAddress + gotOff + 8 * (3 + pltSymbols.size() + gotIndex.at(patch.symbol));
+        target = imageBase + gotOff + 8 * (3 + pltSymbols.size() + gotIndex.at(patch.symbol));
       }
     }
-    // Only the local-exec model is expressible: an absolute or PC-relative
-    // reference to a thread-local symbol names an offset inside the block, not a
-    // process address, so it is refused instead of patched with `target`.
+    // A thread-local symbol names an offset inside the block, never a process
+    // address: an absolute or plain PC-relative reference to one has no meaning,
+    // so it is refused instead of patched with `target`. The dynamic models
+    // were resolved above -- their GOT pair or slot is the target -- and the
+    // local-dynamic pair's offset words carry the block's own numbers.
     if (patch.defined &&
         (patch.definition.section == SectionKind::Tdata ||
          patch.definition.section == SectionKind::Tbss) &&
-        patch.type != kR_x86_64Tpoff32 && patch.type != kR_x86_64Tpoff64) {
+        patch.type != kR_x86_64Tpoff32 && patch.type != kR_x86_64Tpoff64 &&
+        patch.type != kR_x86_64DtpMod64 && patch.type != kR_x86_64DtpOff32 &&
+        patch.type != kR_x86_64DtpOff64) {
       throw LinkError("'" + patch.symbol +
-                      "' is thread-local; only TPOFF32/TPOFF64 (local-exec) is supported");
+                      "' is thread-local; an absolute or PC-relative reference to it has no "
+                      "meaning -- use TPOFF32/TPOFF64, TLSGD or GOTTPOFF");
+    }
+    if (patch.type == kR_x86_64DtpMod64 || patch.type == kR_x86_64DtpOff32 ||
+        patch.type == kR_x86_64DtpOff64) {
+      // Local dynamic: the module number is 1 for the executable, and DTPOFF is
+      // the symbol's position inside the block -- the positive offset
+      // `__tls_get_addr` adds to the block it was handed, unlike `TPOFF`, which
+      // is measured back from the thread pointer.
+      const std::int64_t value =
+          patch.type == kR_x86_64DtpMod64
+              ? 1
+              : static_cast<std::int64_t>(patch.definition.offset) + patch.addend;
+      if (patch.type == kR_x86_64DtpOff32) {
+        if (value < std::numeric_limits<std::int32_t>::min() ||
+            value > std::numeric_limits<std::int32_t>::max()) {
+          throw LinkError("TLS relocation for '" + patch.symbol + "' does not fit in 32 bits");
+        }
+        put32(out, base + patch.writeOffset, static_cast<std::uint32_t>(value));
+        continue;
+      }
+      put64(out, base + patch.writeOffset, static_cast<std::uint64_t>(value));
+      continue;
     }
     if (patch.type == kR_x86_64Tpoff32 || patch.type == kR_x86_64Tpoff64) {
       // A thread-local symbol is addressed relative to the thread pointer, and
@@ -2255,18 +2411,27 @@ std::vector<std::uint8_t> linkHostedExecutable(
       continue;
     }
     if (patch.type == kR_x86_64_64) {
-      put64(out, base + patch.writeOffset,
-            static_cast<std::uint64_t>(static_cast<std::int64_t>(target) +
-                                       patch.addend));
+      const std::uint64_t value =
+          static_cast<std::uint64_t>(static_cast<std::int64_t>(target) + patch.addend);
+      put64(out, base + patch.writeOffset, value);
+      recordRelative(base + patch.writeOffset, value);
       continue;
     }
-    const bool pcRelative =
-        patch.type == kR_x86_64Pc32 || patch.type == kR_x86_64Plt32 ||
-        patch.type == kR_x86_64GotPcRel || patch.type == kR_x86_64GotPcRelX ||
-        patch.type == kR_x86_64RexGotPcRelX;
+    // `TLSGD`, `TLSLD` and `GOTTPOFF` are `R_X86_64_PC32` against a GOT word,
+    // so the displacement is measured from the instruction like every other
+    // PC-relative form.
+    const bool pcRelative = patch.type == kR_x86_64Pc32 || patch.type == kR_x86_64Plt32 ||
+                            patch.type == kR_x86_64GotPcRel || patch.type == kR_x86_64GotPcRelX ||
+                            patch.type == kR_x86_64RexGotPcRelX || patch.type == kR_x86_64TlsGd ||
+                            patch.type == kR_x86_64TlsLd || patch.type == kR_x86_64GotTpOff;
     const std::int64_t value =
         static_cast<std::int64_t>(target) + patch.addend -
         (pcRelative ? static_cast<std::int64_t>(place) : 0);
+    if (options.pie && (patch.type == kR_x86_64_32 || patch.type == kR_x86_64_32S)) {
+      throw LinkError("relocation for '" + patch.symbol +
+                      "' is a 32-bit absolute address, which a position-independent image "
+                      "cannot re-base; build the object with -fPIC or -fPIE");
+    }
     if (patch.type == kR_x86_64_32) {
       if (value < 0 ||
           value > static_cast<std::int64_t>(
@@ -2283,8 +2448,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
   }
 
   if (hasEhFrame) {
-    const std::uint64_t ehFrameAddress = kBaseAddress + ehFrameOff;
-    const std::uint64_t headerAddress = kBaseAddress + ehFrameHdrOff;
+    const std::uint64_t ehFrameAddress = imageBase + ehFrameOff;
+    const std::uint64_t headerAddress = imageBase + ehFrameHdrOff;
     const std::vector<std::uint8_t> frames(
         out.begin() + static_cast<std::ptrdiff_t>(ehFrameOff),
         out.begin() + static_cast<std::ptrdiff_t>(ehFrameOff + ehFrameSize));
@@ -2297,8 +2462,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
   }
 
   // .plt
-  const std::uint64_t pltVaddr = kBaseAddress + pltOff;
-  const std::uint64_t gotVaddr = kBaseAddress + gotOff;
+  const std::uint64_t pltVaddr = imageBase + pltOff;
+  const std::uint64_t gotVaddr = imageBase + gotOff;
   put8(out, pltOff + 0, 0xFF);
   put8(out, pltOff + 1, 0x35);
   put32(out, pltOff + 2, static_cast<std::uint32_t>((gotVaddr + 8) - (pltVaddr + 6)));
@@ -2325,9 +2490,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
 
   // .text.start: the canonical crt1 `_start`, so libc is initialised before the
   // program's `malloc` runs.
-  const std::uint64_t startVaddr = kBaseAddress + startOff;
-  const std::uint64_t mainVaddr =
-      kBaseAddress + textOff + mainDefinition->second.offset;
+  const std::uint64_t startVaddr = imageBase + startOff;
+  const std::uint64_t mainVaddr = imageBase + textOff + mainDefinition->second.offset;
   const std::uint64_t startGot =
       gotVaddr + 8 * (3 + static_cast<std::uint64_t>(pltIndex.at("__libc_start_main")));
   const std::uint8_t startBytes[kStartSize] = {
@@ -2354,11 +2518,44 @@ std::vector<std::uint8_t> linkHostedExecutable(
   // .got.plt. Slot 0 is the address of `_DYNAMIC`; slots 1 and 2 are the
   // resolver's, filled by the loader. Binding is eager (`DT_BIND_NOW`), so the
   // PLT slots can start at zero.
-  put64(out, gotOff, kBaseAddress + dynamicOff);
+  put64(out, gotOff, imageBase + dynamicOff);
+  recordRelative(gotOff, imageBase + dynamicOff);
   for (std::size_t i = 0; i < localGotSymbols.size(); ++i) {
-    put64(out, gotOff + 8 * (3 + pltSymbols.size() + gotSymbols.size() + i),
-          kBaseAddress + sectionBase(localGotSymbols[i].section) +
-              localGotSymbols[i].offset);
+    const std::uint64_t at = gotOff + 8 * (3 + pltSymbols.size() + gotSymbols.size() + i);
+    const std::uint64_t value =
+        imageBase + sectionBase(localGotSymbols[i].section) + localGotSymbols[i].offset;
+    put64(out, at, value);
+    recordRelative(at, value);
+  }
+  // The thread-local words. A pair is `{module, offset}`: the executable is
+  // module 1, and the offset is the symbol's position at the start of the block,
+  // which is what `__tls_get_addr` adds to the block the loader gives the
+  // thread. An initial-exec slot holds the `TPOFF` the instruction would have
+  // carried, measured back from the thread pointer like local-exec's.
+  for (std::size_t i = 0; i < tlsPairs.size(); ++i) {
+    put64(out, tlsGotStart + 16 * i, 1);
+    put64(out, tlsGotStart + 16 * i + 8, tlsPairs[i].offset);
+  }
+  for (std::size_t i = 0; i < tlsOffsetSlots.size(); ++i) {
+    put64(out, tlsGotStart + 16 * tlsPairs.size() + 8 * i,
+          static_cast<std::uint64_t>(static_cast<std::int64_t>(tlsOffsetSlots[i].offset) -
+                                     static_cast<std::int64_t>(tlsTpOffset)));
+  }
+
+  // The `.rela.dyn` entries for everything above that stores an absolute
+  // address. They come last in the table, after the loader-resolved ones, so the
+  // symbol index is 0 and the addend is the value already in the field.
+  if (options.pie) {
+    if (relativeWrites.size() != relativeCount) {
+      throw LinkError("internal: `.rela.dyn` relative count changed after the layout");
+    }
+    std::uint64_t at = relaDynOff + (gotSymbols.size() + copySymbols.size()) * kRelaSize;
+    for (const auto& entry : relativeWrites) {
+      put64(out, at, imageBase + entry.first);
+      put64(out, at + 8, kR_x86_64Relative);
+      put64(out, at + 16, entry.second);
+      at += kRelaSize;
+    }
   }
 
   // .dynamic
@@ -2371,30 +2568,31 @@ std::vector<std::uint8_t> linkHostedExecutable(
   for (const std::uint32_t neededOffset : neededOffsets) {
     dyn(kDtNeeded, neededOffset);
   }
-  dyn(kDtHash, kBaseAddress + hashOff);
-  dyn(kDtStrtab, kBaseAddress + dynstrOff);
-  dyn(kDtSymtab, kBaseAddress + dynsymOff);
+  dyn(kDtHash, imageBase + hashOff);
+  dyn(kDtStrtab, imageBase + dynstrOff);
+  dyn(kDtSymtab, imageBase + dynsymOff);
   dyn(kDtStrsz, dynstrSize);
   dyn(kDtSyment, kSymSize);
   dyn(kDtPltGot, gotVaddr);
   dyn(kDtPltRelSz, relaPltSize);
   dyn(kDtPltRel, kDtRela);
-  dyn(kDtJmprel, kBaseAddress + relaPltOff);
+  dyn(kDtJmprel, imageBase + relaPltOff);
   if (relaDynSize != 0) {
-    dyn(kDtRela, kBaseAddress + relaDynOff);
+    dyn(kDtRela, imageBase + relaDynOff);
     dyn(kDtRelaSz, relaDynSize);
     dyn(kDtRelaEnt, kRelaSize);
   }
   if (hasInitArray) {
-    dyn(kDtInitArray, kBaseAddress + initArrayOff);
+    dyn(kDtInitArray, imageBase + initArrayOff);
     dyn(kDtInitArraySz, initArraySize);
   }
   if (hasFiniArray) {
-    dyn(kDtFiniArray, kBaseAddress + finiArrayOff);
+    dyn(kDtFiniArray, imageBase + finiArrayOff);
     dyn(kDtFiniArraySz, finiArraySize);
   }
   dyn(kDtBindNow, 0);
   dyn(kDtFlags, kDfBindNow);
+  if (options.pie) dyn(kDtFlags1, kDf1Pie);
   dyn(kDtDebug, 0);
   dyn(kDtNull, 0);
 
@@ -2407,7 +2605,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
     put32(out, sh + 0, spec.nameOffset);
     put32(out, sh + 4, spec.type);
     put64(out, sh + 8, spec.flags);
-    put64(out, sh + 16, (spec.flags & kShfAlloc) != 0 ? kBaseAddress + spec.offset : 0);
+    put64(out, sh + 16, (spec.flags & kShfAlloc) != 0 ? imageBase + spec.offset : 0);
     put64(out, sh + 24, spec.offset);
     put64(out, sh + 32, spec.size);
     put32(out, sh + 40, spec.link);
