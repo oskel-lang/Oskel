@@ -466,23 +466,23 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     outside the messages: a bound method **read as a value** (`var f =
     xs.push`) is refused with `type 'array' has no member 'push'` where the VM
     binds a closure (`m.length = 2` used to be refused on a map too, and now
-    stores the key, as the VM does). What closes it is a refactor, not a
-    branch, and the design is checked against the emitters: the four chains are
-    *inline code per call site* -- they address the receiver and the argument
-    window through `recvReg`/`ins.a` and store the answer into the frame's
-    register slot -- while the value has to be a closure whose body runs the
-    same method for its own `(args, argc, self)` (that is how `oskel_call`
-    enters a body) allocated by `oskel_closure(code, arity, upvalues,
-    display)`. So (a) each chain becomes one emitter parameterised by the
-    receiver slot, the destination slot and the argument-window base, called
-    twice: from the fused site as today, and from a generated body whose
-    receiver arrives in a cell and whose arguments arrive in its own window;
-    and (b) the `GETTABLE` read path answers a method name with that closure,
-    one body per name the chunk actually reads, the way `usedMethods` already
-    scopes WebAssembly's tree-shaking. A second set of hand-written bodies is
-    what this avoids: two implementations of `push` drift the moment one
-    changes, which is the defect `method_parity` exists to catch. The
-    `macos-latest` job is red on three
+    stores the key, as the VM does). The mechanism landed with `range`, and it
+    is what the other three families extend: each chain is one emitter
+    parameterised by a `MethodArmCtx` -- receiver slot, destination slot,
+    argument-window base and how the count arrives -- called twice, from the
+    fused site with the site's own count and from a generated body
+    (`emitMethodValueBody`) that is entered the way `oskel_call` enters any
+    body (x0 the window, x1 the count, x2 the closure), takes the receiver out
+    of the closure's first cell and copies the arguments into a window of its
+    own; `GETTABLE` answers a method name with `oskel_closure(code, arity, 1,
+    0)` over a `oskel_cell_new(receiver)`, one body per name the chunk reads.
+    A second set of hand-written bodies is what this avoids: two
+    implementations of `push` drift the moment one changes, which is the defect
+    `method_parity` exists to catch. What `map`, `string` and `array` still
+    need is the count turned into a runtime test: 16 arms branch on the site's
+    static count (`get`'s optional default, `padStart`'s fill, `byteIndexOf`'s
+    start, `sort`'s comparator, `push`'s variadic tail), and a body sees the
+    count only in x23. The `macos-latest` job is red on three
     arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
     `oskel.build_arm64_own` -- and was red before this item too (the same three
     fail on `2abb2f1b`): the cc-linked image prints a garbage tail on every
