@@ -10,17 +10,29 @@
  * The `...Hex` forms return lowercase hexadecimal text, and `crc32` returns an
  * unsigned 32-bit integer.
  *
- * SHA-256, SHA-1 and HMAC-SHA256 are implemented over 32-bit arithmetic
- * (`&`, `|`, `^`, `<<`, `>>`, `~`), so the module is plain Oskel and behaves
- * identically on the development VM, under `oskel build` and on WebAssembly.
- * SHA-1 is provided for legacy protocols and UUID v5; use SHA-256 for new
- * designs. The hashes are not constant-time, and `constantTimeEqual` is the
- * comparison helper for a tag or a digest that an attacker can time.
+ * SHA-256, SHA-1 and their HMAC forms are implemented over 32-bit arithmetic
+ * (`&`, `|`, `^`, `<<`, `>>`, `~`), and SHA-512, SHA-384 and HMAC-SHA512 over
+ * 64-bit words, so the module is plain Oskel and behaves identically on the
+ * development VM, under `oskel build` and on WebAssembly. SHA-1 is provided for
+ * legacy protocols and UUID v5; use SHA-256 or SHA-512 for new designs, and
+ * SHA-512 where a 64-bit word is the natural unit or a protocol asks for it
+ * (HS512, Ed25519's hash).
+ *
+ * The 64-bit half has one trap worth knowing when you extend it: this
+ * language's `>>` is arithmetic, so a word whose top bit is set arrives with
+ * ones above it. `_rotr64` masks them out and `_shr64` exists for the sigma
+ * functions' logical shifts -- writing `x >> 7` on a 64-bit word is a wrong
+ * digest, not a slow one. SHA-384 is the same compression function as SHA-512
+ * with another initial value and a 48-byte answer, so the two share one body.
+ *
+ * The hashes are not constant-time, and `constantTimeEqual` is the comparison
+ * helper for a tag or a digest that an attacker can time.
  *
  * The module is not a replacement for a vetted crypto library when the
- * threat model needs one: it has no SHA-512, no key derivation and no
- * streaming API. A digest of a few kilobytes is fast enough; hashing a large
- * file in one call copies the whole input into the padding buffer.
+ * threat model needs one: it has no key derivation (see `std.security.hkdf`),
+ * no AES and no streaming API. A digest of a few kilobytes is fast enough;
+ * hashing a large file in one call copies the whole input into the padding
+ * buffer.
  */
 
 import std.bytes as _bytes;
@@ -109,6 +121,12 @@ fn _pushWordBE(out: array, word: int): void {
   out[len(out)] = (word >> 16) & 0xFF;
   out[len(out)] = (word >> 8) & 0xFF;
   out[len(out)] = word & 0xFF;
+}
+
+// The 64-byte SHA-512 digest of a byte array.
+@MustUse
+fn _sha512(bytes: array): array {
+  return _sha512Compress(bytes, _H512, 64);
 }
 
 // The 32-byte SHA-256 digest of a byte array.
@@ -257,6 +275,210 @@ fn _sha1(bytes: array): array {
   return out;
 }
 
+// --- SHA-512 / SHA-384 ------------------------------------------------------
+
+// The SHA-512 round constants: the first 64 bits of the fractional part of the
+// cube root of each of the first 80 primes (FIPS 180-4 §4.2.3). A value at or
+// above 2^63 is written as the negative `int` that holds the same 64-bit
+// pattern, which is how every constant here stays an `int`.
+let _K512 = [
+0x428A2F98D728AE22, 0x7137449123EF65CD,
+-0x4A3F043013B2C4D1, -0x164A245A7E762444,
+0x3956C25BF348B538, 0x59F111F1B605D019,
+-0x6DC07D5B50E6B065, -0x54E3A12A25927EE8,
+-0x27F855675CFCFDBE, 0x12835B0145706FBE,
+0x243185BE4EE4B28C, 0x550C7DC3D5FFB4E2,
+0x72BE5D74F27B896F, -0x7F214E01C4E9694F,
+-0x6423F958DA38EDCB, -0x3E640E8B3096D96C,
+-0x1B64963E610EB52E, -0x1041B879C7B0DA1D,
+0x0FC19DC68B8CD5B5, 0x240CA1CC77AC9C65,
+0x2DE92C6F592B0275, 0x4A7484AA6EA6E483,
+0x5CB0A9DCBD41FBD4, 0x76F988DA831153B5,
+-0x67C1AEAD11992055, -0x57CE3992D24BCDF0,
+-0x4FFCD8376704DEC1, -0x40A680384110F11C,
+-0x391FF40CC257703E, -0x2A586EB86CF558DB,
+0x06CA6351E003826F, 0x142929670A0E6E70,
+0x27B70A8546D22FFC, 0x2E1B21385C26C926,
+0x4D2C6DFC5AC42AED, 0x53380D139D95B3DF,
+0x650A73548BAF63DE, 0x766A0ABB3C77B2A8,
+-0x7E3D36D1B812511A, -0x6D8DD37AEB7DCAC5,
+-0x5D40175EB30EFC9C, -0x57E599B443BDCFFF,
+-0x3DB4748F2F07686F, -0x3893AE5CF9AB41D0,
+-0x2E6D17E62910ADE8, -0x2966F9DBAA9A56F0,
+-0x0BF1CA7AA88EDFD6, 0x106AA07032BBD1B8,
+0x19A4C116B8D2D0C8, 0x1E376C085141AB53,
+0x2748774CDF8EEB99, 0x34B0BCB5E19B48A8,
+0x391C0CB3C5C95A63, 0x4ED8AA4AE3418ACB,
+0x5B9CCA4F7763E373, 0x682E6FF3D6B2B8A3,
+0x748F82EE5DEFB2FC, 0x78A5636F43172F60,
+-0x7B3787EB5E0F548E, -0x7338FDF7E59BC614,
+-0x6F410005DC9CE1D8, -0x5BAF9314217D4217,
+-0x41065C084D3986EB, -0x398E870D1C8DACD5,
+-0x35D8C13115D99E64, -0x2E794738DE3F3DF9,
+-0x15258229321F14E2, -0x0A82B08011912E88,
+0x06F067AA72176FBA, 0x0A637DC5A2C898A6,
+0x113F9804BEF90DAE, 0x1B710B35131C471B,
+0x28DB77F523047D84, 0x32CAAB7B40C72493,
+0x3C9EBE0A15C9BEBC, 0x431D67C49C100D4C,
+0x4CC5D4BECB3E42B6, 0x597F299CFC657E2A,
+0x5FCB6FAB3AD6FAEC, 0x6C44198C4A475817,
+];
+
+// The SHA-512 initial hash value: the fractional parts of the square roots of
+// the first eight primes (FIPS 180-4 §5.3.5).
+let _H512 = [
+0x6A09E667F3BCC908, -0x4498517A7B3558C5, 0x3C6EF372FE94F82B, -0x5AB00AC5A0E2C90F,
+0x510E527FADE682D1, -0x64FA9773D4C193E1, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179,
+];
+
+// SHA-384 starts from the square roots of the ninth through sixteenth primes
+// and truncates the result to 48 bytes (FIPS 180-4 §5.3.4).
+let _H384 = [
+-0x344462A23EFA6128, 0x629A292A367CD507, -0x6EA6FEA5CF8F22E9, 0x152FECD8F70E5939,
+0x67332667FFC00B31, -0x714BB57897A7EAEF, -0x24F3D1F29B067059, 0x47B5481DBEFA4FA4,
+];
+
+// Rotate a 64-bit word right by `n` bits. `>>` is arithmetic in this language,
+// so the top bits of `x >> n` are copies of the sign; the mask keeps only the
+// bits the rotation actually moves down, and the left half supplies the rest.
+@MustUse
+fn _rotr64(x: int, n: int): int {
+  let mask = (1 << (64 - n)) - 1;
+  return ((x >> n) & mask) | (x << (64 - n));
+}
+
+// Shift a 64-bit word right by `n` bits without the sign: the `>>` operator of
+// this language is arithmetic, so a word whose top bit is set would otherwise
+// arrive with ones above it. SHA-512's sigma functions are defined on unsigned
+// 32/64-bit words, which is why this is not simply `x >> n`.
+@MustUse
+fn _shr64(x: int, n: int): int {
+  let mask = (1 << (64 - n)) - 1;
+  return (x >> n) & mask;
+}
+
+// The big-endian 64-bit word at `offset`. The shifts that run past bit 63 are
+// what a word above 2^63 loses, which is the value the caller wants anyway.
+@MustUse
+fn _wordBE64(bytes: array, offset: int): int {
+  return (bytes[offset] << 56) | (bytes[offset + 1] << 48)
+  | (bytes[offset + 2] << 40) | (bytes[offset + 3] << 32)
+  | (bytes[offset + 4] << 24) | (bytes[offset + 5] << 16)
+  | (bytes[offset + 6] << 8) | bytes[offset + 7];
+}
+
+// Appends the eight big-endian bytes of `word`.
+fn _pushWordBE64(out: array, word: int): void {
+  var shift = 56;
+  while (shift >= 0) {
+    out[len(out)] = (word >> shift) & 0xFF;
+    shift = shift - 8;
+  }
+}
+
+// The SHA-512 padding: the message, `0x80`, zero bytes up to 112 modulo 128 and
+// the bit length as a big-endian 128-bit integer. A message long enough to need
+// the high half of that field (2^64 bits) cannot be built in memory here, so
+// the high eight bytes are zero.
+@MustUse
+fn _pad128(bytes: array): array {
+  let bitLen = len(bytes) * 8;
+  let out = [];
+  for b in bytes {
+    out[len(out)] = b;
+  }
+  out[len(out)] = 0x80;
+  while (len(out) % 128 != 112) {
+    out[len(out)] = 0;
+  }
+  var i = 0;
+  while (i < 8) {
+    out[len(out)] = 0;
+    i = i + 1;
+  }
+  var shift = 56;
+  while (shift >= 0) {
+    out[len(out)] = (bitLen >> shift) & 0xFF;
+    shift = shift - 8;
+  }
+  return out;
+}
+
+// The SHA-512 compression function over `bytes`, starting from `iv` and keeping
+// the first `outLen` bytes of the final state. SHA-384 is the same function
+// with a different initial value and a truncated answer, which is why the two
+// share this body instead of a second copy of eighty rounds.
+@MustUse
+fn _sha512Compress(bytes: array, iv: array, outLen: int): array {
+  let msg = _pad128(bytes);
+  var h0 = iv[0];
+  var h1 = iv[1];
+  var h2 = iv[2];
+  var h3 = iv[3];
+  var h4 = iv[4];
+  var h5 = iv[5];
+  var h6 = iv[6];
+  var h7 = iv[7];
+  var offset = 0;
+  while (offset < len(msg)) {
+    let w = [];
+    var i = 0;
+    while (i < 16) {
+      w[len(w)] = _wordBE64(msg, offset + i * 8);
+      i = i + 1;
+    }
+    while (i < 80) {
+      let s0 = _rotr64(w[i - 15], 1) ^ _rotr64(w[i - 15], 8) ^ _shr64(w[i - 15], 7);
+      let s1 = _rotr64(w[i - 2], 19) ^ _rotr64(w[i - 2], 61) ^ _shr64(w[i - 2], 6);
+      w[len(w)] = w[i - 16] + s0 + w[i - 7] + s1;
+      i = i + 1;
+    }
+    var a = h0;
+    var b = h1;
+    var c = h2;
+    var d = h3;
+    var e = h4;
+    var f = h5;
+    var g = h6;
+    var h = h7;
+    i = 0;
+    while (i < 80) {
+      let S1 = _rotr64(e, 14) ^ _rotr64(e, 18) ^ _rotr64(e, 41);
+      let ch = (e & f) ^ (~e & g);
+      let t1 = h + S1 + ch + _K512[i] + w[i];
+      let S0 = _rotr64(a, 28) ^ _rotr64(a, 34) ^ _rotr64(a, 39);
+      let maj = (a & b) ^ (a & c) ^ (b & c);
+      let t2 = S0 + maj;
+      h = g;
+      g = f;
+      f = e;
+      e = d + t1;
+      d = c;
+      c = b;
+      b = a;
+      a = t1 + t2;
+      i = i + 1;
+    }
+    h0 = h0 + a;
+    h1 = h1 + b;
+    h2 = h2 + c;
+    h3 = h3 + d;
+    h4 = h4 + e;
+    h5 = h5 + f;
+    h6 = h6 + g;
+    h7 = h7 + h;
+    offset = offset + 128;
+  }
+  let state = [h0, h1, h2, h3, h4, h5, h6, h7];
+  let out = [];
+  var j = 0;
+  while (j < 8 && len(out) < outLen) {
+    _pushWordBE64(out, state[j]);
+    j = j + 1;
+  }
+  return out;
+}
+
 // --- HMAC -------------------------------------------------------------------
 
 // `left ++ right` over byte arrays.
@@ -293,6 +515,27 @@ fn _hmacSha256(key: any, message: any): array {
   return _sha256(_concat(opad, _sha256(_concat(ipad, _inputBytes(message, "hmacSha256")))));
 }
 
+// HMAC-SHA512 (RFC 2104) over the 128-byte SHA-512 block. A longer key is
+// hashed first and a shorter one is padded with zeros, exactly as the SHA-256
+// form does with its 64-byte block.
+@MustUse
+fn _hmacSha512(key: any, message: any): array {
+  var k = _inputBytes(key, "hmacSha512");
+  if (len(k) > 128) {
+    k = _sha512(k);
+  }
+  while (len(k) < 128) {
+    k[len(k)] = 0;
+  }
+  let ipad = [];
+  let opad = [];
+  for b in k {
+    ipad[len(ipad)] = b ^ 0x36;
+    opad[len(opad)] = b ^ 0x5C;
+  }
+  return _sha512(_concat(opad, _sha512(_concat(ipad, _inputBytes(message, "hmacSha512")))));
+}
+
 // --- public surface ---------------------------------------------------------
 
 // The SHA-256 digest of a string (UTF-8) or a byte array, as 32 bytes.
@@ -321,6 +564,50 @@ fn sha1(input: any): array {
 @MustUse
 fn sha1Hex(input: any): string {
   return _bytes.hexEncode(sha1(input));
+}
+
+// The SHA-512 digest of a string (UTF-8) or a byte array, as 64 bytes.
+/** Returns the SHA-512 digest of `input` (a string or a byte array). */
+@MustUse
+fn sha512(input: any): array {
+  return _sha512(_inputBytes(input, "sha512"));
+}
+
+// The SHA-512 digest as 128 lowercase hexadecimal characters.
+/** Returns the SHA-512 digest as lower-case hexadecimal. */
+@MustUse
+fn sha512Hex(input: any): string {
+  return _bytes.hexEncode(sha512(input));
+}
+
+// The SHA-384 digest, as 48 bytes. Same compression function as SHA-512 with a
+// different initial value and a truncated answer.
+/** Returns the SHA-384 digest of `input`. */
+@MustUse
+fn sha384(input: any): array {
+  return _sha512Compress(_inputBytes(input, "sha384"), _H384, 48);
+}
+
+// The SHA-384 digest as 96 lowercase hexadecimal characters.
+/** Returns the SHA-384 digest as lower-case hexadecimal. */
+@MustUse
+fn sha384Hex(input: any): string {
+  return _bytes.hexEncode(sha384(input));
+}
+
+// The HMAC-SHA512 tag of `message` under `key`, as 64 bytes. Both arguments
+// accept a string (UTF-8) or a byte array.
+/** Returns the HMAC-SHA-512 of `message` under `key`. */
+@MustUse
+fn hmacSha512(key: any, message: any): array {
+  return _hmacSha512(key, message);
+}
+
+// The HMAC-SHA512 tag as 128 lowercase hexadecimal characters.
+/** Returns the HMAC-SHA-512 as lower-case hexadecimal. */
+@MustUse
+fn hmacSha512Hex(key: any, message: any): string {
+  return _bytes.hexEncode(hmacSha512(key, message));
 }
 
 // The HMAC-SHA256 tag of `message` under `key`, as 32 bytes. Both arguments

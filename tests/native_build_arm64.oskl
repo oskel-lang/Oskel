@@ -498,7 +498,8 @@ print(pcall(() => pcTwoRef(1)).error);
 // receivers answer their whole vocabulary. A map method takes a type-tagged key
 // (`has(1)` and `has("1")` are different questions), while `m[1]` still
 // canonicalises the key to text. A method read as a value is not part of this
-// destination yet (BACKLOG section 20 item 56); the x86-64 fixture covers it.
+// destination yet (the gap BACKLOG section 6 item 28 records); the x86-64
+// fixture covers it.
 let methods = [3, 1, 2];
 fn less(a: int, b: int): bool {
   return a < b;
@@ -553,6 +554,39 @@ print(len(str(nums)), str(nums).length);
 // from the index rather than kept in a scratch register.
 let nested = {"outer": {"inner": 1, "two": 2}};
 print(nested);
+// A member that is a *value* rather than a method, called: the VM reads it and
+// then fails to call it, so the sentence quotes the value's own type at the
+// member's position. A map answers `length` (its entry count) past its methods
+// and nil for any other name, which is why `m.nope()` names nil and not the
+// receiver -- `memberGet` returns nil there instead of refusing.
+print(pcall(() => [1, 2].length()).error);
+print(pcall(() => "ab".length()).error);
+print(pcall(() => "ab".byteLength()).error);
+print(pcall(() => (1..=2).length()).error);
+print(pcall(() => ({a: 1}).length()).error);
+print(pcall(() => ({a: 1}).nope()).error);
+print(pcall(() => error("boom", 3).message()).error);
+print(pcall(() => error("boom", 3).code()).error);
+// A method of another family is refused, never run: `split` belongs to the
+// string receiver, so an array that reaches it reports the VM's sentence. The
+// receiver is `any`, because the front end rejects the literal call itself.
+fn anyOf(v: any): any {
+  return v;
+}
+print(pcall(() => anyOf([1, 2]).split(",")).error);
+print(pcall(() => anyOf("ab").push(1)).error);
+print(pcall(() => anyOf(1..=2).push(1)).error);
+print(pcall(() => anyOf([1, 2]).upper()).error);
+// A class instance answers `length` past its method table, and a name it has
+// neither as a field nor as a method is nil.
+class PcBox {
+  n: int = 5;
+  fn tag(): string { return "box"; }
+}
+let pcBox = PcBox();
+print(pcBox.length, pcBox.tag());
+print(pcall(() => pcBox.length()).error);
+print(pcall(() => pcBox.nope()).error);
 
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);

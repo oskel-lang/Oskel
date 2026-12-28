@@ -561,10 +561,31 @@ what is not true rather than reporting it as a caveat:
   binds a closure, which then runs the last entry's body (`parseIntAt` twice
   answered `byteSlice`), so `tests/check_method_parity.cmake` (CTest
   `method_parity`) reads both sets and compares them per owner: a method added
-  to the vocabulary without a binder, or the other way round, fails the suite. Adding a method means an
-  entry here, a body in each engine that must support it, and -- for x86-64 --
-  a `methodLabel(...)` entry in the binder table (the table's order *is* the
-  selector order).
+  to the vocabulary without a binder, or the other way round, fails the suite.
+  The arm64 lowering answers a member call from four consecutive
+  `if (name == "...")` arms of one fused dispatch, and the check reads those
+  too: a name in the **wrong arm is worse than a missing one**, because the arm
+  is entered by receiver tag and does not refuse -- it runs that family's body
+  on the other receiver's payload, so a `split` copy that strayed into the
+  array arm answered an array with the array header read as a string (nil, or
+  wild memory) instead of the VM's `type 'array' has no member 'split'`. The
+  arm that answers a name *before* the dispatch (`clone`) and the member values
+  a receiver also carries (`length`, `byteLength`, `message`, `code`) are
+  subtracted by the check, which is why a new one belongs on its list. Adding a
+  method means an entry here, a body in each engine that must support it, and
+  -- for x86-64 -- a `methodLabel(...)` entry in the binder table (the table's
+  order *is* the selector order).
+- **A member that is a *value*** answers the value and the call then fails:
+  `length` on an array, a string (code points), a map (entry count), a range
+  and a class instance, `byteLength` on a string, `message`/`code` on an error,
+  and nil for any other name a plain map does not carry -- the VM's `memberGet`
+  returns nil there instead of refusing, so `m.nope()` names nil and
+  `m.length()` names an int, both through `cannot call a value of type '<t>'`.
+  The arm64 fused site raises that sentence *itself*, with the member's
+  position published first: `oskel_call` saves no base of its own (`x22` is
+  scratch in it) and reading the frame slot crashed the image part-way through
+  the prefixed message, so `oskel_call`'s own not-callable path names no
+  position and the site does.
 - **The boxed value layout has one owner: `include/native/value.h`.** It
   derives every offset and size the emitters address (`offsetof`/`sizeof`) and
   pins them with `static_assert`s, so a layout change is one edit that either
