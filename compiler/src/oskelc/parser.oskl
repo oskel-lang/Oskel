@@ -256,13 +256,16 @@ class Parser {
       return self.labelLoop(label, self.parseStatementNode());
     }
     if (token.kind == "Let" || token.kind == "Var") {
-      return self.parseVarDecl();
+      return self.parseVarDecl(ast.noAttributes());
     }
     if (token.kind == "Const") {
       return self.refuse(token, "a 'const' declaration");
     }
     if (token.kind == "Fn") {
-      return self.parseFnDecl();
+      return self.parseFnDecl(ast.noAttributes());
+    }
+    if (token.kind == "At") {
+      return self.parseAttributedDecl();
     }
     if (token.kind == "Import") {
       return self.parseImport();
@@ -326,7 +329,7 @@ class Parser {
    * `var` may omit, and the `;`. `const` is refused by its caller, because its
    * initializer is folded at parse time.
    */
-  fn parseVarDecl(): ast.Node {
+  fn parseVarDecl(attributes: map): ast.Node {
     let keyword = self.advance();
     let name = self.consume("Ident", "expected a variable name");
     let typeName = self.parseTypeAnnotation(false);
@@ -340,7 +343,7 @@ class Parser {
     self.consume("Semicolon", "expected ';' after variable declaration");
     let position = ast.Pos(keyword.docLine, keyword.docCol);
     let decl = ast.letStmt(self.pos(keyword), name.lexeme, keyword.kind, typeName, keyword.doc,
-    position);
+    position, attributes);
     if (init != nil) {
       ast.child(decl, "init", init);
     }
@@ -426,7 +429,7 @@ class Parser {
     self.consume("LParen", "expected '(' after 'for'");
     var init = nil;
     if (self.check("Var") || self.check("Let") || self.check("Const")) {
-      init = self.parseVarDecl();
+      init = self.parseVarDecl(ast.noAttributes());
     } else if (!self.accept("Semicolon")) {
       let start = self.ahead();
       let expr = self.parseExpression();
@@ -478,6 +481,179 @@ class Parser {
     }
     let body = self.parseBody();
     return ast.forInStmt(self.pos(keyword), name.lexeme, valueName, iterable, body);
+  }
+
+  /**
+   * One or more `@name` attributes before a declaration. `@Test`, `@MustUse`,
+   * `@Deprecated`, `@Override` and `@Public` are built in; every other name is a
+   * user annotation, which needs an `@interface` declaration and is refused
+   * here by name rather than ignored -- a typo must not drop a check.
+   */
+  fn parseAttributes(): map {
+    let attributes = ast.noAttributes();
+    while (true) {
+      let name = self.consume("Ident", "expected an attribute name after '@'");
+      // An imported annotation bound by an alias is spelled with dots; the
+      // built-ins are always a bare name.
+      var spelling = name.lexeme;
+      while (self.accept("Dot")) {
+        spelling = spelling + "." + self.consume("Ident",
+        "expected an annotation name after '.'").lexeme;
+      }
+      if (spelling == "Test") {
+        if (self.nesting > 0) {
+          panic(_failure(name, "'@Test' is only allowed on a top-level function"));
+        }
+        if (self.check("LParen")) {
+          panic(_failure(name, "'@Test' does not take arguments"));
+        }
+        if (attributes["test"]) {
+          panic(_failure(name, "annotation '@Test' is applied twice"));
+        }
+        attributes["test"] = true;
+      } else if (spelling == "MustUse") {
+        if (self.check("LParen")) {
+          return self.failFound(self.ahead(), "'@MustUse' does not take arguments");
+        }
+        attributes["mustUse"] = true;
+      } else if (spelling == "Deprecated") {
+        if (attributes["deprecated"]) {
+          panic(_failure(name, "annotation '@Deprecated' is applied twice"));
+        }
+        attributes["deprecated"] = true;
+        // The one field is Java's `forRemoval`: a boolean defaulting to false. A
+        // named argument keeps room for a future field, and an unknown one is an
+        // error so a typo cannot silently downgrade the warning.
+        if (self.accept("LParen")) {
+          var sawForRemoval = false;
+          if (!self.check("RParen")) {
+            while (true) {
+              let field = self.consume("Ident", "expected '@Deprecated' field 'forRemoval'");
+              if (field.lexeme != "forRemoval") {
+                panic(_failure(field, "unknown '@Deprecated' field '${field.lexeme}'; the only " +
+                "field is 'forRemoval'"));
+              }
+              if (sawForRemoval) {
+                panic(_failure(field, "'@Deprecated' field 'forRemoval' is given twice"));
+              }
+              sawForRemoval = true;
+              self.consume("Eq", "expected '=' after 'forRemoval'");
+              if (self.accept("True")) {
+                attributes["forRemoval"] = true;
+              } else if (self.accept("False")) {
+                attributes["forRemoval"] = false;
+              } else {
+                return self.failFound(self.ahead(), "'forRemoval' needs 'true' or 'false'");
+              }
+              if (!self.accept("Comma")) {
+                break;
+              }
+            }
+          }
+          self.consume("RParen", "expected ')' to close the '@Deprecated' arguments");
+        }
+      } else if (spelling == "Override") {
+        if (self.check("LParen")) {
+          return self.failFound(self.ahead(), "'@Override' does not take arguments");
+        }
+        if (attributes["override"]) {
+          panic(_failure(name, "annotation '@Override' is applied twice"));
+        }
+        attributes["override"] = true;
+      } else if (spelling == "Public") {
+        if (self.check("LParen")) {
+          return self.failFound(self.ahead(), "'@Public' does not take arguments");
+        }
+        if (attributes["public"]) {
+          panic(_failure(name, "annotation '@Public' is applied twice"));
+        }
+        attributes["public"] = true;
+      } else {
+        panic(_failure(name, "unknown attribute '@${spelling}'"));
+      }
+      if (!self.accept("At")) {
+        break;
+      }
+    }
+    return attributes;
+  }
+
+  /**
+   * An attributed declaration. Only `fn` and `let`/`var` are ported: a `struct`,
+   * `class`, `enum`, `native`, `extern` or `@interface` keeps its refusal, so a
+   * file that decorates one still does not match.
+   */
+  fn parseAttributedDecl(): ast.Node {
+    let at = self.advance();
+    if (self.check("Interface")) {
+      return self.refuse(at, "'@interface'");
+    }
+    let attributes = self.parseAttributes();
+    if (attributes["override"]) {
+      panic(_failure(at, "'@Override' applies only to a class method"));
+    }
+    if (self.check("Async")) {
+      if (attributes["test"]) {
+        panic(_failure(at, "'@Test' cannot be combined with 'async'"));
+      }
+      return self.refuse(self.ahead(), "an 'async' declaration");
+    }
+    if (self.check("Fn")) {
+      return self.parseFnDecl(attributes);
+    }
+    if (self.check("Let") || self.check("Var") || self.check("Const")) {
+      // The diagnostic names the token *after* the keyword, as the reference
+      // does, so nothing is consumed before the check.
+      if (!attributes["public"]) {
+        return self.failFound(self.peekAt(1),
+        "an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or " +
+        "'enum' declaration");
+      }
+      if (attributes["mustUse"]) {
+        return self.failFound(at, "'@MustUse' applies only to a function");
+      }
+      if (attributes["deprecated"]) {
+        panic(_failure(at, "'@Deprecated' applies only to a function"));
+      }
+      if (attributes["test"]) {
+        panic(_failure(at, "'@Test' applies only to a function"));
+      }
+      if (self.nesting > 0) {
+        panic(_failure(at, "'@Public' is only allowed at the top level of a module"));
+      }
+      if (self.check("Const")) {
+        return self.refuse(self.ahead(), "a 'const' declaration");
+      }
+      return self.parseVarDecl(attributes);
+    }
+    if (self.check("Native")) {
+      if (attributes["test"]) {
+        panic(_failure(at, "'@Test' applies only to a function with a body"));
+      }
+      return self.refuse(self.ahead(), "a 'native' declaration");
+    }
+    for kind in ["Struct", "Class", "Enum"] {
+      if (self.check(kind)) {
+        let word = kind.lower();
+        if (attributes["mustUse"]) {
+          return self.failFound(at, "attribute before a ${word}");
+        }
+        if (attributes["public"]) {
+          panic(_failure(at,
+          "'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'"));
+        }
+        if (attributes["deprecated"]) {
+          panic(_failure(at, "'@Deprecated' applies only to a function"));
+        }
+        if (attributes["test"]) {
+          panic(_failure(at, "'@Test' applies only to a function"));
+        }
+        return self.refuse(self.ahead(), "an attributed declaration");
+      }
+    }
+    return self.failFound(self.ahead(),
+    "an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or " +
+    "'enum' declaration");
   }
 
   /**
@@ -567,7 +743,7 @@ class Parser {
    * Attributes, `async`, `export`, `native` and `extern` are their own slices,
    * so the caller refuses them before reaching here.
    */
-  fn parseFnDecl(): ast.Node {
+  fn parseFnDecl(attributes: map): ast.Node {
     let keyword = self.advance();
     if (self.check("LParen")) {
       return self.failFound(self.ahead(),
@@ -575,11 +751,23 @@ class Parser {
       "'(a, b) => expr'");
     }
     let name = self.consume("Ident", "expected a function name");
+    if (attributes["public"] && self.nesting > 0) {
+      panic(_failure(name, "'@Public' is only allowed at the top level of a module"));
+    }
     let saved = self.typeParams;
     self.typeParams = [];
     let typeParams = self.parseTypeParamList("fn '${name.lexeme}'");
     let params = self.parseParams();
     let ret = self.parseTypeAnnotation(true);
+    // `@Test` marks a runnable case: no parameters, and no value to report.
+    if (attributes["test"]) {
+      if (len(params) != 0) {
+        panic(_failure(name, "a '@Test' function takes no parameters"));
+      }
+      if (ret.kind != "absent" && ret.primary != "void") {
+        panic(_failure(name, "a '@Test' function must return 'void'"));
+      }
+    }
     var body = nil;
     if (self.accept("Arrow")) {
       let arrow = self.previous();
@@ -594,7 +782,8 @@ class Parser {
     }
     self.typeParams = saved;
     let docPos = ast.Pos(keyword.docLine, keyword.docCol);
-    let decl = ast.fnDecl(self.pos(keyword), name.lexeme, ret, typeParams, keyword.doc, docPos);
+    let decl = ast.fnDecl(self.pos(keyword), name.lexeme, ret, typeParams, keyword.doc, docPos,
+    attributes);
     for entry in params {
       ast.listChild(decl, "param", len(decl.children), entry);
     }
