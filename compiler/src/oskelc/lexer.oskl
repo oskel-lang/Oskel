@@ -955,6 +955,30 @@ class Lexer {
       source.appendUtf8(out, value);
       return out;
     }
+    if (c == source.kCapitalU) {
+      // The eight-digit form spells a supplementary code point (an emoji, a
+      // Deseret letter) without the raw character, exactly like the C++ lexer.
+      var value = 0;
+      var i = 0;
+      while (i < 8) {
+        if (self.src.atEnd() || !source.isHexDigit(self.src.peek(0))) {
+          self.fail("expected eight hexadecimal digits after '\\U'", line, col);
+          return out;
+        }
+        value = value * 16 + source.hexValue(self.src.advance());
+        i = i + 1;
+      }
+      if (value > 0x10FFFF) {
+        self.fail("code point in '\\U' escape is above U+10FFFF", line, col);
+        return out;
+      }
+      if (value >= 0xD800 && value <= 0xDFFF) {
+        self.fail("surrogate code point in '\\U' escape is not valid UTF-8", line, col);
+        return out;
+      }
+      source.appendUtf8(out, value);
+      return out;
+    }
     self.fail("unknown escape sequence '\\" + self.src.since(escapeAt) + "'", line, col);
     return out;
   }
