@@ -2618,7 +2618,7 @@ if(BUILD_TESTING)
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
         native_build_direct_call native_build_scalar_entry native_build_proven_params
-        43_cyclic_equality)
+        native_build_loop_carried 43_cyclic_equality)
       add_test(NAME ir_emitter.${ir_fixture}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -6266,7 +6266,7 @@ if(BUILD_TESTING)
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_security
-      native_build_dead_builtin_calls
+      native_build_dead_builtin_calls native_build_loop_carried
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the

@@ -331,6 +331,18 @@ inline constexpr std::size_t kMaxHomedSlots = 2;
 std::vector<int> planSlotHomes(const Function& function);
 
 /**
+ * The home of the slot a `Load` value *is*, or -1 when the value is not one
+ * (docs/aot-ir.md §12.5). A homed slot keeps its payload and nothing else in
+ * the register, so a load from it is the register itself: the emitter's
+ * `placeOf` answers that register and the `Load` row emits nothing.
+ *
+ * `planSlotHomes` only homes a slot every one of whose loads is read through
+ * `placeOf`, which is what makes the answer sound; `planValueRegisters` does
+ * not give such a value a register of its own.
+ */
+int coalescedLoadHome(const Function& function, const std::vector<int>& slotHomes, int value);
+
+/**
  * How many registers the value register plan may use (`docs/aot-ir.md` §12.6).
  * The pool is `r9`, `r10`, `r11`, `rbx` and `r12`: the int arithmetic and
  * comparison bodies own `rax`/`rdx` (result) and `rdi`/`rsi`/`rcx` (operand

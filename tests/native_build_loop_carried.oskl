@@ -1,0 +1,127 @@
+// The loop-carried `int` of a `while` *is* its register (docs/aot-ir.md §12.5).
+//
+// `s` and `i` are read at the header and written at the back edge, so the slot
+// plan keeps them in `rbx`/`r12`. The load at the header used to copy the
+// register into the value's own slot and back again, and the value at the back
+// edge used to spill and reload; both are now the register itself, and the row
+// emits nothing. Every shape below must answer exactly what the VM answers.
+fn carried(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    s = s + i * 2;
+    i = i + 1;
+  }
+  return s;
+}
+
+// Every way out of the loop has to leave the slot holding what the loop
+// computed: the `break` leaves from inside the body and the `continue` skips
+// the rest of it.
+fn carriedBreak(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    s = s + i;
+    i = i + 1;
+    if (i == 7) {
+      break;
+    }
+  }
+  return s * 100 + i;
+}
+
+fn carriedContinue(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    i = i + 1;
+    if (i % 3 == 0) {
+      continue;
+    }
+    s = s + i;
+  }
+  return s * 10 + i;
+}
+
+// A `do`/`while` runs its body before the condition, so the first turn reads a
+// slot that was stored on the entry edge and not by a back edge.
+fn carriedDo(n: int): int {
+  var s = 0;
+  var i = 0;
+  do {
+    s = s + i * i;
+    i = i + 1;
+  } while (i < n);
+  return s;
+}
+
+// The refused shape: the loaded value feeds an index store, which takes the
+// operand out of its own slot (`loadSlotRaw`), so the slot stays in memory and
+// the loop must still be right.
+fn refusedIndex(n: int): int {
+  var out = [0, 0, 0];
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    s = s + i;
+    out[i % 3] = s;
+    i = i + 1;
+  }
+  return out[0] * 10000 + out[1] * 100 + out[2];
+}
+
+// The second refused shape: the value crosses a call's argument window.
+fn addUp(a: int, b: int): int {
+  return a + b;
+}
+
+fn refusedCall(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    s = addUp(s, i);
+    i = i + 1;
+  }
+  return s;
+}
+
+// A carried value that is not an `int` never takes a home: the register would
+// hold a boxed pair, and the plan keeps one word.
+fn carriedString(n: int): string {
+  var s = "";
+  var i = 0;
+  while (i < n) {
+    s = s + "x";
+    i = i + 1;
+  }
+  return s;
+}
+
+// Two loops in one body: the second reuses the slots the first homed, so the
+// register must be re-initialised from the entry edge.
+fn twoLoops(n: int): int {
+  var s = 0;
+  var i = 0;
+  while (i < n) {
+    s = s + i;
+    i = i + 1;
+  }
+  var total = s;
+  s = 1;
+  i = 0;
+  while (i < n) {
+    s = s * 2;
+    i = i + 1;
+  }
+  return total * 1000 + s;
+}
+
+print("carried ${carried(20)}");
+print("carriedBreak ${carriedBreak(20)}");
+print("carriedContinue ${carriedContinue(20)}");
+print("carriedDo ${carriedDo(9)}");
+print("refusedIndex ${refusedIndex(10)}");
+print("refusedCall ${refusedCall(10)}");
+print("carriedString ${carriedString(5)}");
+print("twoLoops ${twoLoops(6)}");

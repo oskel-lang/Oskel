@@ -325,6 +325,53 @@ static void testFusedCompareBranch() {
   check(kept.fusedCompareBranches == 0, "a comparison kept as a value stays a `bool`");
 }
 
+static void testCoalescedLoopCarriedLoads() {
+  auto lowerSource = [](const std::string& source) {
+    auto tokens = lex(source);
+    Parser parser(std::move(tokens), "<lower-test>");
+    const Bytecode chunk = compileLoose(parser.parseProgram());
+    return lowerToX64(Target::linuxX64(), chunk, CodeGen{}, LinkMode::Freestanding, DebugSource{},
+                      false);
+  };
+  if (!irEmitterSelected()) return;
+  // A homed slot keeps its payload in `rbx`/`r12`, so the load of it *is* the
+  // register: the row emits nothing (docs/aot-ir.md §12.5). Without the
+  // coalescing the header copied the register into the value's slot and back
+  // out, which is what the counter would report as zero.
+  const LoweredChunk loop = lowerSource(
+      "fn count(n: int): int {\n"
+      "  var s = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < n) {\n"
+      "    s = s + i * 2;\n"
+      "    i = i + 1;\n"
+      "  }\n"
+      "  return s;\n"
+      "}\n"
+      "print(count(3));\n");
+  check(loop.homedSlots > 0, "the carried `int` of a loop takes a slot home");
+  check(loop.coalescedLoads > 0, "a load from a homed slot is the register itself");
+  // The refused shape: both carried values cross a call's argument window,
+  // which reads an operand out of its own slot (`loadSlotRaw`), so neither slot
+  // is homed and nothing is coalesced -- and the loop is still correct.
+  const LoweredChunk refused = lowerSource(
+      "fn sink(a: int): int { return a; }\n"
+      "fn f(n: int): int {\n"
+      "  var s = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < n) {\n"
+      "    sink(s);\n"
+      "    sink(i);\n"
+      "    s = s + 1;\n"
+      "    i = i + 1;\n"
+      "  }\n"
+      "  return s;\n"
+      "}\n"
+      "print(f(4));\n");
+  check(refused.homedSlots == 0, "a slot a raw row reads is not homed");
+  check(refused.coalescedLoads == 0, "and nothing is coalesced into it");
+}
+
 static void testConstructorWritesOutTrivialInit() {
   auto analyse = [](const std::string& source) {
     auto tokens = lex(source);
@@ -1648,6 +1695,7 @@ int main() {
   testSelfLessMethodKeepsTheTableShareable();
   testFieldBuilderIsFilledInPlace();
   testFusedCompareBranch();
+  testCoalescedLoopCarriedLoads();
   testProvenScalarParameters();
   testConstructorWritesOutTrivialInit();
   testDiagnosticsAreOptIn();

@@ -182,6 +182,12 @@ struct LoweredChunk {
    */
   std::size_t homedSlots = 0;
   /**
+   * Loads from a homed slot that *were* the register, so the row emitted no
+   * code (`docs/aot-ir.md` §12.5). Invisible in behaviour, which is why a test
+   * asks this counter.
+   */
+  std::size_t coalescedLoads = 0;
+  /**
    * The prologue of every lowered function, for the Windows `.pdata`/`.xdata`.
    */
   std::vector<FunctionUnwind> functions;
