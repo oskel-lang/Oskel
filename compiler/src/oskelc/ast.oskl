@@ -208,13 +208,13 @@ fn param(name: string, type: TypeRef, variadic: bool): Node {
  * that fell back to its default are exactly the difference a port makes.
  */
 fn fnDecl(position: Pos, name: string, ret: TypeRef, typeParams: array, doc: string,
-docPos: Pos): Node {
+docPos: Pos, attributes: map): Node {
   let created = at(node("FnDeclStmt"), position);
   field(created, "name", name);
   field(created, "ret", ret);
   for flagName in ["native", "mustUse", "test", "cVariadic", "ctor", "async", "asm", "export",
   "public", "deprecated", "forRemoval"] {
-    field(created, flagName, false);
+    field(created, flagName, attributes[flagName]);
   }
   field(created, "typeParams", _joined(typeParams));
   field(created, "parent", "");
@@ -225,6 +225,17 @@ docPos: Pos): Node {
     field(created, "docAt", docPos);
   }
   return created;
+}
+
+/**
+ * The flags a declaration carries: what an `@` list set, or none of them. The
+ * keys are the dump's own field names, so a flag cannot be spelled one way here
+ * and another there.
+ */
+fn noAttributes(): map {
+  return {"native": false, "mustUse": false, "test": false, "cVariadic": false, "ctor": false,
+    "async": false, "asm": false, "export": false, "public": false, "deprecated": false,
+    "forRemoval": false};
 }
 
 /** A comma-joined name list, the way the dump spells `typeParams`/`interfaces`. */
@@ -253,12 +264,12 @@ fn exprStmt(position: Pos, expression: Node): Node {
  * none prints neither.
  */
 fn letStmt(position: Pos, name: string, kind: string, typeName: TypeRef, doc: string,
-docPos: Pos): Node {
+docPos: Pos, attributes: map): Node {
   let created = at(node("LetStmt"), position);
   field(created, "name", name);
   field(created, "kind", kind);
   field(created, "type", typeName);
-  field(created, "public", false);
+  field(created, "public", attributes["public"]);
   if (doc != "") {
     field(created, "doc", doc);
     field(created, "docAt", docPos);

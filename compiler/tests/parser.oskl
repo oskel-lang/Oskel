@@ -514,6 +514,55 @@ run(SUITE, () => {
     assertEqual("-.stmt.0.init\tIndexExpr\tat=1:11", lineAt("let s = xs[1];\n", "-.stmt.0.init"));
   });
 
+  test("an attribute sets the flag its declaration prints", () => {
+    assertTrue(lineAt("@Test\nfn f() {}\n", "-.stmt.0").endsWith("test=1\tcVariadic=0\tctor=0" +
+    "\tasync=0\tasm=0\texport=0\tpublic=0\tdeprecated=0\tforRemoval=0\ttypeParams=\tparent=" +
+    "\tancestors=\tinterfaces="));
+    assertEqual("-.stmt.0\tLetStmt\tat=2:1\tname=x\tkind=Let\ttype=\tpublic=1",
+    lineAt("@Public\nlet x = 1;\n", "-.stmt.0"));
+    // The flags land on the same node a bare declaration builds, so the corpus
+    // needs no second shape for a decorated one.
+    assertEqual("-.stmt.0.init\tLiteralExpr\tat=2:9\tlit=int\ti=1",
+    lineAt("@Public\nlet x = 1;\n", "-.stmt.0.init"));
+  });
+
+  test("every built-in attribute keeps its own placement rule", () => {
+    assertEqual("'@Test' does not take arguments", failure("@Test()\nfn f() {}\n").message);
+    assertEqual("'@Test' is only allowed on a top-level function",
+    failure("fn outer() {\n  @Test fn inner() {}\n}\n").message);
+    assertEqual("a '@Test' function takes no parameters",
+    failure("@Test\nfn f(a: int) {}\n").message);
+    assertEqual("a '@Test' function must return 'void'",
+    failure("@Test\nfn f(): int { return 1; }\n").message);
+    assertEqual("attribute before a struct, found '@'",
+    failure("@MustUse\nstruct S { a: int }\n").message);
+    assertEqual("'@Public' is only allowed at the top level of a module",
+    failure("fn outer() {\n  @Public let x = 1;\n}\n").message);
+    assertEqual("'@Deprecated' applies only to a function",
+    failure("@Deprecated\nstruct S { a: int }\n").message);
+    assertEqual("'@Override' applies only to a class method",
+    failure("@Override\nfn f() {}\n").message);
+    assertEqual("unknown attribute '@Nope'", failure("@Nope\nfn f() {}\n").message);
+  });
+
+  test("'@Deprecated' takes the one field it declares", () => {
+    assertTrue(lineAt("@Deprecated(forRemoval=true)\nfn f() {}\n", "-.stmt.0").contains(
+    "deprecated=1\tforRemoval=1"));
+    assertEqual("unknown '@Deprecated' field 'bogus'; the only field is 'forRemoval'",
+    failure("@Deprecated(bogus=true)\nfn f() {}\n").message);
+    assertEqual("'forRemoval' needs 'true' or 'false', found '1'",
+    failure("@Deprecated(forRemoval=1)\nfn f() {}\n").message);
+    assertEqual("'@Deprecated' field 'forRemoval' is given twice",
+    failure("@Deprecated(forRemoval=true, forRemoval=false)\nfn f() {}\n").message);
+  });
+
+  test("an annotation before a value declaration names the token after it", () => {
+    assertEqual("an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or " +
+    "'enum' declaration, found 'x'", failure("@MustUse\nlet x = 1;\n").message);
+    assertEqual(2, failure("@MustUse\nlet x = 1;\n").line);
+    assertEqual(5, failure("@MustUse\nlet x = 1;\n").col);
+  });
+
   test("a literal reports its own malformed shapes", () => {
     // The text has to spell an interpolation without this file writing one.
     let dollar = chr(36);

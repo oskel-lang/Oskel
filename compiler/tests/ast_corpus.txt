@@ -7,9 +7,11 @@
 #
 # Today: statements, `fn` declarations with their type annotations (a name, a
 # nullable one, a union, a callback signature, a type parameter), the four
-# `import` forms, and the expression set -- literals (array and map literals
+# `import` forms, the expression set -- literals (array and map literals
 # included), names, operators, the ternary, calls, members, indexing, slices,
-# grouping, interpolated strings and ranges. `const`, attributes,
+# grouping, interpolated strings and ranges -- and the built-in attributes
+# `@Test`, `@MustUse`, `@Deprecated`, `@Override` and `@Public` with their
+# placement rules. `const`, `@interface` and the user annotations that need one,
 # `class`/`struct`/`enum`/`interface`, `native`/`extern`/`asm` and lambdas are
 # still refused.
 #
@@ -44,6 +46,10 @@ examples/ledger/tests/ui_test.oskl
 examples/mandelbrot.oskl
 examples/math_imports.oskl
 examples/modules/geometry.oskl
+examples/osklog/src/osklog/jsonl.oskl
+examples/osklog/src/osklog/model.oskl
+examples/osklog/src/osklog/query.oskl
+examples/osklog/src/osklog/render.oskl
 examples/path.oskl
 examples/wordcount.oskl
 std/collections/concurrent.oskl
@@ -74,6 +80,8 @@ tests/172_import_diamond.oskl
 tests/173_entry_point.oskl
 tests/21_std_math.oskl
 tests/30_ffi_ptr.oskl
+tests/35_must_use.oskl
+tests/36_deprecated.oskl
 tests/38_braceless_bodies.oskl
 tests/41_float_literal_range.oskl
 tests/42_double_format.oskl
@@ -119,6 +127,7 @@ tests/cxxbind/factory_test.oskl
 tests/cxxbind/skia_test.oskl
 tests/errors/ambiguous_wildcard.oskl
 tests/errors/annotation_import_private.oskl
+tests/errors/attribute_before_let.oskl
 tests/errors/braceless_body_two_statements.oskl
 tests/errors/break_inside_function.oskl
 tests/errors/break_outside_loop.oskl
@@ -129,6 +138,12 @@ tests/errors/cyclic/a.oskl
 tests/errors/cyclic/b.oskl
 tests/errors/cyclic_import.oskl
 tests/errors/default_outside_switch.oskl
+tests/errors/deprecated_before_struct.oskl
+tests/errors/deprecated_duplicate.oskl
+tests/errors/deprecated_for_removal_duplicate.oskl
+tests/errors/deprecated_for_removal_missing_value.oskl
+tests/errors/deprecated_for_removal_type.oskl
+tests/errors/deprecated_unknown_field.oskl
 tests/errors/division_by_zero.oskl
 tests/errors/do_while_missing_paren.oskl
 tests/errors/do_while_missing_while.oskl
@@ -169,7 +184,10 @@ tests/errors/native_fn_in_module.oskl
 tests/errors/native_qualified_arg_type.oskl
 tests/errors/native_qualified_arity.oskl
 tests/errors/nesting_chain.oskl
+tests/errors/override_on_function.oskl
 tests/errors/ptr_from_int.oskl
+tests/errors/public_nested.oskl
+tests/errors/public_on_struct.oskl
 tests/errors/reserved_std.oskl
 tests/errors/return_outside_function.oskl
 tests/errors/safe_member_assignment.oskl
@@ -188,6 +206,9 @@ tests/errors/type_nil_not_nullable.oskl
 tests/errors/type_unknown_name.oskl
 tests/errors/undefined_variable.oskl
 tests/errors/undefined_variable_namespace_hint.oskl
+tests/errors/unicode_escape_above_max.oskl
+tests/errors/unicode_escape_short.oskl
+tests/errors/unicode_escape_surrogate.oskl
 tests/errors/union_member_error.oskl
 tests/errors/union_member_missing.oskl
 tests/errors/union_narrow_escapes.oskl
@@ -195,6 +216,7 @@ tests/errors/union_narrow_reassigned.oskl
 tests/errors/union_nil_not_nullable.oskl
 tests/errors/union_no_member.oskl
 tests/errors/union_void_member.oskl
+tests/errors/unknown_attribute.oskl
 tests/errors/void_returns_value.oskl
 tests/errors/void_variable.oskl
 tests/errors/wrong_argument_count.oskl
@@ -218,6 +240,10 @@ tests/modules/counter.oskl
 tests/modules/entry_main.oskl
 tests/modules/helper.oskl
 tests/modules/helper2.oskl
+tests/modules/import_diamond_leaf.oskl
+tests/modules/import_diamond_middle.oskl
+tests/modules/import_diamond_top.oskl
+tests/modules/legacy.oskl
 tests/modules/nested.oskl
 tests/modules/other.oskl
 tests/modules/qualuser.oskl
@@ -244,6 +270,7 @@ tests/native_build_clib_freestanding.oskl
 tests/native_build_clock.oskl
 tests/native_build_compress.oskl
 tests/native_build_concat_chain.oskl
+tests/native_build_crypto_aes.oskl
 tests/native_build_csv.oskl
 tests/native_build_ctype.oskl
 tests/native_build_database_freestanding.oskl
@@ -273,6 +300,7 @@ tests/native_build_join_large.oskl
 tests/native_build_json.oskl
 tests/native_build_link_windows.oskl
 tests/native_build_link_windows_args.oskl
+tests/native_build_loop_carried.oskl
 tests/native_build_loop_globals.oskl
 tests/native_build_loop_local.oskl
 tests/native_build_map_hash.oskl
