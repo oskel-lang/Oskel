@@ -157,6 +157,7 @@ The language surface this reference documents is implemented on the development 
    - [12.44 Text encodings](#1244-text-encodings)
    - [12.45 XML](#1245-xml)
    - [12.46 Security and secret material](#1246-security-and-secret-material)
+  - [12.47 Authenticated encryption](#1247-authenticated-encryption)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
