@@ -3115,6 +3115,28 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # AES-256-GCM is pure Oskel too, so this is the 64-bit half of the corpus
+    # (SHA-512's shifts, the bitwise rotations of GHASH) on the arm64 lowering.
+    add_test(NAME oskel.build_arm64_linux_crypto_aes
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_crypto_aes"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto_aes.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `std.hash` is the same kind of surface, and its 64-bit half is where the
+    # arm64 lowering's rotations and logical shifts are actually exercised.
+    add_test(NAME oskel.build_arm64_linux_hash
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_hash"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hash.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     # `std.security` is the layer over that module and PBKDF2 is pure Oskel, so
     # this fixture drives the arm64 lowering of the whole hashing surface the
     # two share rather than the one builtin.
@@ -3192,6 +3214,22 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_arm64_crypto"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_crypto_aes
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_crypto_aes"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto_aes.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_hash
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_hash"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hash.oskl"
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
@@ -4973,7 +5011,7 @@ if(BUILD_TESTING)
     # terminal styling -- are plain Oskel over the portable primitive surface,
     # so each fixture must build to a native binary and agree with the VM byte
     # for byte.
-    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire)
+    foreach(std_module cli ctype crypto_aes database glob hash http image ini log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -6265,7 +6303,7 @@ if(BUILD_TESTING)
       ir_emitter_runtime ir_emitter_registers
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
-      native_build_random_bytes native_build_crypto native_build_security
+      native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_security
       native_build_dead_builtin_calls native_build_loop_carried
     )
     if(NOT WIN32)
@@ -8588,7 +8626,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype crypto database glob hash http image ini log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype crypto crypto_aes database glob hash http image ini log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
