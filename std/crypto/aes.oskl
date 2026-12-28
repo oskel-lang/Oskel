@@ -1,0 +1,485 @@
+/**
+ * Standard library: AES-256-GCM authenticated encryption (FIPS 197 for the
+ * block cipher, NIST SP 800-38D for the mode).
+ *
+ * Imported as `import std.crypto.aes;` (qualified: `std.crypto.aes.aesGcmSeal`).
+ * It is a separate module from `std.crypto` on purpose: a program that only
+ * needs random bytes or hex should not carry a block cipher, and the two have
+ * nothing else in common.
+ *
+ * The pair to use is `aesGcmSeal` and `aesGcmOpen`: the tag travels appended to
+ * the ciphertext, so a caller cannot store one without the other. `aesGcmOpen`
+ * verifies the tag before it decrypts a single byte and raises
+ * `std.crypto.aes: authentication failed` when it does not match -- it never
+ * returns partial or unauthenticated plaintext.
+ *
+ * **The nonce is the one thing this API cannot check for you.** GCM breaks
+ * catastrophically if one key encrypts two messages under the same nonce: an
+ * attacker recovers the authentication key and can forge anything. A 12-byte
+ * nonce is required (the size SP 800-38D calls the standard case, and the only
+ * one implemented here, so the IV hashing path does not exist), and
+ * `aesGcmSealRandom` draws that nonce from the operating system's CSPRNG and
+ * returns it beside the ciphertext: use it unless you are counting nonces
+ * yourself, and never reuse one.
+ *
+ * AES-256 (fourteen rounds), the S-box and the GHASH multiplication are plain
+ * Oskel over bytes, so the VM, `oskel build` and WebAssembly produce the same
+ * ciphertext. The implementation is not constant-time -- the S-box is a table
+ * lookup and GHASH multiplies bit by bit -- so it is the right tool for a
+ * protocol over a network and not for an attacker who can measure this
+ * process's cache behaviour. It is also not a streaming API: the whole message
+ * is held in memory, which suits a token, a record or a frame, not a file.
+ */
+
+import std.bytes as _bytes;
+
+let _SBOX = [
+0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
+0xCA, 0x82, 0xC9, 0x7D, 0xFA, 0x59, 0x47, 0xF0, 0xAD, 0xD4, 0xA2, 0xAF, 0x9C, 0xA4, 0x72, 0xC0,
+0xB7, 0xFD, 0x93, 0x26, 0x36, 0x3F, 0xF7, 0xCC, 0x34, 0xA5, 0xE5, 0xF1, 0x71, 0xD8, 0x31, 0x15,
+0x04, 0xC7, 0x23, 0xC3, 0x18, 0x96, 0x05, 0x9A, 0x07, 0x12, 0x80, 0xE2, 0xEB, 0x27, 0xB2, 0x75,
+0x09, 0x83, 0x2C, 0x1A, 0x1B, 0x6E, 0x5A, 0xA0, 0x52, 0x3B, 0xD6, 0xB3, 0x29, 0xE3, 0x2F, 0x84,
+0x53, 0xD1, 0x00, 0xED, 0x20, 0xFC, 0xB1, 0x5B, 0x6A, 0xCB, 0xBE, 0x39, 0x4A, 0x4C, 0x58, 0xCF,
+0xD0, 0xEF, 0xAA, 0xFB, 0x43, 0x4D, 0x33, 0x85, 0x45, 0xF9, 0x02, 0x7F, 0x50, 0x3C, 0x9F, 0xA8,
+0x51, 0xA3, 0x40, 0x8F, 0x92, 0x9D, 0x38, 0xF5, 0xBC, 0xB6, 0xDA, 0x21, 0x10, 0xFF, 0xF3, 0xD2,
+0xCD, 0x0C, 0x13, 0xEC, 0x5F, 0x97, 0x44, 0x17, 0xC4, 0xA7, 0x7E, 0x3D, 0x64, 0x5D, 0x19, 0x73,
+0x60, 0x81, 0x4F, 0xDC, 0x22, 0x2A, 0x90, 0x88, 0x46, 0xEE, 0xB8, 0x14, 0xDE, 0x5E, 0x0B, 0xDB,
+0xE0, 0x32, 0x3A, 0x0A, 0x49, 0x06, 0x24, 0x5C, 0xC2, 0xD3, 0xAC, 0x62, 0x91, 0x95, 0xE4, 0x79,
+0xE7, 0xC8, 0x37, 0x6D, 0x8D, 0xD5, 0x4E, 0xA9, 0x6C, 0x56, 0xF4, 0xEA, 0x65, 0x7A, 0xAE, 0x08,
+0xBA, 0x78, 0x25, 0x2E, 0x1C, 0xA6, 0xB4, 0xC6, 0xE8, 0xDD, 0x74, 0x1F, 0x4B, 0xBD, 0x8B, 0x8A,
+0x70, 0x3E, 0xB5, 0x66, 0x48, 0x03, 0xF6, 0x0E, 0x61, 0x35, 0x57, 0xB9, 0x86, 0xC1, 0x1D, 0x9E,
+0xE1, 0xF8, 0x98, 0x11, 0x69, 0xD9, 0x8E, 0x94, 0x9B, 0x1E, 0x87, 0xE9, 0xCE, 0x55, 0x28, 0xDF,
+0x8C, 0xA1, 0x89, 0x0D, 0xBF, 0xE6, 0x42, 0x68, 0x41, 0x99, 0x2D, 0x0F, 0xB0, 0x54, 0xBB, 0x16,
+];
+
+// Round constants of the key expansion: `Rcon[i] = x^(i-1)` in GF(2^8). AES-256
+// needs seven of them (i = 1..7), because it expands a 256-bit key to fourteen
+// rounds.
+let _RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40];
+
+// The number of 32-bit words in the expanded key: Nb * (Nr + 1) = 4 * 15.
+let _SCHEDULE_WORDS = 60;
+
+// The Galois-field reduction constant of GCM: R = 11100001 || 0^120.
+let _GCM_R = 0xE1;
+
+// Reads an argument that may be a string (its UTF-8 bytes) or an array of bytes
+// in 0..255, the convention every function in `std.hash` and `std.crypto`
+// follows.
+@MustUse
+fn _inputBytes(input: any, name: string): array {
+  if (type(input) == "string") {
+    return _bytes.fromString(input);
+  }
+  if (!_bytes.isValid(input)) {
+    panic("std.crypto.aes: " + name + " must be a string or an array of bytes");
+  }
+  return input;
+}
+
+// `xtime`: multiplication by x in GF(2^8) modulo x^8 + x^4 + x^3 + x + 1.
+@MustUse
+fn _xtime(value: int): int {
+  let doubled = (value << 1) & 0xFF;
+  if ((value & 0x80) != 0) {
+    return doubled ^ 0x1B;
+  }
+  return doubled;
+}
+
+// The four bytes of a key-schedule word, most significant first.
+@MustUse
+fn _wordByte(word: int, index: int): int {
+  return (word >> (24 - 8 * index)) & 0xFF;
+}
+
+// `SubWord`: the S-box applied to each byte of a word.
+@MustUse
+fn _subWord(word: int): int {
+  return (_SBOX[_wordByte(word, 0)] << 24) | (_SBOX[_wordByte(word, 1)] << 16)
+  | (_SBOX[_wordByte(word, 2)] << 8) | _SBOX[_wordByte(word, 3)];
+}
+
+// `RotWord`: the four bytes rotated one position to the left.
+@MustUse
+fn _rotWord(word: int): int {
+  return ((word << 8) & 0xFFFFFFFF) | (word >> 24);
+}
+
+// The AES-256 key schedule: 60 words, four per round key, from a 32-byte key
+// (FIPS 197 §5.2). `i % Nk == 0` applies the round constant and `i % Nk == 4`
+// an extra SubWord because Nk is eight here, which is the only difference from
+// AES-128's schedule.
+@MustUse
+fn _expandKey(key: array): array {
+  let words = [];
+  var i = 0;
+  while (i < 8) {
+    words[len(words)] = (key[4 * i] << 24) | (key[4 * i + 1] << 16)
+    | (key[4 * i + 2] << 8) | key[4 * i + 3];
+    i = i + 1;
+  }
+  while (i < _SCHEDULE_WORDS) {
+    let temp = words[i - 1];
+    let previous = words[i - 8];
+    if (i % 8 == 0) {
+      words[len(words)] = previous ^ _subWord(_rotWord(temp)) ^ (_RCON[i / 8 - 1] << 24);
+    } else if (i % 8 == 4) {
+      words[len(words)] = previous ^ _subWord(temp);
+    } else {
+      words[len(words)] = previous ^ temp;
+    }
+    i = i + 1;
+  }
+  return words;
+}
+
+// Adds round key `round` to the state, column by column: the first byte of the
+// word is row zero of that column.
+fn _addRoundKey(state: array, schedule: array, round: int): void {
+  var column = 0;
+  while (column < 4) {
+    let word = schedule[4 * round + column];
+    var row = 0;
+    while (row < 4) {
+      state[4 * column + row] = state[4 * column + row] ^ _wordByte(word, row);
+      row = row + 1;
+    }
+    column = column + 1;
+  }
+}
+
+// `ShiftRows`: row r rotates left by r columns.
+@MustUse
+fn _shiftRows(state: array): array {
+  let out = [];
+  var i = 0;
+  while (i < 16) {
+    out[len(out)] = 0;
+    i = i + 1;
+  }
+  var row = 0;
+  while (row < 4) {
+    var column = 0;
+    while (column < 4) {
+      out[row + 4 * column] = state[row + 4 * ((column + row) % 4)];
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+  return out;
+}
+
+// `MixColumns`: each column is multiplied by the fixed polynomial
+// `{03}x^3 + {01}x^2 + {01}x + {02}`. The `t` shortcut saves three of the four
+// `xtime` calls per column.
+fn _mixColumns(state: array): void {
+  var column = 0;
+  while (column < 4) {
+    let a0 = state[4 * column];
+    let a1 = state[4 * column + 1];
+    let a2 = state[4 * column + 2];
+    let a3 = state[4 * column + 3];
+    let t = a0 ^ a1 ^ a2 ^ a3;
+    state[4 * column] = a0 ^ t ^ _xtime(a0 ^ a1);
+    state[4 * column + 1] = a1 ^ t ^ _xtime(a1 ^ a2);
+    state[4 * column + 2] = a2 ^ t ^ _xtime(a2 ^ a3);
+    state[4 * column + 3] = a3 ^ t ^ _xtime(a3 ^ a0);
+    column = column + 1;
+  }
+}
+
+// One AES-256 block: fourteen rounds, `SubBytes`+`ShiftRows`+`MixColumns` in
+// each of the first thirteen and no `MixColumns` in the last (FIPS 197 §5.1).
+@MustUse
+fn _encryptBlock(schedule: array, block: array): array {
+  let state = [];
+  var i = 0;
+  while (i < 16) {
+    state[len(state)] = block[i];
+    i = i + 1;
+  }
+  _addRoundKey(state, schedule, 0);
+  var round = 1;
+  while (round < 14) {
+    i = 0;
+    while (i < 16) {
+      state[i] = _SBOX[state[i]];
+      i = i + 1;
+    }
+    let shifted = _shiftRows(state);
+    i = 0;
+    while (i < 16) {
+      state[i] = shifted[i];
+      i = i + 1;
+    }
+    _mixColumns(state);
+    _addRoundKey(state, schedule, round);
+    round = round + 1;
+  }
+  i = 0;
+  while (i < 16) {
+    state[i] = _SBOX[state[i]];
+    i = i + 1;
+  }
+  let last = _shiftRows(state);
+  i = 0;
+  while (i < 16) {
+    state[i] = last[i];
+    i = i + 1;
+  }
+  _addRoundKey(state, schedule, 14);
+  return state;
+}
+
+// Shifts a 128-bit big-endian value one bit to the right. The bit that falls
+// out of the low end is returned so the caller can fold the reduction constant
+// in -- GHASH's multiplication needs it and nothing else does.
+@MustUse
+fn _shiftRight128(value: array): int {
+  let carry = value[15] & 1;
+  var i = 15;
+  while (i > 0) {
+    value[i] = ((value[i] >> 1) | ((value[i - 1] & 1) << 7)) & 0xFF;
+    i = i - 1;
+  }
+  value[0] = (value[0] >> 1) & 0xFF;
+  return carry;
+}
+
+// The GF(2^128) product GHASH needs (SP 800-38D §6.3), bit by bit with the
+// reduction polynomial 1 + x + x^2 + x^7 + x^128. The bits of `x` are read most
+// significant first, which is the convention the standard fixes.
+@MustUse
+fn _gfMul(x: array, y: array): array {
+  let z = [];
+  let v = [];
+  var i = 0;
+  while (i < 16) {
+    z[len(z)] = 0;
+    v[len(v)] = y[i];
+    i = i + 1;
+  }
+  i = 0;
+  while (i < 128) {
+    let bit = (x[i / 8] >> (7 - i % 8)) & 1;
+    if (bit == 1) {
+      var j = 0;
+      while (j < 16) {
+        z[j] = z[j] ^ v[j];
+        j = j + 1;
+      }
+    }
+    if (_shiftRight128(v) == 1) {
+      v[0] = v[0] ^ _GCM_R;
+    }
+    i = i + 1;
+  }
+  return z;
+}
+
+// One GHASH step: XOR the next 16-byte block into the accumulator and multiply
+// it by `h`. `data` must be a whole number of blocks; the padding belongs to
+// the caller, because the standard pads different fields differently.
+@MustUse
+fn _ghash(h: array, data: array): array {
+  var acc = [];
+  var i = 0;
+  while (i < 16) {
+    acc[len(acc)] = 0;
+    i = i + 1;
+  }
+  var offset = 0;
+  while (offset < len(data)) {
+    i = 0;
+    while (i < 16) {
+      acc[i] = acc[i] ^ data[offset + i];
+      i = i + 1;
+    }
+    acc = _gfMul(acc, h);
+    offset = offset + 16;
+  }
+  return acc;
+}
+
+// Appends `value` zero-padded to a 16-byte block boundary.
+fn _padToBlock(out: array, value: array): void {
+  for b in value {
+    out[len(out)] = b;
+  }
+  while (len(out) % 16 != 0) {
+    out[len(out)] = 0;
+  }
+}
+
+// The 64-bit big-endian length in bits, the last field of GHASH's input.
+fn _appendLengthBits(out: array, byteLength: int): void {
+  let bits = byteLength * 8;
+  var shift = 56;
+  while (shift >= 0) {
+    out[len(out)] = (bits >> shift) & 0xFF;
+    shift = shift - 8;
+  }
+}
+
+// Increments the low 32 bits of a counter block, as GCM's `inc32` does: the
+// top twelve bytes are the nonce and never change.
+fn _inc32(counter: array): void {
+  var i = 15;
+  while (i >= 12) {
+    counter[i] = (counter[i] + 1) & 0xFF;
+    if (counter[i] != 0) {
+      return;
+    }
+    i = i - 1;
+  }
+}
+
+// The GCM tag of `ciphertext` and `aad` under the block-cipher output `h` and
+// the pre-counter block `j0` (SP 800-38D §7.1). The two fields are padded to
+// the block boundary and followed by their lengths in bits, which is what binds
+// the associated data to this message.
+@MustUse
+fn _gcmTag(schedule: array, h: array, j0: array, aad: array, ciphertext: array): array {
+  let fields = [];
+  _padToBlock(fields, aad);
+  _padToBlock(fields, ciphertext);
+  _appendLengthBits(fields, len(aad));
+  _appendLengthBits(fields, len(ciphertext));
+  let mask = _encryptBlock(schedule, j0);
+  let sum = _ghash(h, fields);
+  let tag = [];
+  var i = 0;
+  while (i < 16) {
+    tag[len(tag)] = mask[i] ^ sum[i];
+    i = i + 1;
+  }
+  return tag;
+}
+
+// Encrypts with the counter blocks that follow `j0`, which is GCM's `GCTR`.
+@MustUse
+fn _gctr(schedule: array, j0: array, plaintext: array): array {
+  let counter = [];
+  for b in j0 {
+    counter[len(counter)] = b;
+  }
+  let out = [];
+  var offset = 0;
+  while (offset < len(plaintext)) {
+    _inc32(counter);
+    let stream = _encryptBlock(schedule, counter);
+    var i = 0;
+    while (i < 16 && offset + i < len(plaintext)) {
+      out[len(out)] = plaintext[offset + i] ^ stream[i];
+      i = i + 1;
+    }
+    offset = offset + 16;
+  }
+  return out;
+}
+
+// The shared half of seal and open: the key schedule, the hash subkey and the
+// pre-counter block, which for a 12-byte nonce is the nonce and a 32-bit one.
+@MustUse
+fn _gcmSetup(key: array, nonce: array, name: string): map {
+  if (len(key) != 32) {
+    panic("std.crypto.aes: " + name + " needs a 32-byte key, got " + str(len(key)));
+  }
+  if (len(nonce) != 12) {
+    panic("std.crypto.aes: " + name + " needs a 12-byte nonce, got " + str(len(nonce)));
+  }
+  let schedule = _expandKey(key);
+  let zero = [];
+  var i = 0;
+  while (i < 16) {
+    zero[len(zero)] = 0;
+    i = i + 1;
+  }
+  let h = _encryptBlock(schedule, zero);
+  let j0 = [];
+  for b in nonce {
+    j0[len(j0)] = b;
+  }
+  j0[len(j0)] = 0;
+  j0[len(j0)] = 0;
+  j0[len(j0)] = 0;
+  j0[len(j0)] = 1;
+  return { schedule: schedule, h: h, j0: j0 };
+}
+
+// --- public surface ---------------------------------------------------------
+
+// Encrypts and authenticates: returns the ciphertext with the 16-byte tag
+// appended. `aad` is authenticated but not encrypted (an empty array is the
+// normal choice when there is none).
+/** Seals `plaintext` under `key` and `nonce`, returning ciphertext ++ tag. */
+@MustUse
+fn aesGcmSeal(key: any, nonce: any, plaintext: any, aad: any): array {
+  let k = _inputBytes(key, "aesGcmSeal");
+  let n = _inputBytes(nonce, "aesGcmSeal");
+  let p = _inputBytes(plaintext, "aesGcmSeal");
+  let a = _inputBytes(aad, "aesGcmSeal");
+  let gcm = _gcmSetup(k, n, "aesGcmSeal");
+  let ciphertext = _gctr(gcm["schedule"], gcm["j0"], p);
+  let tag = _gcmTag(gcm["schedule"], gcm["h"], gcm["j0"], a, ciphertext);
+  let sealed = [];
+  for b in ciphertext {
+    sealed[len(sealed)] = b;
+  }
+  for b in tag {
+    sealed[len(sealed)] = b;
+  }
+  return sealed;
+}
+
+// Verifies and decrypts. The tag is checked first, in constant time over the
+// sixteen bytes, so a forged message never yields plaintext -- not even the
+// prefix an attacker could learn from a decryption oracle.
+/** Opens a sealed message, raising when the tag does not verify. */
+@MustUse
+fn aesGcmOpen(key: any, nonce: any, sealed: any, aad: any): array {
+  let k = _inputBytes(key, "aesGcmOpen");
+  let n = _inputBytes(nonce, "aesGcmOpen");
+  let s = _inputBytes(sealed, "aesGcmOpen");
+  let a = _inputBytes(aad, "aesGcmOpen");
+  if (len(s) < 16) {
+    panic("std.crypto.aes: aesGcmOpen needs a sealed message of at least 16 bytes, got " + str(len(s)));
+  }
+  let gcm = _gcmSetup(k, n, "aesGcmOpen");
+  let bodyLength = len(s) - 16;
+  let ciphertext = [];
+  var i = 0;
+  while (i < bodyLength) {
+    ciphertext[len(ciphertext)] = s[i];
+    i = i + 1;
+  }
+  let tag = [];
+  while (i < len(s)) {
+    tag[len(tag)] = s[i];
+    i = i + 1;
+  }
+  let expected = _gcmTag(gcm["schedule"], gcm["h"], gcm["j0"], a, ciphertext);
+  var diff = 0;
+  i = 0;
+  while (i < 16) {
+    diff = diff | (expected[i] ^ tag[i]);
+    i = i + 1;
+  }
+  if (diff != 0) {
+    panic("std.crypto.aes: authentication failed");
+  }
+  return _gctr(gcm["schedule"], gcm["j0"], ciphertext);
+}
+
+// Seals with a nonce drawn from the operating system's CSPRNG, which is the
+// form that cannot be used wrong: the nonce travels beside the ciphertext so a
+// caller has nothing to remember. A caller that manages its own counters must
+// guarantee a nonce is never repeated under one key -- GCM loses its
+// authentication key if it is.
+/** Seals with a random nonce; returns `{nonce, sealed}`. */
+@MustUse
+fn aesGcmSealRandom(key: any, plaintext: any, aad: any): map {
+  let nonce = randomBytes(12);
+  return { nonce: nonce, sealed: aesGcmSeal(key, nonce, plaintext, aad) };
+}

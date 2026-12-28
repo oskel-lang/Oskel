@@ -1,0 +1,105 @@
+// `std.crypto.aes`: AES-256-GCM against the published vectors, and every path
+// a caller can reach by mistake -- the tag, the key, the nonce and a forged
+// message -- which the VM can observe through `pcall` and a compiled image
+// cannot express as a value.
+import std.crypto.aes.*;
+import std.bytes as b;
+
+fn hex(text: string): array {
+  return b.hexDecode(text);
+}
+
+fn sealHex(key: string, nonce: string, plaintext: string, aad: string): string {
+  return b.hexEncode(aesGcmSeal(hex(key), hex(nonce), hex(plaintext), hex(aad)));
+}
+
+fn expectPanicMessage(body: fn (): any, expected: string, what: string): void {
+  let result = pcall(body);
+  assert(result.ok == false, what + ": expected a failure");
+  assert(result.error.message == expected, what + ": " + result.error.message);
+}
+
+// --- NIST vectors (the GCM specification's test cases 13 to 16, AES-256) ---
+
+let zero256 = "0000000000000000000000000000000000000000000000000000000000000000";
+let zero96 = "000000000000000000000000";
+let zero128 = "00000000000000000000000000000000";
+let key256 = "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308";
+let iv96 = "cafebabefacedbaddecaf888";
+let plain60 = "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
++ "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39";
+
+assert(sealHex(zero256, zero96, "", "") == "530f8afbc74536b9a963b4f1c4cb738b", "case 13");
+assert(sealHex(zero256, zero96, zero128, "")
+== "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919", "case 14");
+assert(sealHex(key256, iv96, plain60, "")
+== "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662eb9f796c8d356fc31a8433884b696f4f", "case 15");
+assert(sealHex(key256, iv96, plain60, "feedfacedeadbeeffeedfacedeadbeefabaddad2")
+== "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b", "case 16");
+
+// --- the round trip the API is for ---
+
+let key = hex(key256);
+let nonce = hex(iv96);
+var length = 0;
+while (length <= 17) {
+  let plaintext = [];
+  var i = 0;
+  while (i < length) {
+    plaintext[len(plaintext)] = (i * 7 + 3) % 256;
+    i = i + 1;
+  }
+  let sealed = aesGcmSeal(key, nonce, plaintext, "header");
+  assert(len(sealed) == length + 16, "sealed length");
+  assert(b.hexEncode(aesGcmOpen(key, nonce, sealed, "header")) == b.hexEncode(plaintext), "round trip " + str(length));
+  length = length + 1;
+}
+
+// A string and its UTF-8 bytes are the same message.
+let textSealed = aesGcmSeal(key, nonce, "héllo", []);
+assert(b.toString(aesGcmOpen(key, nonce, textSealed, [])) == "héllo", "string round trip");
+
+// The random-nonce form: 12-byte nonce, and two calls never agree.
+let first = aesGcmSealRandom(key, "secret", []);
+let second = aesGcmSealRandom(key, "secret", []);
+assert(len(first["nonce"]) == 12, "nonce length");
+assert(b.hexEncode(first["nonce"]) != b.hexEncode(second["nonce"]), "nonces differ");
+assert(b.toString(aesGcmOpen(key, first["nonce"], first["sealed"], [])) == "secret", "random round trip");
+
+// --- a forged or misplaced message never yields plaintext ---
+
+let sealed = aesGcmSeal(key, nonce, "top secret", "aad");
+let flippedCipher = [];
+for byte in sealed {
+  flippedCipher[len(flippedCipher)] = byte;
+}
+flippedCipher[0] = flippedCipher[0] ^ 1;
+expectPanicMessage(() => aesGcmOpen(key, nonce, flippedCipher, "aad"),
+"std.crypto.aes: authentication failed", "flipped ciphertext");
+
+let flippedTag = [];
+for byte in sealed {
+  flippedTag[len(flippedTag)] = byte;
+}
+flippedTag[len(flippedTag) - 1] = flippedTag[len(flippedTag) - 1] ^ 0x80;
+expectPanicMessage(() => aesGcmOpen(key, nonce, flippedTag, "aad"),
+"std.crypto.aes: authentication failed", "flipped tag");
+
+// The associated data is authenticated: opening under another one fails.
+expectPanicMessage(() => aesGcmOpen(key, nonce, sealed, "other"),
+"std.crypto.aes: authentication failed", "wrong aad");
+// So is the nonce.
+expectPanicMessage(() => aesGcmOpen(key, hex("cafebabefacedbaddecaf889"), sealed, "aad"),
+"std.crypto.aes: authentication failed", "wrong nonce");
+
+// --- argument errors name the argument and the size ---
+
+let shortKey = hex("00000000000000000000000000000000000000000000000000000000000000");
+expectPanicMessage(() => aesGcmSeal(shortKey, nonce, "x", []),
+"std.crypto.aes: aesGcmSeal needs a 32-byte key, got 31", "short key");
+expectPanicMessage(() => aesGcmOpen(key, hex("0000000000000000000000"), sealed, "aad"),
+"std.crypto.aes: aesGcmOpen needs a 12-byte nonce, got 11", "short nonce");
+expectPanicMessage(() => aesGcmOpen(key, nonce, hex("0011223344"), []),
+"std.crypto.aes: aesGcmOpen needs a sealed message of at least 16 bytes, got 5", "short sealed");
+
+print("std.crypto.aes: vectors, round trips, forgeries and argument errors ok");

@@ -61,6 +61,7 @@
 - [std.collections.key](std.collections.key.md) — Internal key codec for the `std.collections` classes.
 - [std.compress](std.compress.md) — Standard library: DEFLATE, zlib and gzip.
 - [std.crypto](std.crypto.md) — Standard library: cryptographically secure random values.
+- [std.crypto.aes](std.crypto.aes.md) — Standard library: AES-256-GCM authenticated encryption (FIPS 197 for the block cipher, NIST SP 800-38D for the mode).
 - [std.csv](std.csv.md) — Standard library: CSV (RFC 4180) parsing and serialization.
 - [std.ctype](std.ctype.md) — Standard library: ASCII character classification.
 - [std.database](std.database.md) — Standard library: the database API (JDBC-style).
