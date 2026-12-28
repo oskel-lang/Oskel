@@ -22,6 +22,11 @@
 #
 # Usage: cmake -DROOT=<repository root> -P tests/check_method_parity.cmake
 
+# The comparison below asks `if(<name> IN_LIST <list>)`, and a `-P` script sets
+# no policy defaults: without CMP0057 the keyword is not an operator and a
+# mismatch reported "Unknown arguments specified" instead of the difference.
+cmake_policy(SET CMP0057 NEW)
+
 if(NOT DEFINED ROOT)
   get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 endif()
@@ -199,10 +204,116 @@ foreach(owner IN ITEMS array map string range)
   endif()
 endforeach()
 
+# --- the arm64 chains ------------------------------------------------------
+# The arm64 lowering answers a member call from four consecutive arms of one
+# fused dispatch, each a hand-written `if (name == "...")` chain entered from
+# the tag comparison above it. A name in the wrong arm is *not* refused: the
+# arm runs that family's body on the other receiver's payload, so a `split`
+# copy that strayed into the array chain answered an array with wild memory
+# instead of the VM's `type 'array' has no member 'split'`. Nothing in C++
+# compares the arms with the vocabulary, which is why this reads them.
+set(arm64_source "${ROOT}/src/frontend/native/arm64_lower.cpp")
+if(NOT EXISTS "${arm64_source}")
+  message(FATAL_ERROR "'${arm64_source}' does not exist")
+endif()
+file(READ "${arm64_source}" arm64_text)
+
+# `length` and `byteLength` are *members*, not methods: the receiver answers
+# the value and the call then fails, which is why they sit inside a chain.
+set(member_values length byteLength message code)
+
+# The fused dispatch's own label bounds the arm that answers a name before the
+# tag dispatch: `clone` tests the receiver itself, above every chain.
+string(FIND "${arm64_text}" "Encoder::Label genericCall = e.newLabel();" dispatch)
+string(FIND "${arm64_text}" "e.bind(rangeReceiver);" first_chain)
+if(dispatch EQUAL -1 OR first_chain EQUAL -1 OR NOT dispatch LESS first_chain)
+  message(FATAL_ERROR "the arm64 chains are not below the fused dispatch")
+endif()
+math(EXPR preamble_len "${first_chain} - ${dispatch}")
+string(SUBSTRING "${arm64_text}" ${dispatch} ${preamble_len} preamble_text)
+string(REGEX MATCHALL "name == \"([A-Za-z]+)\"" preamble_matches "${preamble_text}")
+set(preamble_names "")
+foreach(m IN LISTS preamble_matches)
+  string(REGEX REPLACE "name == \"([A-Za-z]+)\"" "\\1" name "${m}")
+  list(APPEND preamble_names "${name}")
+endforeach()
+
+foreach(owner IN ITEMS range map string array)
+  string(FIND "${arm64_text}" "e.bind(${owner}Receiver);" start)
+  if(start EQUAL -1)
+    message(FATAL_ERROR "no arm64 '${owner}' chain in '${arm64_source}'")
+  endif()
+  # The arm ends where the next one is bound; the array arm, last, ends at the
+  # refusal its tail branches to.
+  set(stop -1)
+  foreach(other IN ITEMS range map string array)
+    if(NOT other STREQUAL owner)
+      string(FIND "${arm64_text}" "e.bind(${other}Receiver);" other_start)
+      if(NOT other_start EQUAL -1 AND other_start GREATER start)
+        if(stop EQUAL -1 OR other_start LESS stop)
+          set(stop "${other_start}")
+        endif()
+      endif()
+    endif()
+  endforeach()
+  # The last arm ends at the refusal its tail branches to -- the first one
+  # below it, since an earlier family may end at the same label.
+  string(LENGTH "${arm64_text}" arm64_len)
+  math(EXPR tail_len "${arm64_len} - ${start}")
+  string(SUBSTRING "${arm64_text}" ${start} ${tail_len} tail)
+  string(FIND "${tail}" "e.bind(unsupported);" refusal_rel)
+  if(NOT refusal_rel EQUAL -1)
+    math(EXPR refusal_start "${start} + ${refusal_rel}")
+    if(stop EQUAL -1 OR refusal_start LESS stop)
+      set(stop "${refusal_start}")
+    endif()
+  endif()
+  if(stop EQUAL -1)
+    message(FATAL_ERROR "the arm64 '${owner}' chain has no end")
+  endif()
+  math(EXPR body_len "${stop} - ${start}")
+  string(SUBSTRING "${arm64_text}" ${start} ${body_len} body)
+  string(REGEX MATCHALL "name == \"([A-Za-z]+)\"" body_matches "${body}")
+  set(names "")
+  foreach(m IN LISTS body_matches)
+    string(REGEX REPLACE "name == \"([A-Za-z]+)\"" "\\1" name "${m}")
+    list(APPEND names "${name}")
+  endforeach()
+  if(owner STREQUAL "map")
+    # A name answered before the dispatch belongs to this arm.
+    foreach(name IN LISTS preamble_names)
+      list(APPEND names "${name}")
+    endforeach()
+  endif()
+  foreach(name IN LISTS member_values)
+    list(REMOVE_ITEM names "${name}")
+  endforeach()
+  list(REMOVE_DUPLICATES names)
+  list(SORT names)
+  if(NOT "${vocab_${owner}}" STREQUAL "${names}")
+    set(missing "")
+    foreach(name IN LISTS vocab_${owner})
+      if(NOT name IN_LIST names)
+        list(APPEND missing "${name}")
+      endif()
+    endforeach()
+    set(extra "")
+    foreach(name IN LISTS names)
+      if(NOT name IN_LIST vocab_${owner})
+        list(APPEND extra "${name}")
+      endif()
+    endforeach()
+    string(REPLACE ";" ", " missing "${missing}")
+    string(REPLACE ";" ", " extra "${extra}")
+    list(APPEND problems
+      "arm64 ${owner} chain: in native/methods.h but not answered: [${missing}]; answered but not in native/methods.h: [${extra}]")
+  endif()
+endforeach()
+
 if(problems)
   string(REPLACE ";" "\n  " problems "${problems}")
   message(FATAL_ERROR
     "the method vocabulary and the engine binders disagree:\n  ${problems}")
 endif()
 
-message(STATUS "method vocabulary, VM binders and x86-64 binder tables agree")
+message(STATUS "method vocabulary, VM binders, x86-64 binder tables and arm64 chains agree")
