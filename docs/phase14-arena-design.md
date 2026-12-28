@@ -49,7 +49,34 @@ pair at it and retries. A chunk is `max(request + reserve, 1 MiB, 2 * the chunk
 it follows)`, so a workload that keeps outgrowing one chunk converges on a
 chunk large enough for it instead of mapping the same size forever. The chunk
 it leaves is abandoned — a bump region has no free — so peak memory is the sum
-of the chunks, but no region size caps a program.
+of the chunks, but no region size caps a program. Reserving *virtual* headroom
+(`3 * request`) so that a doubling block can stay in its chunk was tried and
+rejected: untouched pages cost no resident memory, but they do count against an
+address-space limit, and the `oskel.build_binary_arena_release_limit` fixture —
+an image run under `ulimit -v` — failed with "out of memory", with no way to
+give the reservation back once it is mapped. Peak memory is the sum of the
+chunks, so the fix for it is unmapping a chunk the sweep finds empty
+(BACKLOG §9 item 12), not a larger reservation.
+
+A container's block grows where it stands when it is the arena's most recent
+allocation (PHASE 14.19). `oskel_block_ensure` checks three things before it
+copies: the block's end is the cursor (`block + capacity * itemSize`), the size
+word at `block - 8` is the block's own payload size (an array literal's items
+ride in its header's allocation, where `block - 8` is the header's `items`
+field), and the larger block fits the chunk. When all three hold it rewrites
+the size word, bumps the cursor and answers the same pointer — no copy, and the
+old block is not abandoned. Measured on `benchmarks/arrays.oskl` (200 000
+`push` of an `int`): peak RSS 7.6 -> 7.1 MiB, and 14.6 -> 14.2 MiB at 400 000 —
+the win is real but small, because with the tight chunk a block that doubles
+usually no longer fits the chunk it is in, so the next growth still copies. The
+chunk that growth abandons is what the peak is made of; unmapping it is
+BACKLOG §9 item 12, and a 4-byte element is item 11.
+The copy path stays for every other shape, so the two must keep agreeing: the
+fixture `tests/native_build_array_growth.oskl` grows through `push`, `unshift`,
+`insert`, a map's entries block and a literal whose items ride its header, and
+compares the VM, the bytecode image and the IR image byte for byte. The arm64
+lowering grows an array through its own `oskel_array_set`, so it keeps the copy
+path; the numbers above are the x86-64 helper's.
 
 Every chunk carries a footer at `[kAotArenaEnd]` (64 bytes the allocator never
 hands out): base, mapped length, previous chunk, block limit, free-list

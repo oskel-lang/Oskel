@@ -1,0 +1,86 @@
+// A container that outgrows its block, on every growth path there is.
+//
+// `oskel_block_ensure` extends the block where it stands when it is the arena's
+// most recent allocation, so the old block is not abandoned (PHASE 14.19). The
+// cases below are the ones that decide whether that is observable: a literal's
+// block rides in its header's allocation and cannot move in place, a block that
+// is not the last allocation keeps the copy path, and a function's frame rewind
+// must not hand back the block it returns.
+fn build(n: int): array {
+  var xs = [];
+  var i = 0;
+  while (i < n) {
+    xs.push(i);
+    i = i + 1;
+  }
+  return xs;
+}
+
+var xs = build(200000);
+var sum = 0;
+for x in xs {
+  sum = sum + x;
+}
+print("ints ${sum} ${len(xs)}");
+
+// A literal: capacity is the literal's length and the items ride the header, so
+// the first push copies.
+var lit = [1, 2, 3];
+var i = 0;
+while (i < 1000) {
+  lit.push(i);
+  i = i + 1;
+}
+print("literal ${len(lit)} ${lit[0]} ${lit[1002]}");
+
+// Growth at the front and in the middle.
+var front = [1];
+var j = 0;
+while (j < 500) {
+  front.unshift(j);
+  j = j + 1;
+}
+front.insert(10, 99);
+print("front ${len(front)} ${front[0]} ${front[10]} ${front[500]}");
+
+// A map grows its entries block through the same helper.
+var m = {};
+var k = 0;
+while (k < 2000) {
+  m["k${k}"] = k * 2;
+  k = k + 1;
+}
+var total = 0;
+var keys = m.keys();
+for key in keys {
+  total = total + m[key];
+}
+print("map ${len(m)} ${total}");
+
+// The copying methods after the growth.
+var tail = xs.slice(199000, 199005);
+var joined = tail.join(",");
+var sorted = lit.sorted((a, b) => a < b);
+print("slice ${joined}");
+print("sorted ${sorted[0]} ${sorted[len(sorted) - 1]}");
+
+// A block that is not the last allocation: allocate after it, then grow again.
+var a = [];
+var b = [];
+var n = 0;
+while (n < 40000) {
+  a.push(n);
+  b.push(n * 2);
+  n = n + 1;
+}
+print("interleaved ${len(a)} ${len(b)} ${a[39999]} ${b[39999]}");
+
+// Strings: the same helper with a different item size is not involved, but the
+// array that holds them grows, and the result must survive.
+var words = [];
+var w = 0;
+while (w < 20000) {
+  words.push("w" + str(w));
+  w = w + 1;
+}
+print("words ${len(words)} ${words[0]} ${words[19999]}");
