@@ -10,6 +10,20 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.crypto.aes`: AES-256-GCM authenticated encryption.** `aesGcmSeal`
+  returns the ciphertext with the 16-byte tag appended and `aesGcmOpen`
+  verifies the whole tag in constant time before it decrypts a byte, so a
+  forged message raises instead of yielding a prefix; `aesGcmSealRandom` draws
+  the 12-byte nonce from the operating system's CSPRNG and returns it beside the
+  ciphertext, which is the form that cannot be used wrong (a repeated nonce
+  under one key destroys GCM's authentication). AES-256, the S-box and GHASH are
+  plain Oskel -- the S-box is generated from its definition rather than
+  transcribed -- so the VM, both AOT emitters, WebAssembly and the arm64
+  lowering agree; `tests/145_std_crypto_aes.oskl` pins the GCM specification's
+  AES-256 test cases 13 to 16 and the forgery paths, and
+  `tests/native_build_crypto_aes.oskl` is the three-engine parity fixture.
+  Deliberately not constant-time and not streaming: it is the right tool for a
+  token, a record or a frame, and the module says so.
 - **`std.security.hkdf`: HKDF-SHA256 key derivation (RFC 5869).** `hkdf(secret,
   salt, info, length)` derives up to 8160 bytes from a secret that is already
   random -- a key, a token, a key-exchange output -- with the context string

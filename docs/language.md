@@ -7403,6 +7403,52 @@ operating system's CSPRNG -- is what the standard library already had, arranged
 so that the safe way to store a password, verify a tag or compare a token is
 also the short way.
 
+### 12.47 Authenticated encryption
+
+`import std.crypto.aes;` is AES-256-GCM (FIPS 197 for the cipher, NIST
+SP 800-38D for the mode): one call encrypts and authenticates, and one call
+verifies before it decrypts. It lives beside `std.crypto` rather than inside it
+so a program that only needs random bytes or hex does not carry a block cipher.
+
+| Function | Description |
+| --- | --- |
+| `aesGcmSeal(key, nonce, plaintext, aad)` | Ciphertext with the 16-byte tag appended; `key` is 32 bytes, `nonce` 12. |
+| `aesGcmOpen(key, nonce, sealed, aad)` | The plaintext, or a raised `authentication failed`. |
+| `aesGcmSealRandom(key, plaintext, aad)` | `{nonce, sealed}` with the nonce drawn from `std.crypto`'s CSPRNG. |
+
+Every argument also accepts a string (its UTF-8 bytes), and `aad` is
+authenticated but not encrypted -- an empty `[]` when there is none.
+
+```oskl
+import std.crypto.aes.*;
+
+let key = std.crypto.bytes(32);              // stored, not derived per message
+let sealed = aesGcmSealRandom(key, "transfer 10 to Ana", "account:42");
+// store both halves; the nonce is not secret, the tag is the proof
+let plaintext = aesGcmOpen(key, sealed["nonce"], sealed["sealed"], "account:42");
+```
+
+`aesGcmOpen` checks the whole tag in constant time **before** it decrypts a
+byte, so a forged message yields an error and never a prefix of plaintext: a
+caller that catches the failure and retries learns nothing it could use.
+
+The nonce is the one thing the API cannot check. Encrypting two messages under
+one key and one nonce destroys GCM -- the authentication subkey falls out and an
+attacker can forge anything -- so prefer `aesGcmSealRandom`, which draws a fresh
+12-byte nonce per call and hands it back beside the ciphertext. A caller that
+manages its own counters must guarantee uniqueness itself. A 12-byte nonce is
+required: it is the size SP 800-38D calls the standard case, and the mode's
+other IV path (hash an arbitrary-length IV) is not implemented rather than
+implemented wrongly.
+
+The implementation is plain Oskel over bytes, so the VM, `oskel build` and
+WebAssembly produce the same ciphertext, and `tests/145_std_crypto_aes.oskl`
+pins the GCM specification's AES-256 test cases 13 to 16 plus the forgery and
+argument paths. Two limits worth knowing: it is **not constant-time** (the
+S-box is a table lookup and GHASH multiplies bit by bit), so it suits a protocol
+over a network, not an attacker who can measure this process's caches; and it is
+not streaming, because the whole message is held in memory.
+
 ## 13. Errors and diagnostics
 
 Oskel distinguishes two kinds of errors:

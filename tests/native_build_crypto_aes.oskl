@@ -1,0 +1,39 @@
+// VM/AOT/WASM parity for `std.crypto.aes`: the GCM specification's AES-256
+// test cases, the round trip across every length around a block boundary, and
+// the random-nonce form. The failure paths live in `145_std_crypto_aes` because
+// they need `pcall`.
+import std.crypto.aes.*;
+import std.bytes as b;
+
+let zero256 = b.hexDecode("0000000000000000000000000000000000000000000000000000000000000000");
+let zero96 = b.hexDecode("000000000000000000000000");
+let zero128 = b.hexDecode("00000000000000000000000000000000");
+let key = b.hexDecode("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
+let iv = b.hexDecode("cafebabefacedbaddecaf888");
+let plain = b.hexDecode("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
++ "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39");
+let aad = b.hexDecode("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+
+print("case 13 =", b.hexEncode(aesGcmSeal(zero256, zero96, [], [])));
+print("case 14 =", b.hexEncode(aesGcmSeal(zero256, zero96, zero128, [])));
+print("case 15 =", b.hexEncode(aesGcmSeal(key, iv, plain, [])));
+print("case 16 =", b.hexEncode(aesGcmSeal(key, iv, plain, aad)));
+
+var length = 0;
+while (length <= 33) {
+  let message = [];
+  var i = 0;
+  while (i < length) {
+    message[len(message)] = (i * 11 + 5) % 256;
+    i = i + 1;
+  }
+  let sealed = aesGcmSeal(key, iv, message, aad);
+  assert(b.hexEncode(aesGcmOpen(key, iv, sealed, aad)) == b.hexEncode(message), "round trip " + str(length));
+  length = length + 1;
+}
+
+let random = aesGcmSealRandom(key, "the quick brown fox", []);
+assert(len(random["nonce"]) == 12, "nonce length");
+assert(b.toString(aesGcmOpen(key, random["nonce"], random["sealed"], [])) == "the quick brown fox", "random round trip");
+print("random sealed length =", len(random["sealed"]));
+print("std.crypto.aes parity ok");
