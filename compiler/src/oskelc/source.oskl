@@ -41,6 +41,7 @@ let kCapitalB = 66;
 let kCapitalE = 69;
 let kCapitalF = 70;
 let kCapitalO = 79;
+let kCapitalU = 85;
 let kCapitalX = 88;
 let kOpenBracket = 91;
 let kBackslash = 92;
