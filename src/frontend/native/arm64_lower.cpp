@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <array>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -171,6 +172,10 @@ struct Runtime {
   Encoder::Label call;
   Encoder::Label closure;  // AotClosure* oskel_closure(void* code, long arity, long upvalueCount)
   Encoder::Label cellNew;  // AotValue* oskel_cell_new(AotValue v)
+  // The bound-method bodies a program that reads a method as a value needs,
+  // keyed by `<family>.<name>`: created at the read site and emitted after the
+  // protos, so a program that reads none keeps every byte.
+  mutable std::map<std::string, Encoder::Label> methodValueBodies;
   Encoder::Label add;
   Encoder::Label sub;
   Encoder::Label mul;
@@ -10984,6 +10989,172 @@ PcallMallocs emitPcallBuiltin(Encoder& e, const Runtime& rt, Encoder::Label labe
   return mallocs;
 }
 
+// A method a program reads as a value (`var f = xs.push`) answers a closure
+// that runs the method for the receiver it was read from, which is what the
+// VM's `bindMethod` builds. The four vocabulary arms are emitted per call site,
+// so a value cannot point at "the code" of a method: its body runs the same arm
+// emitter with the receiver in a slot of its own frame and the arguments in its
+// own window. That is what this context carries, and it is why a bound method
+// costs one body per name the chunk reads instead of a second implementation of
+// every method.
+struct MethodArmCtx {
+  std::uint32_t recvSlot = 0;  // the receiver, in the current register file
+  std::uint32_t destSlot = 0;  // where the answer is stored
+  std::uint32_t argvBase = 0;  // the first argument slot
+  int staticArgc = 0;          // the count the call site carries
+  int argcReg = -1;            // the count in a register, inside a body
+  Encoder::Label done;         // the answer is in `destSlot`
+  Encoder::Label memberValue;  // a member that is a value, not a method
+  Encoder::Label refuse;       // the receiver has no such member
+};
+
+// The register-file window a bound-method body runs in: the receiver, the
+// arguments and the answer. The widest fixed arity in the vocabulary is two and
+// `push` is the only variadic, so a bound call copies at most this many
+// arguments -- more than any method declares.
+constexpr std::uint32_t kMethodValueMaxArgs = 13;
+constexpr std::uint32_t kMethodValueResultSlot = 15;
+constexpr std::uint32_t kMethodValueFrameBytes = 16 * kSlotSize;
+
+// `...()` arity failure with the count in a register, which is the shape a
+// bound-method body has: the count arrives with the call, not with the site.
+void emitMethodArityFailReg(Encoder& e, const Runtime& rt, int argcReg, const Message& message) {
+  e.movReg(2, argcReg);
+  e.adrLong(0, message.label);
+  e.movImm64(1, message.text.size());
+  e.movReg(3, kGlobalsBase);
+  e.b(rt.arityFail);
+}
+
+// A range's methods: `contains` and `toArray`, plus `length`, which is a member
+// and therefore a value the call words.
+void emitRangeMethodArm(Encoder& e, const Runtime& rt, const Plan& plan, const std::string& name,
+                        const MethodArmCtx& ctx) {
+  const auto at = [](std::uint32_t s) { return static_cast<std::uint32_t>(kSlotSize * s); };
+  const auto arity = [&](const char* method, const char* expected, int expectedCount) {
+    const Message message =
+        addMessage(e, *plan.blobs, std::string(method) + "() expects " + expected);
+    if (ctx.argcReg < 0) {
+      if (ctx.staticArgc != expectedCount) emitMethodArityFail(e, rt, ctx.staticArgc, message);
+      return;
+    }
+    Encoder::Label ok = e.newLabel();
+    e.cmpImm(ctx.argcReg, static_cast<std::uint32_t>(expectedCount));
+    e.bCond(Encoder::Eq, ok);
+    emitMethodArityFailReg(e, rt, ctx.argcReg, message);
+    e.bind(ok);
+  };
+  if (name == "contains") {
+    arity("contains", "1 argument", 1);
+    e.ldrUoff(0, kRegFileBase, at(ctx.argvBase));
+    e.ldrUoff(1, kRegFileBase, at(ctx.argvBase) + kSlotPayload);
+    e.movz(2, static_cast<std::uint16_t>(kTagRange));
+    e.ldrUoff(3, kRegFileBase, at(ctx.recvSlot) + kSlotPayload);
+    e.bl(rt.contains);
+    emitStore(e, static_cast<int>(ctx.destSlot), 0, 1);
+    e.b(ctx.done);
+  } else if (name == "toArray") {
+    arity("toArray", "0 arguments", 0);
+    e.ldrUoff(0, kRegFileBase, at(ctx.recvSlot) + kSlotPayload);
+    e.bl(rt.rangeToArray);
+    e.movz(9, static_cast<std::uint16_t>(kTagArray));
+    emitStore(e, static_cast<int>(ctx.destSlot), 9, 0);
+    e.b(ctx.done);
+  } else if (name == "length") {
+    // `length` is a member of the four collection receivers, not a method: the
+    // VM reads the count and then fails to call it, so answer the value and let
+    // the call word that sentence.
+    e.ldrUoff(13, kRegFileBase, at(ctx.recvSlot) + kSlotPayload);
+    emitRangeLength(e, 13, 13);
+    e.movz(9, static_cast<std::uint16_t>(kTagInt));
+    emitStore(e, static_cast<int>(ctx.destSlot), 9, 13);
+    e.b(ctx.memberValue);
+  } else {
+    e.b(ctx.refuse);
+  }
+}
+
+// The label of the body for `<family>.<name>`, created on first use.
+Encoder::Label methodValueBodyLabel(Encoder& e, const Runtime& rt, const std::string& key) {
+  const auto it = rt.methodValueBodies.find(key);
+  if (it != rt.methodValueBodies.end()) return it->second;
+  const Encoder::Label label = e.newLabel();
+  rt.methodValueBodies.emplace(key, label);
+  return label;
+}
+
+// One body per method a program reads as a value. It is entered the way
+// `oskel_call` enters any body -- x0 the argument window, x1 the count, x2 the
+// closure -- takes the receiver out of the closure's first cell, and copies the
+// arguments into a window of its own so the arm emitter reads them exactly as
+// it does at a fused site.
+void emitMethodValueBody(Encoder& e, const Runtime& rt, const Plan& plan, const std::string& key,
+                         Encoder::Label label) {
+  const std::size_t dot = key.find('.');
+  if (dot == std::string::npos) throw LoweringError("arm64: malformed method body '" + key + "'");
+  const std::string family = key.substr(0, dot);
+  const std::string name = key.substr(dot + 1);
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.movReg(23, 1);  // argc, kept where the arm's arity check can read it
+  adjustStack(e, kMethodValueFrameBytes, false);
+  e.addImm(kRegFileBase, 31, 0);
+  e.ldrUoff(9, 2, static_cast<std::uint32_t>(kAotClosureHeaderSize));
+  e.ldrUoff(10, 9, 0);
+  e.ldrUoff(11, 9, 8);
+  e.strUoff(10, kRegFileBase, 0);
+  e.strUoff(11, kRegFileBase, static_cast<std::uint32_t>(kSlotPayload));
+  {
+    Encoder::Label copy = e.newLabel();
+    Encoder::Label copied = e.newLabel();
+    e.movz(9, 0);
+    e.bind(copy);
+    e.cmpReg(9, 23);
+    e.bCond(Encoder::Ge, copied);
+    e.cmpImm(9, kMethodValueMaxArgs);
+    e.bCond(Encoder::Ge, copied);
+    e.lslImm(10, 9, 4);
+    e.addReg(11, 0, 10);
+    e.ldrUoff(12, 11, 0);
+    e.ldrUoff(13, 11, static_cast<std::uint32_t>(kSlotPayload));
+    e.addImm(14, 10, static_cast<std::uint32_t>(kSlotSize));
+    e.addReg(15, kRegFileBase, 14);
+    e.strUoff(12, 15, 0);
+    e.strUoff(13, 15, static_cast<std::uint32_t>(kSlotPayload));
+    e.addImm(9, 9, 1);
+    e.b(copy);
+    e.bind(copied);
+  }
+  Encoder::Label bodyDone = e.newLabel();
+  MethodArmCtx ctx;
+  ctx.recvSlot = 0;
+  ctx.destSlot = kMethodValueResultSlot;
+  ctx.argvBase = 1;
+  ctx.argcReg = 23;
+  ctx.done = bodyDone;
+  ctx.memberValue = bodyDone;  // unreachable: a body exists only for a method
+  ctx.refuse = bodyDone;
+  if (family == "range") {
+    emitRangeMethodArm(e, rt, plan, name, ctx);
+  } else {
+    throw LoweringError("arm64: no bound-method body for '" + key + "'");
+  }
+  e.bind(bodyDone);
+  e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * kMethodValueResultSlot));
+  e.ldrUoff(1, kRegFileBase,
+            static_cast<std::uint32_t>(kSlotSize * kMethodValueResultSlot + kSlotPayload));
+  adjustStack(e, kMethodValueFrameBytes, true);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
 void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame& frame) {
   const std::uint32_t frameBytes = frame.frameBytes;
   const bool needsFrame = frameBytes > 0;
@@ -11513,35 +11684,19 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.b(unsupported);
           }
 
-          // A range answers `contains` and `toArray`; `length` is a member.
+          // A range answers `contains` and `toArray`; `length` is a member. The
+          // arm is shared with the body a method read as a value runs.
           e.bind(rangeReceiver);
-          if (name == "contains") {
-            if (ins.b != 1) failArity("contains", "1 argument", ins.b);
-            e.ldrUoff(0, kRegFileBase, slot(ins.a + 1));
-            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
-            e.movz(2, static_cast<std::uint16_t>(kTagRange));
-            e.ldrUoff(3, kRegFileBase, slot(recvReg) + kSlotPayload);
-            e.bl(rt.contains);
-            emitStore(e, ins.a, 0, 1);
-            e.b(done);
-          } else if (name == "toArray") {
-            if (ins.b != 0) failArity("toArray", "0 arguments", ins.b);
-            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
-            e.bl(rt.rangeToArray);
-            e.movz(9, static_cast<std::uint16_t>(kTagArray));
-            emitStore(e, ins.a, 9, 0);
-            e.b(done);
-          } else if (name == "length") {
-            // `length` is a member of the four collection receivers, not a
-            // method: the VM reads the count and then fails to call it, so
-            // answer the value and let the generic call word that sentence.
-            e.ldrUoff(13, kRegFileBase, slot(recvReg) + kSlotPayload);
-            emitRangeLength(e, 13, 13);
-            e.movz(9, static_cast<std::uint16_t>(kTagInt));
-            emitStore(e, ins.a, 9, 13);
-            e.b(genericCall);
-          } else {
-            e.b(unsupported);
+          {
+            MethodArmCtx ctx;
+            ctx.recvSlot = static_cast<std::uint32_t>(recvReg);
+            ctx.destSlot = static_cast<std::uint32_t>(ins.a);
+            ctx.argvBase = static_cast<std::uint32_t>(ins.a + 1);
+            ctx.staticArgc = ins.b;
+            ctx.done = done;
+            ctx.memberValue = genericCall;
+            ctx.refuse = unsupported;
+            emitRangeMethodArm(e, rt, plan, name, ctx);
           }
 
           // A map answers its entries as the callee first -- a field, a plain
@@ -12605,11 +12760,31 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           e.b(failIndex);
         }
 
-        // A range answers `length` and nothing else: it is not indexable.
+        // A range answers `length`, and a method read as a value answers the
+        // closure the VM's `bindMethod` builds over this receiver.
         e.bind(isRange);
         if (ins.c < 0) {
           const std::string& name = proto.constants[static_cast<std::size_t>(-ins.c - 1)].asStr();
-          if (name != "length") {
+          if (name == "contains" || name == "toArray") {
+            const Encoder::Label body = methodValueBodyLabel(e, rt, "range." + name);
+            e.ldrUoff(9, kRegFileBase, recv);
+            e.ldrUoff(10, kRegFileBase, recv + kSlotPayload);
+            e.movReg(0, 9);
+            e.movReg(1, 10);
+            e.bl(rt.cellNew);
+            e.strUoff(0, kRegFileBase, dest + kSlotPayload);  // parked across the call
+            e.adrLong(0, body);
+            e.movz(1, 0);  // arity: the body checks the count itself
+            e.movz(2, 1);  // one upvalue, the receiver
+            e.movz(3, 0);
+            e.bl(rt.closure);
+            e.ldrUoff(9, kRegFileBase, dest + kSlotPayload);
+            e.strUoff(9, 0, static_cast<std::uint32_t>(kAotClosureHeaderSize));
+            e.movz(9, static_cast<std::uint16_t>(kTagFunc));
+            e.strUoff(9, kRegFileBase, dest);
+            e.strUoff(0, kRegFileBase, dest + kSlotPayload);
+            e.b(done);
+          } else if (name != "length") {
             failNoMember(name);
           } else {
             e.ldrUoff(13, kRegFileBase, recv + kSlotPayload);
@@ -17136,6 +17311,11 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   std::vector<Arm64Function> functions;
   plan.functions = &functions;
   lowerProto(e, proto, plan, true, nullptr);
+  // The bodies of the methods this program reads as values: every label was
+  // created at its read site, and a program that reads none has none.
+  for (const auto& body : rt.methodValueBodies) {
+    emitMethodValueBody(e, rt, plan, body.first, body.second);
+  }
 
   const std::size_t mainOffset = e.offset();
   emitMain(e, globals, program, rt);

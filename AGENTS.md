@@ -575,6 +575,20 @@ what is not true rather than reporting it as a caveat:
   method means an entry here, a body in each engine that must support it, and
   -- for x86-64 -- a `methodLabel(...)` entry in the binder table (the table's
   order *is* the selector order).
+- **A method read as a value is a closure, and its body is the arm.** `var f =
+  xs.push` answers what the VM's `bindMethod` builds: `oskel_closure(code,
+  arity, 1, 0)` over an `oskel_cell_new(receiver)`, created at the `GETTABLE`
+  read site. The body cannot point at "the code" of a method -- the arms are
+  inline per call site -- so each arm is an emitter taking a `MethodArmCtx`
+  (receiver slot, destination slot, argument-window base, and whether the count
+  is the site's constant or a register) and is called twice: from the fused
+  site with `ins.a`/`ins.b`, and from `emitMethodValueBody`, which is entered
+  the way `oskel_call` enters any body (x0 window, x1 count, x2 closure), takes
+  the receiver out of the first cell and copies the arguments into a window of
+  its own. A body exists only for a name the chunk reads, so a program that
+  reads none keeps its bytes. `range` landed; `map`, `string` and `array` still
+  need the 16 arms that branch on the site's static count turned into runtime
+  tests (BACKLOG §6 item 28).
 - **A member that is a *value*** answers the value and the call then fails:
   `length` on an array, a string (code points), a map (entry count), a range
   and a class instance, `byteLength` on a string, `message`/`code` on an error,
