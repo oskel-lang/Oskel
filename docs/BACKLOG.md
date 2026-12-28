@@ -1965,11 +1965,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     (`--target aarch64-linux-aapcs64`, under `qemu-aarch64`) prints the
     instance (`{"h": 0}`). A plain function in the same imported module reads
     `_v` correctly (`fn fetchg(): int { return _v; }` answers `7`), and a class
-    method in the *same* file answers `7`, so the trigger is the class method
-    (a closure) crossed with the module boundary. `GETGLOBAL` reads
-    `x22 + 16*slot`, so `x22` (the globals base) is not the table the method's
-    `plan.globals` slot was computed against when the class lives in an
-    imported module -- the read lands on a slot that holds `self`.
+    method in the *same* file answers `7`.
+
+    **Root cause (confirmed in the arm64 lowering).** A module-level `let` in an
+    imported module is a **local of the module body** (`$module$m`), not a
+    root-chunk global, so the methods builder `$class$methods$C` captures it and
+    `fetch` re-exports it: `fetch`'s **upvalue 0 is `_v`, not `self`**. A method
+    whose first upvalue is not `self` makes the class **non-shareable**, and the
+    VM answers it with the per-instance bound closure. The arm64 class dispatch
+    (`classDispatch` -> `oskel_bind_method`) instead copies the stored body and
+    always writes the receiver into **upvalue 0** (a `cellNew` holding `self`),
+    assuming upvalue 0 is `self`; for `fetch` that overwrites `_v` with the
+    instance, so it answers `self`. A method that reads *both* `self` and `_v`
+    (two upvalues) segfaults on the same clobber (`class C { fn init() { self.h
+    = _v; } }`). The same-file case is unaffected because a root-chunk `let` is
+    a real global (`GETGLOBAL`), so the method has no upvalue 0 to clobber.
 
     **Impact:** `std.mem.Buffer`/`CString` capture their builtins at load
     (`let _buffer = buffer;`) and call them from `init`, so *constructing* a
@@ -1982,13 +1992,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `si_addr=NULL`). It also blocks §6 item 71 (the arm64 hosted network
     fixtures cannot run while this holds).
 
-    **What unblocks it:** the arm64 globals base across module boundaries -- the
-    slot `collectGlobals` assigns to a name, the `x22` a class-method closure
-    runs with when the class was compiled in an imported module, and the
-    self-binding path that leaves the wrong base. `native_build_arm64` is one
-    file and never crosses the boundary, which is why the gap is invisible to
-    it; the guard to add with the fix is a fixture that puts the class in a
-    second module and reads a global from one of its methods.
+    **What unblocks it:** `oskel_bind_method` must not re-bind a
+    **non-shareable** class -- mirror the VM, where the per-instance table
+    already holds bound closures and `memberGet` returns them as they are,
+    binding `self` only for a shareable class (unbound bodies). That needs the
+    receiver's shareability at run time: the arm64 class header carries the
+    name and the method table but no shareable bit, and the lowering never
+    calls `isShareableTable` (`include/native/method_table.h`), so the fix
+    either stores that flag (and branches in `oskel_bind_method`) or routes a
+    non-shareable class's methods through per-instance entries the dispatch
+    already checks with `mapHas`, before it reaches the binder.
+    `native_build_arm64` is one file and never crosses the boundary, which is
+    why the gap is invisible to it; the guard to add with the fix is a fixture
+    that puts the class in a second module and reads a module-level `let` from
+    one of its methods.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
