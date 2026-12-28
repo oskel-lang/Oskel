@@ -1047,8 +1047,13 @@ static void testProgram() {
     for (const ExternalRef& ref : helloImage.externals) imported.push_back(ref.symbol);
     std::sort(imported.begin(), imported.end());
     imported.erase(std::unique(imported.begin(), imported.end()), imported.end());
-    const std::vector<std::string> expected = {"exit",   "fmod",   "malloc", "snprintf",
-                                               "strtod", "strtof", "write"};
+    // `free` arrived with the string builder (item 70): `oskel_sb_append` and
+    // `oskel_sb_finish` release the block they outgrow and the finished
+    // builder, so a large `join`/`repr` is bounded in memory as well as linear
+    // in time. The arm64 prelude emits every helper unconditionally, so the
+    // symbol is in a `hello` image's table even though the program never joins.
+    const std::vector<std::string> expected = {"exit",     "fmod",   "free",   "malloc",
+                                               "snprintf", "strtod", "strtof", "write"};
     check(imported == expected, "the hello program imports only the libSystem symbols it needs");
   }
   {

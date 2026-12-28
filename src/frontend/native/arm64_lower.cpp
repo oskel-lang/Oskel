@@ -491,9 +491,14 @@ struct Runtime {
   Encoder::Label mapClear;       // (map) -> the map
   Encoder::Label mapMerge;       // (map, other) -> the map
   Encoder::Label rangeToArray;   // (range) -> an array of the integers
-  Encoder::Label emptyString;    // the AotString a join starts from
   Encoder::Label strEq;       // long oskel_string_equal(AotString* a, AotString* b)
   Encoder::Label concat;      // (aTag, aStr, bTag, bStr) -> x0 tag, x1 AotString*
+  // The growable string builder `join` and the container renderer append into,
+  // so a large join or `str`/`repr` of a container is linear rather than
+  // quadratic (the x86-64 `sbNew`/`sbAppend` pair, on the host heap).
+  Encoder::Label sbNew;       // AotStringBuilder* oskel_sb_new(void)
+  Encoder::Label sbAppend;    // void oskel_sb_append(AotStringBuilder* sb, AotString* s)
+  Encoder::Label sbFinish;    // AotString* oskel_sb_finish(AotStringBuilder* sb)
   Encoder::Label utf8Length;  // long oskel_utf8_length(AotString* s)
   Encoder::Label stringIndex;      // (AotString* s, long i) -> x0 AotString*
   Encoder::Label stringStep;       // (AotString* s, long at) -> x0 nextAt| -1, x1 AotString*
@@ -8523,9 +8528,8 @@ void emitArrayIndexOf(Encoder& e, Encoder::Label label, const Runtime& rt) {
 }
 
 // `xs.join(sep)`: each item through the display renderer, the separator between
-// them, joined by `oskel_concat`. That makes a large join quadratic until the
-// backend grows a string builder -- do not point a `join`-shaped workload at an
-// arm64 image yet.
+// them, appended into one `AotStringBuilder` and copied out once at the end, so
+// the work is linear in the result (the x86-64 `emitArrayJoinMethod` shape).
 void emitArrayJoin(Encoder& e, Encoder::Label label, const Runtime& rt) {
   Encoder::Label loop = e.newLabel();
   Encoder::Label first = e.newLabel();
@@ -8534,21 +8538,19 @@ void emitArrayJoin(Encoder& e, Encoder::Label label, const Runtime& rt) {
   emitArrayHelperPrologue(e);
   e.movReg(19, 0);  // array
   e.movReg(20, 1);  // separator, or 0
+  e.bl(rt.sbNew);
+  e.movReg(21, 0);  // builder
   e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
   e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
-  e.adrLong(21, rt.emptyString);
   e.movz(24, 0);  // index
   e.bind(loop);
   e.cmpReg(24, 22);
   e.bCond(Encoder::Ge, appended);
   e.cbz(24, first);
   e.cbz(20, first);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 21);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(3, 20);
-  e.bl(rt.concat);
-  e.movReg(21, 1);
+  e.movReg(0, 21);
+  e.movReg(1, 20);
+  e.bl(rt.sbAppend);
   e.bind(first);
   e.lslImm(9, 24, 4);
   e.addReg(9, 23, 9);
@@ -8571,16 +8573,14 @@ void emitArrayJoin(Encoder& e, Encoder::Label label, const Runtime& rt) {
   e.ldpOff(21, 22, 31, 2);
   e.ldpOff(23, 24, 31, 4);
   e.addImm(31, 31, 112);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 21);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(3, 9);
-  e.bl(rt.concat);
-  e.movReg(21, 1);
+  e.movReg(0, 21);
+  e.movReg(1, 9);
+  e.bl(rt.sbAppend);
   e.addImm(24, 24, 1);
   e.b(loop);
   e.bind(appended);
   e.movReg(0, 21);
+  e.bl(rt.sbFinish);  // answers the AotString in x0, the array-method convention
   emitArrayHelperEpilogue(e);
 }
 
@@ -9900,6 +9900,170 @@ std::size_t emitConcat(Encoder& e, Encoder::Label label) {
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   return mallocCall;
+}
+
+// The growable string builder `join` and the container renderer append into. It
+// is the arm64 counterpart of the x86-64 `AotStringBuilder` (BACKLOG §6 item 70):
+// without it every `concat` copied the whole accumulator, so a 20 000-part join
+// or the `str`/`repr` of a large array was quadratic in time and allocation.
+// The block doubles on growth and the old one is freed, so the work is linear in
+// the result. The host heap is `malloc`/`free`, the two symbols the runtime
+// already imports.
+struct BuilderCalls {
+  std::size_t newHeader = 0;
+  std::size_t newData = 0;
+  std::size_t appendMalloc = 0;
+  std::size_t appendFree = 0;
+  std::size_t finishMalloc = 0;
+  std::size_t finishFreeData = 0;
+  std::size_t finishFreeBuilder = 0;
+};
+
+// AotStringBuilder* oskel_sb_new(void): allocate the 24-byte builder header and
+// its initial 64-byte block from the host heap, zero the length and return the
+// header. The caller owns it and hands it to `oskel_sb_finish`.
+BuilderCalls emitSbNew(Encoder& e, Encoder::Label label) {
+  BuilderCalls calls;
+  constexpr std::uint16_t kInitialCapacity = 64;
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.movz(0, static_cast<std::uint16_t>(kAotSbHeaderSize));
+  calls.newHeader = e.blExternal();
+  e.movReg(19, 0);  // the builder header
+  e.movz(0, kInitialCapacity);
+  calls.newData = e.blExternal();
+  e.strUoff(0, 19, static_cast<std::uint32_t>(kAotSbDataOffset));
+  e.movz(9, 0);
+  e.strUoff(9, 19, static_cast<std::uint32_t>(kAotSbLengthOffset));
+  e.movz(9, kInitialCapacity);
+  e.strUoff(9, 19, static_cast<std::uint32_t>(kAotSbCapacityOffset));
+  e.movReg(0, 19);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return calls;
+}
+
+// void oskel_sb_append(AotStringBuilder* sb, AotString* s): append the bytes of
+// `s` to the builder, doubling the block (and freeing the old one) when the
+// capacity is short. Preserves every callee-saved register it touches.
+BuilderCalls emitSbAppend(Encoder& e, Encoder::Label label) {
+  BuilderCalls calls;
+  Encoder::Label copy = e.newLabel();
+  Encoder::Label haveCapacity = e.newLabel();
+  Encoder::Label growCopy = e.newLabel();
+  Encoder::Label growDone = e.newLabel();
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label copyDone = e.newLabel();
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);  // x19: builder, x20: source
+  e.stpPre(21, 22, 31, -2);  // x21: source length, x22: bytes needed
+  e.stpPre(23, 24, 31, -2);  // x23: capacity, x24: the new block
+  e.stpPre(25, 26, 31, -2);  // x25: the old block, x26: bytes to copy
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.ldrUoff(21, 20, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotSbLengthOffset));
+  e.addReg(22, 22, 21);  // needed = length + source length
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotSbCapacityOffset));
+  e.cmpReg(22, 23);
+  e.bCond(Encoder::Le, copy);
+  // Grow: double the capacity, but never below the bytes needed.
+  e.lslImm(23, 23, 1);
+  e.cmpReg(23, 22);
+  e.bCond(Encoder::Ge, haveCapacity);
+  e.movReg(23, 22);
+  e.bind(haveCapacity);
+  e.movReg(0, 23);
+  calls.appendMalloc = e.blExternal();
+  e.movReg(24, 0);  // the new block
+  e.ldrUoff(25, 19, static_cast<std::uint32_t>(kAotSbDataOffset));
+  e.ldrUoff(26, 19, static_cast<std::uint32_t>(kAotSbLengthOffset));
+  e.movz(9, 0);
+  e.bind(growCopy);
+  e.cmpReg(9, 26);
+  e.bCond(Encoder::Ge, growDone);
+  e.addReg(10, 25, 9);
+  e.ldrb(11, 10, 0);
+  e.addReg(12, 24, 9);
+  e.strb(11, 12, 0);
+  e.addImm(9, 9, 1);
+  e.b(growCopy);
+  e.bind(growDone);
+  e.movReg(0, 25);
+  calls.appendFree = e.blExternal();  // the old block is abandoned
+  e.strUoff(24, 19, static_cast<std::uint32_t>(kAotSbDataOffset));
+  e.strUoff(23, 19, static_cast<std::uint32_t>(kAotSbCapacityOffset));
+  e.bind(copy);
+  e.ldrUoff(24, 19, static_cast<std::uint32_t>(kAotSbDataOffset));
+  e.ldrUoff(25, 19, static_cast<std::uint32_t>(kAotSbLengthOffset));
+  e.addReg(24, 24, 25);  // dst = data + length
+  e.movz(9, 0);
+  e.bind(copyLoop);
+  e.cmpReg(9, 21);
+  e.bCond(Encoder::Ge, copyDone);
+  e.addReg(10, 20, 9);
+  e.ldrb(11, 10, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.addReg(12, 24, 9);
+  e.strb(11, 12, 0);
+  e.addImm(9, 9, 1);
+  e.b(copyLoop);
+  e.bind(copyDone);
+  e.strUoff(22, 19, static_cast<std::uint32_t>(kAotSbLengthOffset));
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return calls;
+}
+
+// AotString* oskel_sb_finish(AotStringBuilder* sb): copy the bytes into one
+// `AotString`, free the builder's block and header, and return the string. The
+// caller keeps only the result, so a join in a loop leaks nothing.
+BuilderCalls emitSbFinish(Encoder& e, Encoder::Label label) {
+  BuilderCalls calls;
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label copyDone = e.newLabel();
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);  // x19: builder, x20: length
+  e.stpPre(21, 22, 31, -2);  // x21: the block, x22: the result string
+  e.movReg(19, 0);
+  e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotSbLengthOffset));
+  e.movReg(0, 20);
+  e.addImm(0, 0, static_cast<std::uint32_t>(kAotStringHeaderSize));
+  calls.finishMalloc = e.blExternal();
+  e.movReg(22, 0);
+  e.strUoff(20, 22, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotSbDataOffset));
+  e.movz(9, 0);
+  e.bind(copyLoop);
+  e.cmpReg(9, 20);
+  e.bCond(Encoder::Ge, copyDone);
+  e.addReg(10, 21, 9);
+  e.ldrb(11, 10, 0);
+  e.addReg(12, 22, 9);
+  e.strb(11, 12, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.addImm(9, 9, 1);
+  e.b(copyLoop);
+  e.bind(copyDone);
+  e.movReg(0, 21);
+  calls.finishFreeData = e.blExternal();
+  e.movReg(0, 19);
+  calls.finishFreeBuilder = e.blExternal();
+  e.movReg(0, 22);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return calls;
 }
 
 // long oskel_utf8_length(AotString* s): the code-point count (every byte that
@@ -13967,10 +14131,14 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   e.adrLong(0, texts.ptr);
   e.b(done);
 
-  // An array renders `[a, b]`: each item recurses one level deeper and the
-  // pieces are joined with `concat`, the string helper the runtime already has.
+  // An array renders `[a, b]`: each item recurses one level deeper into one
+  // `AotStringBuilder`, so a large array is linear rather than quadratic.
   e.bind(isArray);
-  e.adrLong(22, texts.open);
+  e.bl(rt.sbNew);
+  e.movReg(22, 0);  // builder
+  e.movReg(0, 22);
+  e.adrLong(1, texts.open);
+  e.bl(rt.sbAppend);
   e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotArrayItemsOffset));
   e.ldrUoff(24, 20, static_cast<std::uint32_t>(kAotArrayLengthOffset));
   e.movz(25, 0);
@@ -13978,12 +14146,9 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   e.cmpReg(25, 24);
   e.bCond(Encoder::Ge, arrayJoin);
   e.cbz(25, arrayFirst);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.adrLong(3, texts.separator);
-  e.bl(rt.concat);
-  e.movReg(22, 1);
+  e.movReg(0, 22);
+  e.adrLong(1, texts.separator);
+  e.bl(rt.sbAppend);
   e.bind(arrayFirst);
   e.lslImm(9, 25, 4);
   e.addReg(9, 23, 9);
@@ -13991,27 +14156,30 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   e.ldrUoff(1, 9, 8);
   e.addImm(2, 21, 1);
   e.bl(rt.repr);
-  e.movReg(3, 0);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.bl(rt.concat);
-  e.movReg(22, 1);
+  e.movReg(1, 0);
+  e.movReg(0, 22);
+  e.bl(rt.sbAppend);
   e.addImm(25, 25, 1);
   e.b(arrayLoop);
   e.bind(arrayJoin);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.adrLong(3, texts.close);
-  e.bl(rt.concat);
-  e.movReg(0, 1);
+  e.movReg(0, 22);
+  e.adrLong(1, texts.close);
+  e.bl(rt.sbAppend);
+  e.movReg(0, 22);
+  e.bl(rt.sbFinish);
   e.b(done);
 
   // A map renders `{k: v}` over the entries in insertion order, with the key the
-  // program wrote rather than the canonical form a lookup uses.
+  // program wrote rather than the canonical form a lookup uses. The builder makes
+  // a large map linear; the entry is recomputed from the index after each render
+  // because the recursive `repr` may itself be a map and clobber a scratch
+  // register it does not save.
   e.bind(isMap);
-  e.adrLong(22, texts.mapOpen);
+  e.bl(rt.sbNew);
+  e.movReg(22, 0);  // builder
+  e.movReg(0, 22);
+  e.adrLong(1, texts.mapOpen);
+  e.bl(rt.sbAppend);
   e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotMapEntriesOffset));
   e.ldrUoff(24, 20, static_cast<std::uint32_t>(kAotMapLengthOffset));
   e.movImm64(26, kAotMapEntrySize);
@@ -14020,53 +14188,41 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   e.cmpReg(25, 24);
   e.bCond(Encoder::Ge, mapJoin);
   e.cbz(25, mapFirst);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.adrLong(3, texts.separator);
-  e.bl(rt.concat);
-  e.movReg(22, 1);
+  e.movReg(0, 22);
+  e.adrLong(1, texts.separator);
+  e.bl(rt.sbAppend);
   e.bind(mapFirst);
   e.mul(9, 25, 26);
   e.addReg(9, 23, 9);
-  e.movReg(27, 9);  // the entry, kept across the two renders
   // The key is the value the program wrote, rendered the way `repr` renders
   // it: a string key quoted, every other key in its display form.
-  e.ldrUoff(0, 27, static_cast<std::uint32_t>(kAotMapEntryKeyTagOffset));
-  e.ldrUoff(1, 27, static_cast<std::uint32_t>(kAotMapEntryKeyPayloadOffset));
+  e.ldrUoff(0, 9, static_cast<std::uint32_t>(kAotMapEntryKeyTagOffset));
+  e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotMapEntryKeyPayloadOffset));
   e.movz(2, 0);
   e.bl(rt.repr);
-  e.movReg(3, 0);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.bl(rt.concat);
-  e.movReg(22, 1);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.adrLong(3, texts.colon);
-  e.bl(rt.concat);
-  e.movReg(22, 1);
-  e.ldrUoff(0, 27, static_cast<std::uint32_t>(kAotMapEntryValueOffset));
-  e.ldrUoff(1, 27, static_cast<std::uint32_t>(kAotMapEntryValuePayloadOffset));
+  e.movReg(1, 0);
+  e.movReg(0, 22);
+  e.bl(rt.sbAppend);
+  e.movReg(0, 22);
+  e.adrLong(1, texts.colon);
+  e.bl(rt.sbAppend);
+  e.mul(9, 25, 26);
+  e.addReg(9, 23, 9);
+  e.ldrUoff(0, 9, static_cast<std::uint32_t>(kAotMapEntryValueOffset));
+  e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotMapEntryValuePayloadOffset));
   e.addImm(2, 21, 1);
   e.bl(rt.repr);
-  e.movReg(3, 0);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.bl(rt.concat);
-  e.movReg(22, 1);
+  e.movReg(1, 0);
+  e.movReg(0, 22);
+  e.bl(rt.sbAppend);
   e.addImm(25, 25, 1);
   e.b(mapLoop);
   e.bind(mapJoin);
-  e.movz(0, static_cast<std::uint16_t>(kTagStr));
-  e.movReg(1, 22);
-  e.movz(2, static_cast<std::uint16_t>(kTagStr));
-  e.adrLong(3, texts.mapClose);
-  e.bl(rt.concat);
-  e.movReg(0, 1);
+  e.movReg(0, 22);
+  e.adrLong(1, texts.mapClose);
+  e.bl(rt.sbAppend);
+  e.movReg(0, 22);
+  e.bl(rt.sbFinish);
 
   e.bind(done);
   e.addImm(31, 31, 64);
@@ -16334,6 +16490,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.rangeToArray = e.newLabel();
   rt.strEq = e.newLabel();
   rt.concat = e.newLabel();
+  rt.sbNew = e.newLabel();
+  rt.sbAppend = e.newLabel();
+  rt.sbFinish = e.newLabel();
   rt.repr = e.newLabel();
   rt.intStr = e.newLabel();
   rt.quoteStr = e.newLabel();
@@ -16526,7 +16685,6 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.keyTypedColon = addStringMessage(e, blobs, std::string(":"));
   emitMapKeyTyped(e, rt, rt.mapKeyTyped, mapKeyEscape);
   emitContains(e, rt.contains, rt);
-  rt.emptyString = addString(e, blobs, "");
   emitArrayPush(e, rt.arrayPush, rt);
   emitArrayPop(e, rt.arrayPop);
   emitArrayShift(e, rt.arrayShift);
@@ -16561,6 +16719,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   emitMapMerge(e, rt.mapMerge, rt);
   emitRangeToArray(e, rt.rangeToArray, rt, rt.rangeTooLarge);
   const std::size_t concatMalloc = emitConcat(e, rt.concat);
+  const BuilderCalls sbNewCalls = emitSbNew(e, rt.sbNew);
+  const BuilderCalls sbAppendCalls = emitSbAppend(e, rt.sbAppend);
+  const BuilderCalls sbFinishCalls = emitSbFinish(e, rt.sbFinish);
   emitUtf8Length(e, rt.utf8Length);
   const std::size_t stringIndexMalloc = emitStringIndex(e, rt.stringIndex, rt, rt.utf8Length);
   const std::size_t stringStepMalloc = emitStringStep(e, rt.stringStep);
@@ -16942,6 +17103,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
       ExternalRef{mapNewMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{mapGrowMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{concatMalloc, "malloc", true, RelocKind::Branch26},
+      ExternalRef{sbNewCalls.newHeader, "malloc", true, RelocKind::Branch26},
+      ExternalRef{sbNewCalls.newData, "malloc", true, RelocKind::Branch26},
+      ExternalRef{sbAppendCalls.appendMalloc, "malloc", true, RelocKind::Branch26},
+      ExternalRef{sbAppendCalls.appendFree, "free", true, RelocKind::Branch26},
+      ExternalRef{sbFinishCalls.finishMalloc, "malloc", true, RelocKind::Branch26},
+      ExternalRef{sbFinishCalls.finishFreeData, "free", true, RelocKind::Branch26},
+      ExternalRef{sbFinishCalls.finishFreeBuilder, "free", true, RelocKind::Branch26},
       ExternalRef{stringIndexMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{stringStepMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{toStrMalloc, "malloc", true, RelocKind::Branch26},

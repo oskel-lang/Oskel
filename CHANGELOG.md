@@ -70,6 +70,21 @@ may change between minor versions.
   `{` is a type suffix now, and `tests/fmt` pins the shape.
 
 ### Fixed
+- **An arm64 image renders a large `join`, `str` or `repr` linearly.** The
+  arm64 lowering joined the pieces with `oskel_concat`, so `xs.join(sep)` and
+  the array/map `repr` reallocated and copied the whole accumulator per part --
+  quadratic in time and arena growth, a real divergence from the x86-64 and
+  WebAssembly backends. It now carries the same `AotStringBuilder` as x86-64
+  (`oskel_sb_new`/`oskel_sb_append`/`oskel_sb_finish`, the block doubling on
+  growth), so a 20 000 -> 40 000 part join on the image is 22 -> 37 ms under
+  `qemu-aarch64`, linear. Two rules the port had to get right: an array method
+  answers its payload in `x0` (the dispatch sets the tag and `emitStore` reads
+  `x0`), and the map renderer recomputes the entry after each recursive `repr`
+  rather than keeping it in a scratch register. `tests/native_build_arm64.oskl`
+  adds a 5 000-part join, a 5 000-element `str` and a nested map, and
+  `oskel.build_arm64_linux` runs them against the VM.
+
+### Fixed
 - **A builtin named only in dead code no longer stops the build.** The AOT
   backend seeded a builtin's global from a read in *any* proto and emitted its
   body only for a read in a *reachable* one, so a `pow` or `randomBytes` call

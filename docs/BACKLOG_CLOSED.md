@@ -834,6 +834,32 @@ the ones that only ever had a one-line record.
     user function's prologue all report the count. `tests/native_build_arm64.oskl`
     drives five of them through `pcall` and compares the text with the VM's.
 
+70. **[P2] An arm64 image rendered a large join, `str` or `repr` quadratically.**
+    The x86-64 backend appends every part to an `AotStringBuilder` whose block
+    doubles on growth, and the WebAssembly backend totals the parts once and
+    copies into one string, but `arm64_lower.cpp` joined the pieces with
+    `oskel_concat`: `xs.join(sep)` concatenated each item onto the accumulator
+    and the container renderer did the same for the parts of an array or a map,
+    so both reallocated and copied the whole accumulator per part. The arm64
+    lowering now carries the same builder as x86-64 -- `oskel_sb_new`,
+    `oskel_sb_append` (doubling block, the old one freed) and `oskel_sb_finish`
+    (one exact-size `AotString`, the block and the builder freed) -- and
+    `emitArrayJoin` and the array/map branches of `emitRepr` append into it
+    instead of concatenating. A 20 000 -> 40 000 part join on the image is 22 ->
+    37 ms under `qemu-aarch64`, linear, where the concat shape was quadratic.
+    Two rules the port had to get right: the item is still rendered through
+    `str()` with the one-element argument window the old join used (a builtin
+    body clobbers the scratch registers), and an array method answers its
+    payload in **x0**, not x1 -- the `join` dispatch sets the tag itself and
+    `emitStore` reads the payload from x0, so a helper that returned the string
+    in x1 shipped the tag constant as the string pointer. The map branch
+    recomputes the entry from the index after each recursive `repr` rather than
+    keeping it in a scratch register, because the recursion may itself be a map
+    and clobber it. `tests/native_build_arm64.oskl` now covers a 5 000-part join
+    (with and without a separator), a 5 000-element `str`, and a map nested in a
+    map, and `oskel.build_arm64_linux` runs it under `qemu-aarch64` against the
+    VM's output.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -1341,6 +1367,7 @@ numbers are stable and never reused.
 - #33 — The emitted arena was one fixed 1 MiB region, mapped at entry and never grown, so a program that allocated more -- 10 000 `arr.push` calls, a 20... (closed).
 - #35 — A bound method read no longer allocates; the AOT fuses the call. (closed).
 - #36 — `join` is linear in AOT and WASM. (closed).
+- #70 — An arm64 image appends `join`/`str`/`repr` into an `AotStringBuilder` (the x86-64 shape) instead of concatenating per part, so a large join or container render is linear; the fixture adds a 5 000-part join, a 5 000-element `str` and a nested map. (closed).
 - #37 — The WASM host harness truncated a linear-memory address above 2 GiB: the JS API passes an `i32` parameter as a *signed* number, so the `ptr` the... (closed).
 - #41 — `std.thread` has a hosted AOT thread entry (PHASE 15.2a) and a hosted
   AOT `Mutex` (PHASE 15.2b): `threadStart`/`threadJoin`/`threadIsAlive`/
