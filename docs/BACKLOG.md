@@ -449,11 +449,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     front end resolves to the canonical names) is lowered too: the numeric
     prefix is scanned and copied into a NUL-terminated stack block that goes to
     `strtoll`/`strtod`, with the VM's sentences and its `ERANGE` refusal
-    (see item 28 above). Two gaps remain outside the messages: a bound method
-    **read as a value** (`var f = xs.push`) is refused with
-    `type 'array' has no member 'push'` where the VM binds a closure, and
-    `m.length = 2` used to be refused on a
-    map (it now stores the key, as the VM does). The `macos-latest` job is red on three
+    (see item 28 above). A **member that is a value**, called, follows the VM:
+    `length` on all four collection receivers (a string counts code points,
+    `byteLength` its bytes -- both answer the number and the call then words
+    `cannot call a value of type 'int'`), `length` on a class instance past its
+    method table, `message`/`code` on an error, and nil for any other name a
+    plain map does not carry (so `m.nope()` names nil, not the receiver). The
+    fused call site raises that sentence itself, so it carries the member's
+    position: `oskel_call` saves no base of its own -- `x22` is scratch there --
+    and reading `[x29-24]` crashed the image part-way through the prefix. The
+    four vocabulary chains are compared with `include/native/methods.h` by
+    `method_parity` now, because a name in the wrong chain is not refused but
+    **runs that family's body on the other receiver**: a `split` copy that
+    strayed into the array chain answered `dyn([1, 2]).split(",")` with nil
+    instead of the VM's `type 'array' has no member 'split'`. One gap remains
+    outside the messages: a bound method **read as a value** (`var f =
+    xs.push`) is refused with `type 'array' has no member 'push'` where the VM
+    binds a closure (`m.length = 2` used to be refused on a map too, and now
+    stores the key, as the VM does). The `macos-latest` job is red on three
     arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
     `oskel.build_arm64_own` -- and was red before this item too (the same three
     fail on `2abb2f1b`): the cc-linked image prints a garbage tail on every

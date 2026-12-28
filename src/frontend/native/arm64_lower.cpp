@@ -1549,8 +1549,11 @@ void emitCall(Encoder& e, const Runtime& rt) {
   e.bind(bad);
   e.ldpPost(29, 30, 31, 2);
   // `cannot call a value of type '<t>'`: the callee's tag and payload are
-  // still in x0/x1, and the VM's sentence is the one `pcall` observes.
-  emitTypeFail(e, rt, 0, 1, rt.notCallable);
+  // still in x0/x1, and the VM's sentence is the one `pcall` observes. This
+  // body saves no base of its own -- x22 is scratch here -- so the failure
+  // names no position; a fused call site raises the same sentence itself,
+  // where the base is still the program's.
+  emitTypeFail(e, rt, 0, 1, rt.notCallable, -1);
 }
 
 // `print` over the scalar values the lowering supports: `str`, `int`, `bool`
@@ -11418,6 +11421,20 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         const Runtime& rt = requireRuntime();
         Encoder::Label genericCall = e.newLabel();
         Encoder::Label afterFused = e.newLabel();
+        // The GETTABLE a fusion replaced would have published this position, and
+        // a failure raised by the call names it: publish it on the paths that
+        // can raise instead of on every successful call. An unfused site keeps
+        // the publish its own GETTABLE emitted.
+        const auto publishCallPosition = [&] {
+          if (plan.sourceLineSlot < 0 || callInfo.count(i) == 0) return;
+          const auto pos = callMemberPos.at(i);
+          e.movImm64(9, static_cast<std::uint64_t>(pos.first));
+          e.strUoff(9, kGlobalsBase,
+                    static_cast<std::uint32_t>(kSlotSize * plan.sourceLineSlot + kSlotPayload));
+          e.movImm64(9, static_cast<std::uint64_t>(pos.second));
+          e.strUoff(9, kGlobalsBase,
+                    static_cast<std::uint32_t>(kSlotSize * plan.sourceColSlot + kSlotPayload));
+        };
         if (callInfo.count(i) != 0) {
           const auto& info = callInfo.at(i);
           const int recvReg = info.first;
@@ -11462,6 +11479,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           Encoder::Label arrayReceiver = e.newLabel();
           Encoder::Label mapReceiver = e.newLabel();
           Encoder::Label rangeReceiver = e.newLabel();
+          Encoder::Label errorReceiver = e.newLabel();
           e.ldrUoff(9, kRegFileBase, slot(recvReg));
           e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
           e.bCond(Encoder::Eq, stringReceiver);
@@ -11471,7 +11489,29 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           e.bCond(Encoder::Eq, rangeReceiver);
           e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
           e.bCond(Encoder::Eq, mapReceiver);
+          e.cmpImm(9, static_cast<std::uint32_t>(kTagError));
+          e.bCond(Encoder::Eq, errorReceiver);
           e.b(unsupported);
+
+          // An error quotes its text through `message` and its number through
+          // `code`; both are values, so the call words the VM's sentence. Any
+          // other name keeps the refusal -- the VM fails there too.
+          e.bind(errorReceiver);
+          if (name == "message") {
+            e.ldrUoff(13, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(13, 13, static_cast<std::uint32_t>(kAotErrorMessageOffset));
+            e.movz(9, static_cast<std::uint16_t>(kTagStr));
+            emitStore(e, ins.a, 9, 13);
+            e.b(genericCall);
+          } else if (name == "code") {
+            e.ldrUoff(13, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(13, 13, static_cast<std::uint32_t>(kAotErrorCodeOffset));
+            e.movz(9, static_cast<std::uint16_t>(kTagInt));
+            emitStore(e, ins.a, 9, 13);
+            e.b(genericCall);
+          } else {
+            e.b(unsupported);
+          }
 
           // A range answers `contains` and `toArray`; `length` is a member.
           e.bind(rangeReceiver);
@@ -11491,12 +11531,37 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
             e.b(done);
+          } else if (name == "length") {
+            // `length` is a member of the four collection receivers, not a
+            // method: the VM reads the count and then fails to call it, so
+            // answer the value and let the generic call word that sentence.
+            e.ldrUoff(13, kRegFileBase, slot(recvReg) + kSlotPayload);
+            emitRangeLength(e, 13, 13);
+            e.movz(9, static_cast<std::uint16_t>(kTagInt));
+            emitStore(e, ins.a, 9, 13);
+            e.b(genericCall);
           } else {
             e.b(unsupported);
           }
 
           // A map answers its entries as the callee first -- a field, a plain
           // map's own key -- then the bound methods, then the class table.
+          // Past those, a map has `length` (the entry count) and answers nil
+          // for anything else, which is what the VM's `memberGet` returns: both
+          // go through the generic call, so the failure is its sentence.
+          const auto emitMapMemberOrNil = [&] {
+            if (name == "length") {
+              e.ldrUoff(13, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.ldrUoff(13, 13, static_cast<std::uint32_t>(kAotMapLengthOffset));
+              e.movz(9, static_cast<std::uint16_t>(kTagInt));
+              emitStore(e, ins.a, 9, 13);
+            } else {
+              e.movz(9, static_cast<std::uint16_t>(kTagNil));
+              e.movz(13, 0);
+              emitStore(e, ins.a, 9, 13);
+            }
+            e.b(genericCall);
+          };
           e.bind(mapReceiver);
           {
             const Encoder::Label methodName = addString(e, *plan.blobs, name);
@@ -11625,13 +11690,16 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.ldrUoff(9, kRegFileBase, slot(recvReg) + kSlotPayload);
             e.ldrUoff(9, 9, static_cast<std::uint32_t>(kAotMapClassNameOffset));
             e.cbnz(9, classDispatch);
+            Encoder::Label plainMember = e.newLabel();
             e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
             e.adrLong(1, methodName);
             e.bl(rt.mapGet);
             e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
-            e.bCond(Encoder::Eq, unsupported);
+            e.bCond(Encoder::Eq, plainMember);
             emitStore(e, ins.a, 0, 1);
             e.b(genericCall);
+            e.bind(plainMember);
+            emitMapMemberOrNil();
             e.bind(classDispatch);
             // A field the instance carries -- a reassigned method included --
             // is the callee, so it is answered before the class table. The
@@ -11653,10 +11721,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
             Encoder::Label bound = e.newLabel();
             e.bCond(Encoder::Eq, bound);
-            e.movz(0, static_cast<std::uint16_t>(kTagNil));
-            e.movz(1, 0);
-            emitStore(e, ins.a, 0, 1);
-            e.b(genericCall);
+            emitMapMemberOrNil();
             e.bind(bound);
             e.movImm64(2, static_cast<std::uint64_t>(ins.b));
             e.movImm64(3, static_cast<std::uint64_t>(kSlotSize * (ins.a + 1)));
@@ -11665,7 +11730,9 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             emitStore(e, ins.a, 0, 1);
             e.b(done);
           } else {
-            e.b(unsupported);
+            // The program declares no class at all, so a map is always plain:
+            // `length` or nil, the answer `memberGet` gives past the methods.
+            emitMapMemberOrNil();
           }
           e.bind(stringReceiver);
           if (name == "contains" || name == "startsWith" || name == "endsWith" ||
@@ -11931,6 +11998,18 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             }
             emitStore(e, ins.a, 0, 1);
             e.b(done);
+          } else if (name == "length") {
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.utf8Length);
+            e.movz(9, static_cast<std::uint16_t>(kTagInt));
+            emitStore(e, ins.a, 9, 0);
+            e.b(genericCall);
+          } else if (name == "byteLength") {
+            e.ldrUoff(13, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(13, 13, static_cast<std::uint32_t>(kAotStringLengthOffset));
+            e.movz(9, static_cast<std::uint16_t>(kTagInt));
+            emitStore(e, ins.a, 9, 13);
+            e.b(genericCall);
           } else {
             e.b(unsupported);
           }
@@ -12189,51 +12268,19 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
             e.b(done);
-          } else if (name == "split") {
-            if (ins.b > 1) emitMethodArityFail(e, rt, ins.b, rt.splitArity);
-            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
-            if (ins.b == 1) {
-              e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
-              e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
-              Encoder::Label sepOk = e.newLabel();
-              e.bCond(Encoder::Eq, sepOk);
-              e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
-              failType("split", "a string separator", 9, 10);
-              e.bind(sepOk);
-              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
-              e.ldrUoff(9, 1, static_cast<std::uint32_t>(kAotStringLengthOffset));
-              Encoder::Label withSeparator = e.newLabel();
-              Encoder::Label splitDone = e.newLabel();
-              e.cbnz(9, withSeparator);
-              e.bl(rt.strChars);
-              e.b(splitDone);
-              e.bind(withSeparator);
-              e.movz(1, 1);
-              e.ldrUoff(2, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
-              e.bl(rt.strSplit);
-              e.bind(splitDone);
-            } else {
-              e.movz(1, 0);
-              e.movz(2, 0);
-              e.bl(rt.strSplit);
-            }
-            emitStore(e, ins.a, 0, 1);
-            e.b(done);
+          } else if (name == "length") {
+            e.ldrUoff(13, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(13, 13, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+            e.movz(9, static_cast<std::uint16_t>(kTagInt));
+            emitStore(e, ins.a, 9, 13);
+            e.b(genericCall);
           } else {
             e.b(unsupported);
           }
           e.bind(unsupported);
           // The VM words this `type '<t>' has no member '<name>'` at the
-          // member's position, so publish the pair the fusion kept.
-          if (plan.sourceLineSlot >= 0) {
-            const auto pos = callMemberPos.at(i);
-            e.movImm64(9, static_cast<std::uint64_t>(pos.first));
-            e.strUoff(9, kGlobalsBase,
-                      static_cast<std::uint32_t>(kSlotSize * plan.sourceLineSlot + kSlotPayload));
-            e.movImm64(9, static_cast<std::uint64_t>(pos.second));
-            e.strUoff(9, kGlobalsBase,
-                      static_cast<std::uint32_t>(kSlotSize * plan.sourceColSlot + kSlotPayload));
-          }
+          // member's position too.
+          publishCallPosition();
           {
             const Encoder::Label label = addString(e, *plan.blobs, name);
             e.ldrUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * recvReg));
@@ -12245,6 +12292,19 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           e.b(afterFused);
         }
         e.bind(genericCall);
+        // A member that answered a value rather than a method (`length`, a map
+        // entry holding an int) is the callee here: the VM reads the value and
+        // fails to call it, quoting the type at the member's position.
+        publishCallPosition();
+        {
+          Encoder::Label callable = e.newLabel();
+          e.ldrUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+          e.cmpImm(9, static_cast<std::uint32_t>(kTagFunc));
+          e.bCond(Encoder::Eq, callable);
+          e.ldrUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
+          emitTypeFail(e, rt, 9, 10, rt.notCallable, kGlobalsBase);
+          e.bind(callable);
+        }
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
         e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         e.movImm64(2, static_cast<std::uint64_t>(ins.b));
