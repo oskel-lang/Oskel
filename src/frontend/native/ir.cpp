@@ -2530,7 +2530,52 @@ struct LoadSite {
   int index;
 };
 
+/**
+ * Whether the emitter reads operand `index` of `inst` through its `placeOf`
+ * (docs/aot-ir.md §12.6). Every other row takes an operand out of the value's
+ * own frame slot (`loadSlotRaw`: the argument window, a member access, an
+ * index, an iteration, a helper's input), so a value those rows read cannot be
+ * coalesced with the slot it was loaded from -- the load no longer writes it.
+ */
+bool readsThroughPlace(const Inst& inst, std::size_t index) {
+  switch (inst.op) {
+    case Op::Move:
+    case Op::Cmp:
+    case Op::CondBr:
+    case Op::Ret:
+    case Op::Halt:
+      return true;
+    case Op::Store:
+      // Operand 0 is the value; operand 1 is the address, which the store
+      // reaches through the slot plan, not through `placeOf`.
+      return index == 0;
+    case Op::Bin: {
+      // `add`/`sub`/`mul` hand their operands to the inline body as places;
+      // `div`/`mod`/`pow`, the bitwise forms and the shifts read the slots.
+      const auto op = static_cast<BinOp>(inst.imm);
+      return op == BinOp::Add || op == BinOp::Sub || op == BinOp::Mul;
+    }
+    default:
+      return false;
+  }
+}
+
 }  // namespace
+
+int coalescedLoadHome(const Function& function, const std::vector<int>& slotHomes, int value) {
+  if (value < 0 || static_cast<std::size_t>(value) >= function.values.size()) return -1;
+  const Value& def = function.values[static_cast<std::size_t>(value)];
+  if (def.type != Type::Int) return -1;
+  if (def.defBlock < 0 || def.defIndex < 0) return -1;
+  if (static_cast<std::size_t>(def.defBlock) >= function.blocks.size()) return -1;
+  const std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(def.defBlock)].insts;
+  if (static_cast<std::size_t>(def.defIndex) >= insts.size()) return -1;
+  const Inst& inst = insts[static_cast<std::size_t>(def.defIndex)];
+  if (inst.op != Op::Load || inst.operands.size() != 1) return -1;
+  const int address = inst.operands.at(0);
+  if (address < 0 || static_cast<std::size_t>(address) >= slotHomes.size()) return -1;
+  return slotHomes[static_cast<std::size_t>(address)];
+}
 
 std::vector<int> planSlotHomes(const Function& function) {
   const std::size_t count = function.values.size();
@@ -2599,6 +2644,21 @@ std::vector<int> planSlotHomes(const Function& function) {
     }
   }
   const Assignment assigned = table.empty() ? Assignment{} : definitelyAssigned(function, buildCfg(function), table);
+  // The values some row reads out of their own slot, in one pass: a load from a
+  // homed slot is coalesced into the register (§12.5), so a slot any of whose
+  // loads has such a reader stays in memory -- the value's slot would then hold
+  // whatever the previous turn wrote.
+  std::vector<char> rawRead(count, 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      for (std::size_t k = 0; k < inst.operands.size(); ++k) {
+        const int operand = inst.operands.at(k);
+        if (operand < 0 || static_cast<std::size_t>(operand) >= count) continue;
+        if (readsThroughPlace(inst, k)) continue;
+        rawRead[static_cast<std::size_t>(operand)] = 1;
+      }
+    }
+  }
   std::size_t homed = 0;
   for (const Slot& slot : slots) {
     bool stored = false;
@@ -2680,6 +2740,14 @@ std::vector<int> planSlotHomes(const Function& function) {
       if (clobbers) break;
     }
     if (clobbers) continue;
+    // Every load is coalesced into the register, so every reader of a load's
+    // result must read it through `placeOf`.
+    bool coalescible = true;
+    for (const LoadSite& load : loads) {
+      if (load.value < 0 || static_cast<std::size_t>(load.value) >= count) continue;
+      if (rawRead[static_cast<std::size_t>(load.value)] != 0) coalescible = false;
+    }
+    if (!coalescible) continue;
     if (homed >= kMaxHomedSlots) break;
     homes[static_cast<std::size_t>(slot.address)] = static_cast<int>(homed++);
   }
@@ -2943,6 +3011,9 @@ std::vector<int> planValueRegisters(const Function& function,
     // parameter would read whatever the register held. `Param` therefore
     // never takes one, whatever its type proves.
     if (isParamValue[v] != 0) continue;
+    // A load from a homed slot *is* that slot's register (§12.5), so it takes
+    // no second one.
+    if (coalescedLoadHome(function, slotHomes, static_cast<int>(v)) >= 0) continue;
     candidates.push_back(v);
   }
   std::stable_sort(candidates.begin(), candidates.end(), [&](std::size_t a, std::size_t c) {

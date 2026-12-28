@@ -667,6 +667,16 @@ void loadValue(CodeGen& cg, const ValuePlace& place, X64Reg tag, X64Reg payload)
   if (payload != place.reg) cg.movReg(payload, place.reg);
 }
 
+// Only the payload, when the row already knows the tag: the proof's constant is
+// not read, so a proven `int` operand costs one move instead of two.
+void loadPayload(CodeGen& cg, const ValuePlace& place, X64Reg reg) {
+  if (place.inRegister()) {
+    if (place.reg != reg) cg.movReg(reg, place.reg);
+    return;
+  }
+  cg.movFromMem(reg, kFileBase, slotOffset(place.slot) + kSlotPayload);
+}
+
 void storeValue(CodeGen& cg, const ValuePlace& place, X64Reg tag, X64Reg payload) {
   if (!place.inRegister()) {
     storeValue(cg, place.slot, tag, payload);
@@ -858,18 +868,30 @@ void emitIntBitwise(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int ds
 // target.
 enum class IntArith { Add, Sub, Mul };
 
-void emitIntArith(CodeGen& cg, CodeGen::Label helper, ValuePlace lhs, ValuePlace rhs, ValuePlace dst,
-                  IntArith op,
-                  std::int64_t selector, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
-                  ValuePair rhsPair = kRightPair, FoldedOperand lhsImm = {},
-                  FoldedOperand rhsImm = {}, bool provenInt = false, bool rhsInRegs = false) {
+void emitIntArith(CodeGen& cg, CodeGen::Label helper, ValuePlace lhs, ValuePlace rhs,
+                  ValuePlace dst, IntArith op, std::int64_t selector, bool lhsInRegs,
+                  ValuePair lhsPair = kLeftPair, ValuePair rhsPair = kRightPair,
+                  FoldedOperand lhsImm = {}, FoldedOperand rhsImm = {}, bool provenInt = false,
+                  bool rhsInRegs = false, bool tagDead = false) {
   // The inline body: both operands are ints in the caller's pair, so the
   // arithmetic wraps exactly as the helper's int path does. `provenInt` says
   // the type analysis proved both operand slots hold an int, so the tag checks
-  // and the helper behind them cannot be reached.
+  // and the helper behind them cannot be reached. `tagDead` says the result is
+  // a register place, which stores no tag: the operands' tags are then never
+  // read and neither is loaded.
   auto loadOperands = [&]() {
-    if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
-    if (!rhsInRegs && !rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+    if (!lhsInRegs && !lhsImm.folded) {
+      if (tagDead)
+        loadPayload(cg, lhs, lhsPair.payload);
+      else
+        loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
+    }
+    if (!rhsInRegs && !rhsImm.folded) {
+      if (tagDead)
+        loadPayload(cg, rhs, rhsPair.payload);
+      else
+        loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+    }
     if (lhsImm.folded) {
       // The tag is `Int` by construction and the result pair carries it out.
       cg.movImm(lhsPair.tag, static_cast<std::int64_t>(AotTag::Int));
@@ -6075,6 +6097,7 @@ struct ProgramImage {
   std::size_t scalarEntryCalls = 0;
   std::size_t fusedCompareBranches = 0;
   std::size_t homedSlots = 0;
+  std::size_t coalescedLoads = 0;
   std::size_t initInlines = 0;
   std::uint64_t bareMetalEntry = 0;
   std::vector<const Bytecode*> protos;
@@ -7834,15 +7857,30 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         return X64Reg::R12;
     }
   };
+  // A load from a homed slot is that slot's register (§12.5): the slot keeps
+  // the payload and nothing else, so the row emits nothing and the value's
+  // place *is* the register. `planSlotHomes` homes a slot only when every
+  // reader of every load takes it through this function, which is what makes
+  // the coalescing sound -- a raw reader (`loadSlotRaw`) would see a slot the
+  // load never wrote, and that shipped as `array index must be an integer`.
+  auto coalescedHome = [&](int value) {
+    if (value < 0 || static_cast<std::size_t>(value) >= fn.values.size()) return -1;
+    const int home = ir::coalescedLoadHome(fn, slotHomes, value);
+    if (home < 0) return -1;
+    const ir::Value& def = fn.values[static_cast<std::size_t>(value)];
+    const ir::Inst& inst = fn.blocks[static_cast<std::size_t>(def.defBlock)]
+                               .insts[static_cast<std::size_t>(def.defIndex)];
+    const int address = inst.operands.empty() ? -1 : inst.operands.at(0);
+    if (address < 0 || address >= static_cast<int>(cellAddress.size())) return -1;
+    if (cellAddress[static_cast<std::size_t>(address)] != 0) return -1;
+    return home;
+  };
   // Where a value lives. `slotOf` stays the fallback, so a value the plan leaves
   // alone costs exactly what it cost before.
   auto placeOf = [&](int value) {
-    // A value is never coalesced into the register of the slot it was loaded
-    // from, even when that slot is homed: `placeOf` is not the only reader. A
-    // row that takes a helper's argument out of the slot itself
-    // (`loadSlotRaw`, `index.get` and its neighbours) would then read a slot the
-    // load never wrote, which shipped as `array index must be an integer` on
-    // `arguments[i]`. The plan's own register is the only override.
+    if (const int coalesced = coalescedHome(value); coalesced >= 0) {
+      return ValuePlace::inReg(slotHomeRegOf(coalesced), AotTag::Int);
+    }
     const int slot = slotOf(value);
     if (static_cast<std::size_t>(slot) >= blockRegs.size()) return ValuePlace{slot};
     const int home = blockRegs[static_cast<std::size_t>(slot)];
@@ -7941,6 +7979,13 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         }
         case ir::Op::Load: {
           const int address = inst.operands.at(0);
+          if (coalescedHome(dst) >= 0) {
+            // The home register is the value (§12.5): nothing to emit. The
+            // value's slot stays whatever the previous turn wrote, which is
+            // why the plan checked every reader of it.
+            ++coalescedLoads;
+            break;
+          }
           if (const int slotHome = slotHomeOf(address); slotHome >= 0 && !isCell(address)) {
             // A homed slot keeps the payload and nothing else in a callee-saved
             // register, so the load is the register itself (§12.5).
@@ -8084,23 +8129,43 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           const ValuePlace lhsPlace = placeOf(inst.operands.at(0));
           const ValuePlace rhsPlace = placeOf(inst.operands.at(1));
           const ValuePlace dstPlace = placeOf(dst);
-          const bool rhsHomed = proven && rhsPlace.inRegister();
+          // An `int` constant this instruction is the only reader of is the
+          // immediate itself: the row loads nothing and the inline body takes
+          // `add $1`/`imul $2` directly. The bytecode emitter folds the same
+          // shape (`LOADK` into its consumer), so the two images stay in step.
+          auto foldConstant = [&](int operand) {
+            FoldedOperand folded;
+            const ir::Inst* def = definingInst(operand);
+            if (def == nullptr || def->op != ir::Op::ConstInt) return folded;
+            if (operand < 0 || static_cast<std::size_t>(operand) >= useCount.size()) return folded;
+            if (useCount[static_cast<std::size_t>(operand)] != 1) return folded;
+            folded.folded = true;
+            folded.value = def->imm;
+            return folded;
+          };
+          const FoldedOperand lhsImm = foldConstant(inst.operands.at(0));
+          const FoldedOperand rhsImm = foldConstant(inst.operands.at(1));
+          // A register destination stores no tag (`storeValue`'s own rule), so
+          // a *proven* row's operand tags are dead and the row does not load
+          // them. Not proven, the tag is the check itself.
+          const bool tagDead = proven && dstPlace.inRegister();
+          const bool rhsHomed = proven && !rhsImm.folded && rhsPlace.inRegister();
           const ValuePair rhsPair = rhsHomed ? ValuePair{kRightPair.tag, rhsPlace.reg} : kRightPair;
           switch (static_cast<ir::BinOp>(inst.imm)) {
             case ir::BinOp::Add:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Add,
                            static_cast<std::int64_t>(AotArithOp::Add), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           lhsImm, rhsImm, proven, rhsHomed, tagDead);
               break;
             case ir::BinOp::Sub:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Sub,
                            static_cast<std::int64_t>(AotArithOp::Sub), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           lhsImm, rhsImm, proven, rhsHomed, tagDead);
               break;
             case ir::BinOp::Mul:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Mul,
                            static_cast<std::int64_t>(AotArithOp::Mul), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           lhsImm, rhsImm, proven, rhsHomed, tagDead);
               break;
             case ir::BinOp::Div:
               callBinaryWithSelector(cg, rt.arithValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst),
@@ -9202,6 +9267,7 @@ LoweredChunk ProgramImage::finish() {
   result.scalarEntryCalls = scalarEntryCalls;
   result.fusedCompareBranches = fusedCompareBranches;
   result.homedSlots = homedSlots;
+  result.coalescedLoads = coalescedLoads;
   result.provenParamProtos = provenParams.size();
   // A library keeps its program state between C calls in a static block the
   // object places in `.data`; every other build leaves the section out, so its

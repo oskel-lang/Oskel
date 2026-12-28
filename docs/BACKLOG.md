@@ -921,6 +921,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     another proto -- and widening it needs a dominance argument across protos,
     not a bigger whitelist.
 
+    **Landed later (the coalescing §12.5's warning asked for):** a load from a
+    homed slot is the register itself, and the *plan* refuses a home whose loads
+    a row would read out of the value's own slot (`planSlotHomes` now checks
+    every reader through the same `placeOf`-row table `blockQuiet` is). The row
+    emits nothing, and `planValueRegisters` does not give the value a second
+    register. With the single-use `int` fold in the IR's `Bin` row and the dead
+    operand tag a register destination never stores, `arith` goes 36.3 -> **18.2
+    ms** (bytecode image 12.3, VM 14.1, gate 12.4) and the loop from ~30
+    instructions a turn to eleven; `fib` 11.8 -> 11.3 and the other rows are
+    unchanged. What is left on `arith` is the `s = s + i * 2` latency chain (a
+    carried `s` through `imul` + `add`), not instruction count: the two
+    remaining moves a turn are the operand copies `emitIntArith` stages into its
+    pair, which wants the result written straight into the destination's
+    register (`lhsInRegs` with a *different* result register, the change the
+    home-register-as-result-pair warning rules out in its current form).
+    Fixture: `tests/native_build_loop_carried.oskl`; counter:
+    `lower_test.testCoalescedLoopCarriedLoads`.
+
     What the earlier per-local promotion measured, kept for the record: A forward dataflow over the proto proves
     each local is `int` on entry to every instruction of the body -- per program
     point, so a slot reused by sibling scopes needs no `slot -> type` table --

@@ -478,18 +478,44 @@ pool §12.6 uses, so `planValueRegisters(function, homes)` is told which ones ar
 gone and a body never puts a value on top of a slot's payload. A body that homes
 one asks the prologue to save the pair (`FrameInfo::savesLoopRegs`).
 
-**Do not coalesce a load into its slot's register.** The first version answered
-`placeOf(load of a homed slot)` with the slot's register, so the pair was one
-thing instead of a copy. It is a mis-compile: `placeOf` is not the only reader.
+**A load of a homed slot *is* the register, and the plan is what makes that
+sound.** The first version answered `placeOf(load of a homed slot)` with the
+slot's register and mis-compiled: `placeOf` is not the only reader.
 Twenty-three rows take an operand out of the slot itself
 (`loadSlotRaw(cg, slotOf(...))` -- `index.get`, `member.get`, the argument
 window, the iteration cursor), so they read a slot the load never wrote.
 `assertEq(true ? 1 : 2, 1)` answered `nil`, and `arguments[i]` in a `while` loop
 -- the shape `bindgen` and `oskeldoc` are written in -- died with `array index
-must be an integer`. The coalescing measured `arith` 48.3 -> 24.2 ms against
-35.8 without it, so it is worth about a third of the remaining gap; recovering it
-soundly means teaching those twenty-three rows `placeOf` (which then lets the
-plan give them registers), not hiding the slot.
+must be an integer`.
+
+It came back the other way round: **the plan refuses a home the emitter could not
+coalesce**, instead of the emitter reading a register the plan did not promise.
+`planSlotHomes` now also requires that every reader of every load from the slot
+take the loaded value through `placeOf` -- the same kind of instruction table
+`blockQuiet` is: a `Move`, a `Store`'s value, a `Cmp`, a `CondBr`, a `Ret`, a
+`Halt` and an `add`/`sub`/`mul` are read where they stand; everything else
+(`div`/`mod`/`pow`, the bitwise forms, the shifts, a call's window, an index, a
+member, an iteration) reads the slot. A slot with one reader of the second kind
+stays in memory, which is always correct. The emitter then emits **nothing** for
+such a load -- `ir::coalescedLoadHome` is the one predicate both sides ask -- and
+`planValueRegisters` does not give it a second register.
+
+Measured on `benchmarks/arith.oskl` (20 000 000 iterations, median of nine,
+Release, x86-64 Linux): 36.3 -> **18.2 ms**, against 12.3 for the bytecode image
+and 14.1 for the VM. The loop goes from ~30 instructions a turn to eleven: the
+two copies at the header and the two spill/reload pairs at the back edge are
+gone. `fib` 11.8 -> 11.3, `arrays` 12.5 -> 12.4, `strings` and `classes` unmoved.
+
+What is left is a **latency** chain, not an instruction count: `s = s + i * 2`
+carries `s` through the `imul` and the `add`, so the turn is bound by that
+dependency. The same row also folds a single-use `int` constant into its consumer
+(the bytecode emitter's `LOADK` fold, now in the IR's `Bin` row too) and skips an
+operand tag whose destination is a register place; both shrink `.text` and
+neither moves this benchmark, which is the evidence for the sentence above.
+`tests/native_build_loop_carried.oskl` covers the shapes -- a `break`, a
+`continue`, a `do`/`while`, two loops in one body, the refused index store and
+call window, a carried string -- and `lower_test`'s
+`testCoalescedLoopCarriedLoads` asks the counter for both answers.
 
 Measured on `benchmarks/arith.oskl` (20 000 000 iterations, best of eleven, the
 two images differing only in the decision): the homes alone move nothing
