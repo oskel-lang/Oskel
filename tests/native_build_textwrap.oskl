@@ -1,0 +1,25 @@
+// std.textwrap on the VM, a native binary and WebAssembly: deterministic
+// output, so all three engines must print the same lines.
+
+import std.textwrap.*;
+import { wrap, fill, dedent, indent, shorten } from std.textwrap;
+
+print(wrap("one two three", 7));
+print(wrap("hello world from oskel", 12));
+print(fill("hello world from oskel", 12));
+print(wrap("one\n\ntwo three", 10));
+print(wrap("supercalifragilistic", 6));
+print(wrap("well-known", 5));
+print(wrap("a  b", 10, {"replaceWhitespace": true, "dropWhitespace": false}));
+print(wrap("one two three four", 8,
+           {"initialIndent": "> ", "subsequentIndent": "  "}));
+print(wrap("a\tb", 12, {"tabsize": 4}));
+print(wrap("a\tb", 12, {"expandTabs": false}));
+print(dedent("    a\n      b"));
+print(dedent("  a\n\n    b\n"));
+print(indent("a\n\nb", "> "));
+print(indent("a\n\nb", "> ", (line: string) => true));
+print(shorten("hello world", 8, "..."));
+print(shorten("hi", 8, "..."));
+print(shorten("hello", 2, "..."));
+print(shorten("hello", 0, "..."));

@@ -1,0 +1,258 @@
+/**
+ * Standard library: wrapping and indenting blocks of text.
+ *
+ * Imported as `import std.textwrap;` (qualified: `std.textwrap.wrap`),
+ * `import std.textwrap.*;` (unqualified: `wrap`), `import std.textwrap as tw;`
+ * or `import { wrap, fill, dedent } from std.textwrap;`.
+ *
+ *   import std.textwrap as tw;
+ *   tw.fill("hello world from oskel", 12)   // "hello world\nfrom oskel"
+ *   tw.wrap("one two three", 7)             // ["one two", "three"]
+ *   tw.indent("a\nb", "> ")                 // "> a\n> b"
+ *   tw.dedent("    a\n      b")             // "a\n  b"
+ *
+ * `wrap(text, width, options?)` answers an array of lines; `fill` joins them
+ * with `"\n"`. The optional `options` map accepts `initialIndent`,
+ * `subsequentIndent`, `expandTabs` (default true), `tabsize` (default 8),
+ * `replaceWhitespace` (default true), `dropWhitespace` (default true),
+ * `breakLongWords` (default true) and `breakOnHyphens` (default true).
+ * Widths are counted in Unicode code points (`len` on a string).
+ *
+ * The module is pure Oskel over string indexing, `split`, `lines` and maps, so
+ * the VM, the AOT binary and WebAssembly agree by construction.
+ */
+
+fn _option(options: map, name: string, fallback: any): any {
+  return options.has(name) ? options[name] : fallback;
+}
+
+fn _expandTabs(text: string, tabsize: int): string {
+  var out = "";
+  var col = 0;
+  for c in text {
+    if (c == "\t") {
+      let spaces = tabsize - (col % tabsize);
+      var k = 0;
+      while (k < spaces) {
+        out = out + " ";
+        k = k + 1;
+      }
+      col = col + spaces;
+    } else {
+      out = out + c;
+      if (c == "\n") {
+        col = 0;
+      } else {
+        col = col + 1;
+      }
+    }
+  }
+  return out;
+}
+
+/** Split a paragraph into words and one-character whitespace runs. */
+fn _words(text: string, replaceWhitespace: bool): array {
+  var out = [];
+  var current = "";
+  for c in text {
+    if (c == " " || c == "\t" || c == "\n" || c == "\r") {
+      if (current != "") {
+        out.push(current);
+        current = "";
+      }
+      out.push(replaceWhitespace ? " " : c);
+    } else {
+      current = current + c;
+    }
+  }
+  if (current != "") {
+    out.push(current);
+  }
+  return out;
+}
+
+/** Split a word that exceeds `limit`, optionally preferring hyphen boundaries. */
+fn _splitLong(word: string, limit: int, breakOnHyphens: bool): array {
+  if (limit < 1) {
+    return [word];
+  }
+  var out = [];
+  var rest = word;
+  while (len(rest) > limit) {
+    var cut = limit;
+    if (breakOnHyphens) {
+      var k = limit;
+      while (k > 1) {
+        if (rest[k - 1] == "-") {
+          cut = k;
+          break;
+        }
+        k = k - 1;
+      }
+    }
+    out.push(rest[0: cut]);
+    rest = rest[cut: len(rest)];
+  }
+  if (rest != "") {
+    out.push(rest);
+  }
+  return out;
+}
+
+/**
+ * Wrap `text` to at most `width` code points per line.
+ * Answers an array of lines without trailing newlines.
+ */
+fn wrap(text: string, width: int, rest: any...): array {
+  var options: map = {};
+  if (len(rest) > 0) {
+    options = rest[0];
+  }
+  if (width <= 0) {
+    panic("std.textwrap: wrap() width must be positive");
+  }
+  let initialIndent = str(_option(options, "initialIndent", ""));
+  let subsequentIndent = str(_option(options, "subsequentIndent", ""));
+  let expandTabs = bool(_option(options, "expandTabs", true));
+  let tabsize = int(_option(options, "tabsize", 8));
+  let replaceWhitespace = bool(_option(options, "replaceWhitespace", true));
+  let dropWhitespace = bool(_option(options, "dropWhitespace", true));
+  let breakLongWords = bool(_option(options, "breakLongWords", true));
+  let breakOnHyphens = bool(_option(options, "breakOnHyphens", true));
+
+  let source = expandTabs ? _expandTabs(text, tabsize) : text;
+  let paragraphs = source.split("\n");
+  var lines = [];
+  var started = false;
+  var p = 0;
+  while (p < len(paragraphs)) {
+    let paragraph = paragraphs[p];
+    if (paragraph == "" && p > 0 && p < len(paragraphs) - 1) {
+      // A blank line between two paragraphs stays a blank output line.
+      lines.push("");
+    } else {
+      let parts = _words(paragraph, replaceWhitespace);
+      var line = "";
+      var indent = "";
+      var pending = "";
+      for part in parts {
+        if (part == " ") {
+          if (line != "") {
+            pending = dropWhitespace ? " " : pending + " ";
+          }
+          continue;
+        }
+        var words = [part];
+        let avail = line == "" ?
+          width - len(started ? subsequentIndent : initialIndent) :
+          width - len(line) - len(pending);
+        if (breakLongWords && len(part) > avail) {
+          if (line != "") {
+            lines.push(line);
+            line = "";
+            pending = "";
+          }
+          indent = started ? subsequentIndent : initialIndent;
+          let limit = width - len(indent);
+          words = _splitLong(part, limit > 0 ? limit : width, breakOnHyphens);
+        }
+        for word in words {
+          if (line == "") {
+            indent = started ? subsequentIndent : initialIndent;
+            started = true;
+            line = indent + word;
+            pending = "";
+          } else if (len(line) + len(pending) + len(word) <= width) {
+            line = line + pending + word;
+            pending = "";
+          } else {
+            lines.push(line);
+            indent = subsequentIndent;
+            line = indent + word;
+            pending = "";
+          }
+        }
+      }
+      if (line != "") {
+        lines.push(line);
+      }
+    }
+    p = p + 1;
+  }
+  return lines;
+}
+
+/**
+ * Wrap `text` and join the resulting lines with `"\n"`.
+ * Accepts the same optional `options` map as `wrap`.
+ */
+fn fill(text: string, width: int, rest: any...): string {
+  var lines = [];
+  if (len(rest) > 0) {
+    lines = wrap(text, width, rest[0]);
+  } else {
+    lines = wrap(text, width);
+  }
+  return lines.join("\n");
+}
+
+/** Remove the common leading whitespace of every non-blank line of `text`. */
+fn dedent(text: string): string {
+  let lines = text.split("\n");
+  var margin = -1;
+  for line in lines {
+    var stripped = line.trim();
+    if (stripped != "") {
+      var prefix = 0;
+      for c in line {
+        if (c == " " || c == "\t") {
+          prefix = prefix + 1;
+        } else {
+          break;
+        }
+      }
+      if (margin == -1 || prefix < margin) {
+        margin = prefix;
+      }
+    }
+  }
+  if (margin <= 0) {
+    return text;
+  }
+  var out = [];
+  for line in lines {
+    if (line.trim() == "") {
+      out.push("");
+    } else {
+      out.push(line[margin: len(line)]);
+    }
+  }
+  return out.join("\n");
+}
+
+/** Prefix every line of `text` for which `predicate(line)` is true (optional). */
+fn indent(text: string, prefix: string, rest: any...): string {
+  var predicate: any = (line: string) => line.trim() != "";
+  if (len(rest) > 0) {
+    predicate = rest[0];
+  }
+  var out = [];
+  for line in text.split("\n") {
+    out.push(predicate(line) ? prefix + line : line);
+  }
+  return out.join("\n");
+}
+
+/** Shorten `text` to `width` code points, ending with `placeholder` if trimmed. */
+fn shorten(text: string, width: int, placeholder: string): string {
+  if (width <= 0) {
+    return "";
+  }
+  if (len(text) <= width) {
+    return text;
+  }
+  if (len(placeholder) >= width) {
+    return placeholder[0: width];
+  }
+  return text[0: width - len(placeholder)] + placeholder;
+}

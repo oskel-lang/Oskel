@@ -1,0 +1,33 @@
+// std.shlex: shell-like word splitting, quoting and joining.
+//
+// The module is pure Oskel over string indexing, `len`, arrays and `replace`,
+// so every expected value here must hold on the VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_shlex.oskl`).
+
+import std.shlex;
+import std.shlex.*;
+import std.shlex as sh;
+import { split, quote, join } from std.shlex;
+
+assertEq(split("one two three"), ["one", "two", "three"]);
+assertEq(split("  one   two  "), ["one", "two"]);
+assertEq(split("cp 'my file.txt' \"out dir\""), ["cp", "my file.txt", "out dir"]);
+assertEq(split("a\\ b c"), ["a b", "c"]);
+assertEq(split("\"a\\\"b\" 'c\\d'"), ["a\"b", "c\\d"]);
+assertEq(split(""), []);
+assertEq(split("word # comment", true), ["word"]);
+assertEq(split("word # not a comment", false), ["word", "#", "not", "a", "comment"]);
+assertEq(split("a # comment\nb", true), ["a", "b"]);
+assertEq(split("'' \"\""), ["", ""]);
+
+assertEq(quote("simple"), "simple");
+assertEq(quote("a/b-c.d_1"), "a/b-c.d_1");
+assertEq(quote(""), "''");
+assertEq(quote("a b"), "'a b'");
+assertEq(quote("it's fine"), "'it'\\''s fine'");
+assertEq(quoteIfNeeded("plain"), "plain");
+assertEq(quoteIfNeeded("$HOME"), "'$HOME'");
+assertEq(join(["a b", "c", ""]), "'a b' c ''");
+assertEq(join(["cp", "-r", "my dir"]), "cp -r 'my dir'");
+assertEq(sh.quote("x;y"), "'x;y'");
+assertEq(std.shlex.split("a'b'c"), ["abc"]);

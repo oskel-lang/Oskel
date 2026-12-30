@@ -1,0 +1,39 @@
+// std.textwrap: wrapping, filling, dedenting, indenting and shortening text.
+//
+// The module is pure Oskel over string indexing, `split`, `lines` and maps, so
+// every expected value here must hold on the VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_textwrap.oskl`).
+
+import std.textwrap;
+import std.textwrap.*;
+import std.textwrap as tw;
+import { wrap, fill, dedent, indent, shorten } from std.textwrap;
+
+assertEq(wrap("one two three", 7), ["one two", "three"]);
+assertEq(wrap("hello world from oskel", 12), ["hello world", "from oskel"]);
+assertEq(fill("hello world from oskel", 12), "hello world\nfrom oskel");
+assertEq(wrap("one\n\ntwo three", 10), ["one", "", "two three"]);
+assertEq(wrap("supercalifragilistic", 6), ["super", "califr", "agilis", "tic"]);
+assertEq(wrap("well-known", 5), ["well-", "known"]);
+assertEq(wrap("a  b", 10, {"replaceWhitespace": true, "dropWhitespace": false}), ["a  b"]);
+assertEq(wrap("short", 20, {"initialIndent": "> ", "subsequentIndent": "  "}), ["> short"]);
+assertEq(wrap("one two three four", 8,
+              {"initialIndent": "> ", "subsequentIndent": "  "}),
+         ["> one two", "  three", "  four"]);
+assertEq(wrap("a\tb", 12, {"tabsize": 4}), ["a   b"]);
+assertEq(wrap("a\tb", 12, {"expandTabs": false}), ["a\tb"]);
+
+assertEq(dedent("    a\n      b"), "a\n  b");
+assertEq(dedent("  a\n\n    b\n"), "a\n\n  b\n");
+assertEq(dedent("a\nb"), "a\nb");
+assertEq(indent("a\nb", "> "), "> a\n> b");
+assertEq(indent("a\n\nb", "> "), "> a\n\n> b");
+assertEq(indent("a\n\nb", "> ", (line: string) => true), "> a\n> \n> b");
+
+assertEq(shorten("hello world", 8, "..."), "hello...");
+assertEq(shorten("hi", 8, "..."), "hi");
+assertEq(shorten("hello", 2, "..."), "..");
+assertEq(shorten("hello", 0, "..."), "");
+
+assertEq(tw.fill("abc def", 4), "abc\ndef");
+assertEq(std.textwrap.wrap("ab", 5), ["ab"]);
