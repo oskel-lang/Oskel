@@ -1,0 +1,29 @@
+// std.itertools on the VM, a native binary and WebAssembly: deterministic
+// output, so all three engines must print the same lines.
+
+import std.itertools.*;
+import { chain, accumulate, combinations } from std.itertools;
+
+print(chain([1, 2], [3], [4, 5]));
+print(chainFromIterables([[1, 2], [3]]));
+print(product([1, 2], [3, 4]));
+print(productAll([[1, 2], ["a", "b"]]));
+print(productAll([]));
+print(permutations([1, 2, 3], 2));
+print(combinations([1, 2, 3], 2));
+print(combinations([1, 2, 3], 0));
+print(combinationsWithReplacement([1, 2, 3], 2));
+print(accumulate([1, 2, 3, 4]));
+print(accumulate([1, 2, 3, 4], (a: int, b: int) => a * b));
+print(accumulate([1, 2, 3], (a: int, b: int) => a + b, 10));
+print(pairwise([1, 2, 3, 4]));
+print(slidingWindow([1, 2, 3, 4], 3));
+print(batched([1, 2, 3, 4, 5], 2, 0));
+print(compress([1, 2, 3, 4], [1, 0, 1]));
+print(filterfalse((x: int) => x % 2 == 0, [1, 2, 3, 4]));
+print(islice([1, 2, 3, 4, 5], 1, 5, 2));
+print(starmap([[1, 2], [3, 4]], (a: int, b: int) => a + b));
+print(repeat("x", 3));
+print(cycleN([1, 2], 5));
+print(groupby(["a", "a", "b", "b", "a"]));
+print(groupby([1, 2, 3, 4], (x: int) => x % 2));

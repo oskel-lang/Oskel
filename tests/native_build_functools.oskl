@@ -1,0 +1,41 @@
+// std.functools on the VM, a native binary and WebAssembly: deterministic
+// output, so all three engines must print the same lines.
+
+import std.functools.*;
+import { reduce, partial, memoize, lruCache } from std.functools;
+
+print(identity(7));
+print(const_(3)(99));
+print(flip((a: int, b: int) => a - b)(3, 10));
+print(reduce((a: any, b: any) => a + b, [1, 2, 3, 4]));
+print(reduce((a: any, b: any) => a + b, [1, 2, 3], 100));
+print(partial2((a: int, b: int, c: int) => a + b + c, 1, 2)(3));
+print(partial((a: int, b: int) => a - b, 10)(3));
+print(partial3((a: int, b: int, c: int, d: int) => a + b + c + d, 1, 2, 3)(4));
+
+let inc = (x: int) => x + 1;
+let dbl = (x: int) => x * 2;
+print(compose(dbl, inc)(3));
+print(pipe(inc, dbl)(3));
+print(composeAll([dbl, inc, dbl])(2));
+print(pipeAll([inc, dbl, inc])(2));
+print(composeAll([])(5));
+
+var calls = 0;
+let memo = memoize((x: int) => { calls += 1; return x * 2; });
+print(memo(3));
+print(memo(3));
+print(calls);
+print(memo(4));
+print(calls);
+
+var lruCalls = 0;
+let lru = lruCache((x: int) => { lruCalls += 1; return x * 10; }, 2);
+print(lru(1));
+print(lru(2));
+print(lru(1));
+print(lruCalls);
+print(lru(3));
+print(lru(2));
+print(lruCalls);
+print(lruCache((x: int) => x + 1, 0)(4));
