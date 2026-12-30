@@ -48,7 +48,7 @@ foreach(relative IN LISTS listed)
   list(APPEND files "${OSKEL_SOURCE}/${relative}")
 endforeach()
 list(LENGTH files file_count)
-if(file_count LESS 389)
+if(file_count LESS 585)
   message(FATAL_ERROR
     "check_ast_parity: the list holds only ${file_count} files; it grows with the grammar "
     "and never shrinks")

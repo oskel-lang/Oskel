@@ -563,6 +563,45 @@ run(SUITE, () => {
     assertEqual(5, failure("@MustUse\nlet x = 1;\n").col);
   });
 
+  test("a lambda's expression body is a block holding one return", () => {
+    assertEqual("-.stmt.0.init\tLambdaExpr\tat=1:9\tname=\tret=\towner=\tasync=0",
+    lineAt("let f = x => x + 1;\n", "-.stmt.0.init"));
+    assertEqual("-.stmt.0.init.param.0\tParam\tname=x\ttype=\tvariadic=0",
+    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.param.0"));
+    // The block prints at the lambda, the synthesized return at the arrow.
+    assertEqual("-.stmt.0.init.body\tBlockStmt\tat=1:9",
+    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body"));
+    assertEqual("-.stmt.0.init.body.stmt.0\tReturnStmt\tat=1:11",
+    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body.stmt.0"));
+    assertEqual("-.stmt.0.init.body.stmt.0.value.lhs\tVariableExpr\tat=1:14\tname=x",
+    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body.stmt.0.value.lhs"));
+  });
+
+  test("a lambda head takes the parameter spellings the grammar allows", () => {
+    // A single parameter needs no parentheses and may carry a type or `rest...`.
+    assertEqual("-.stmt.0.init.param.0\tParam\tname=x\ttype=int\tvariadic=0",
+    lineAt("let f = x: int => x;\n", "-.stmt.0.init.param.0"));
+    assertEqual("-.stmt.0.init.param.0\tParam\tname=rest\ttype=\tvariadic=1",
+    lineAt("let f = (rest...) => rest;\n", "-.stmt.0.init.param.0"));
+    assertEqual("-.stmt.0.init.param.1\tParam\tname=b\ttype=any\tvariadic=0",
+    lineAt("let f = (a, b: any) => a;\n", "-.stmt.0.init.param.1"));
+    assertTrue(lineAt("let f = () => 1;\n", "-.stmt.0.init").contains("LambdaExpr"));
+    assertTrue(lineAt("let f = async () => 1;\n", "-.stmt.0.init").contains("async=1"));
+    // A block body is kept as written: no synthesized return.
+    assertTrue(lineAt("let f = (a) => { let c = a; };\n", "-.stmt.0.init.body.stmt.0").contains(
+    "LetStmt\tat=1:18\tname=c"));
+  });
+
+  test("a parenthesized head is a lambda only when the arrow closes it", () => {
+    // A call and a grouping stay what they are.
+    assertTrue(lineAt("f(a, b);\n", "-.stmt.0.expr").contains("CallExpr"));
+    assertTrue(lineAt("(1 + 2) * 3;\n", "-.stmt.0.expr.lhs").contains("BinaryExpr\tat=1:4\top=Plus"));
+    // A return type is not part of the spelling, so the head ends at its `)` and
+    // the reference reports the stray `:` as a parenthesized expression would.
+    assertEqual("expected ')' after the expression, found ':'",
+    failure("let f = (x: int): int => x;\n").message);
+  });
+
   test("a literal reports its own malformed shapes", () => {
     // The text has to spell an interpolation without this file writing one.
     let dollar = chr(36);
