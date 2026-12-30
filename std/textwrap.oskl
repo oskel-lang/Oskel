@@ -160,7 +160,7 @@ fn wrap(text: string, width: int, rest: any...): array {
           if (line == "") {
             indent = started ? subsequentIndent : initialIndent;
             started = true;
-            line = indent + word;
+            line = indent + (dropWhitespace ? "" : pending) + word;
             pending = "";
           } else if (len(line) + len(pending) + len(word) <= width) {
             line = line + pending + word;
