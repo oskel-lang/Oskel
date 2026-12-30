@@ -602,6 +602,46 @@ run(SUITE, () => {
     failure("let f = (x: int): int => x;\n").message);
   });
 
+  test("a const initializer is folded to a literal at the keyword", () => {
+    assertTrue(lineAt("const A = 1 + 2;\n", "-.stmt.0").contains("kind=Const"));
+    // The literal takes the declaration's position, not the expression's.
+    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=int\ti=3",
+    lineAt("const A = 1 + 2;\n", "-.stmt.0.init"));
+    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=string\ts=ab",
+    lineAt("const C = \"a\" + \"b\";\n", "-.stmt.0.init"));
+  });
+
+  test("a top-level const moves to the front and folds to a fixed point", () => {
+    // `A` names `B`, declared later: the second pass retries until it settles.
+    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=int\ti=2",
+    lineAt("const A = B + 1;\nconst B = 1;\n", "-.stmt.0.init"));
+    // And the whole group travels ahead of everything else, in source order.
+    let lines = dumped("let x = 1;\nconst A = 1;\nfn f() {}\n");
+    assertTrue(lines[1].contains("name=A"));
+    assertTrue(lines[3].contains("name=x"));
+    assertTrue(lines[5].contains("name=f"));
+  });
+
+  test("const arithmetic, comparison and the wrapping of an overflow", () => {
+    assertTrue(lineAt("const A = 10 / 4;\n", "-.stmt.0.init").contains("i=2"));
+    assertTrue(lineAt("const A = 2 ** 10;\n", "-.stmt.0.init").contains("i=1024"));
+    assertTrue(lineAt("const A = 1 << 4;\n", "-.stmt.0.init").contains("i=16"));
+    assertTrue(lineAt("const A = \"a\" < \"b\";\n", "-.stmt.0.init").contains("b=1"));
+    assertTrue(lineAt("const A = nil ?? 3;\n", "-.stmt.0.init").contains("i=3"));
+    // The value wraps, exactly as the interpreter's arithmetic would.
+    assertTrue(lineAt("const A = 9223372036854775807 + 1;\n", "-.stmt.0.init").contains(
+    "i=-9223372036854775808"));
+  });
+
+  test("a non-constant initializer is refused, naming the reason", () => {
+    let top = failure("let f = 1;\nconst X = f;\n");
+    assertTrue(top.message.contains("'const' 'X' initializer must be a constant expression"));
+    assertTrue(top.message.contains("'f' is not a previously declared 'const'"));
+    // Nested, the diagnostic has no name and keeps the token tail.
+    assertTrue(failure("fn f() {\n  const N = g();\n}\n").message.contains(
+    "'const' initializer must be a constant expression"));
+  });
+
   test("a literal reports its own malformed shapes", () => {
     // The text has to spell an interpolation without this file writing one.
     let dollar = chr(36);

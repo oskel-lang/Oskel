@@ -45,6 +45,259 @@ class ParseResult {
   }
 }
 
+/**
+ * A folded constant, in the shape its literal node prints: `int`, `float`,
+ * `double` (both as their bit pattern), `string` (as its bytes, which is what
+ * the dump escapes) or `bool`. `nil` carries nothing.
+ */
+class Constant {
+  kind: string;
+  i: int;
+  bits: int;
+  bytes: array;
+  b: bool;
+
+  fn init(kind: string) {
+    self.kind = kind;
+    self.i = 0;
+    self.bits = 0;
+    self.bytes = [];
+    self.b = false;
+  }
+
+  fn isNumber(): bool {
+    return self.kind == "int" || self.kind == "float" || self.kind == "double";
+  }
+
+  fn isInt(): bool {
+    return self.kind == "int";
+  }
+
+  fn isDouble(): bool {
+    return self.kind == "double";
+  }
+
+  fn number(): double {
+    if (self.kind == "int") {
+      return double(self.i);
+    }
+    return bitsToDouble(self.bits);
+  }
+
+  fn truthy(): bool {
+    if (self.kind == "nil") {
+      return false;
+    }
+    if (self.kind == "bool") {
+      return self.b;
+    }
+    if (self.kind == "int") {
+      return self.i != 0;
+    }
+    if (self.kind == "string") {
+      return len(self.bytes) != 0;
+    }
+    return self.number() != 0.0;
+  }
+
+  /** `Value::equals`: numbers compare by value across int/float/double. */
+  fn equals(other: Constant): bool {
+    if (self.isNumber() && other.isNumber()) {
+      if (self.isInt() && other.isInt()) {
+        return self.i == other.i;
+      }
+      return self.number() == other.number();
+    }
+    if (self.kind != other.kind) {
+      return false;
+    }
+    if (self.kind == "nil") {
+      return true;
+    }
+    if (self.kind == "bool") {
+      return self.b == other.b;
+    }
+    if (self.kind == "string") {
+      return _sameBytes(self.bytes, other.bytes);
+    }
+    return false;
+  }
+}
+
+/** What a fold produced: the value, or why the expression is not constant. */
+class Fold {
+  ok: bool;
+  value: Constant;
+  reason: string;
+
+  fn init() {
+    self.ok = false;
+    self.value = Constant("nil");
+    self.reason = "";
+  }
+}
+
+fn _intConstant(value: int): Constant {
+  let created = Constant("int");
+  created.i = value;
+  return created;
+}
+
+fn _boolConstant(value: bool): Constant {
+  let created = Constant("bool");
+  created.b = value;
+  return created;
+}
+
+fn _stringConstant(bytes: array): Constant {
+  let created = Constant("string");
+  created.bytes = bytes;
+  return created;
+}
+
+/** A binary64 pattern, which is how a `double` constant travels. */
+fn _doubleConstant(value: double): Constant {
+  let created = Constant("double");
+  created.bits = doubleToBits(value);
+  return created;
+}
+
+/** A binary32 pattern widened to binary64, which is how a `float` constant travels. */
+fn _floatConstant(value: double): Constant {
+  let created = Constant("float");
+  created.bits = doubleToBits(bitsToFloat(floatToBits(value)));
+  return created;
+}
+
+/**
+ * The integer branch of the reference's table. `result.ok` is cleared and the
+ * reason set when the operator has no integer form (a division by zero, a shift
+ * count out of range), so the caller decides what to answer.
+ */
+fn _foldIntOp(op: string, a: int, b: int, result: Fold): int {
+  result.ok = true;
+  if (op == "Plus") {
+    return a + b;
+  }
+  if (op == "Minus") {
+    return a - b;
+  }
+  if (op == "Star") {
+    return a * b;
+  }
+  if (op == "Slash") {
+    if (b == 0) {
+      result.ok = false;
+      result.reason = "division by zero in a constant expression";
+      return 0;
+    }
+    if (a == -9223372036854775808 && b == -1) {
+      return a;
+    }
+    return a / b;
+  }
+  if (op == "Percent") {
+    if (b == 0) {
+      result.ok = false;
+      result.reason = "division by zero in a constant expression";
+      return 0;
+    }
+    if (a == -9223372036854775808 && b == -1) {
+      return 0;
+    }
+    return a % b;
+  }
+  if (op == "StarStar") {
+    if (b >= 0) {
+      var powered = 1;
+      var index = 0;
+      while (index < b) {
+        powered = powered * a;
+        index = index + 1;
+      }
+      return powered;
+    }
+    return int(double(a) ** double(b));
+  }
+  if (op == "Amp") {
+    return a & b;
+  }
+  if (op == "Pipe") {
+    return a | b;
+  }
+  if (op == "Caret") {
+    return a ^ b;
+  }
+  if (op == "Shl") {
+    if (b < 0 || b > 63) {
+      result.ok = false;
+      result.reason = "shift count must be between 0 and 63";
+      return 0;
+    }
+    return a << b;
+  }
+  if (op == "Shr") {
+    if (b < 0 || b > 63) {
+      result.ok = false;
+      result.reason = "shift count must be between 0 and 63";
+      return 0;
+    }
+    return a >> b;
+  }
+  result.ok = false;
+  result.reason = "unsupported binary operator in a constant expression";
+  return 0;
+}
+
+/** Byte-wise equality, which is `std::string`'s comparison for the reference. */
+fn _sameBytes(left: array, right: array): bool {
+  if (len(left) != len(right)) {
+    return false;
+  }
+  var index = 0;
+  while (index < len(left)) {
+    if (left[index] != right[index]) {
+      return false;
+    }
+    index = index + 1;
+  }
+  return true;
+}
+
+/** Byte-wise ordering, which is `<` on the reference's `std::string`. */
+fn _lessBytes(left: array, right: array): bool {
+  var index = 0;
+  while (index < len(left) && index < len(right)) {
+    if (left[index] != right[index]) {
+      return left[index] < right[index];
+    }
+    index = index + 1;
+  }
+  return len(left) < len(right);
+}
+
+/** The literal node a folded constant becomes, at the position the reference stamps. */
+fn _literalNode(position: ast.Pos, value: Constant): ast.Node {
+  if (value.kind == "int") {
+    return ast.intLiteral(position, value.i);
+  }
+  if (value.kind == "float" || value.kind == "double") {
+    return ast.bitsLiteral(position, value.kind, value.bits);
+  }
+  if (value.kind == "string") {
+    return ast.stringLiteral(position, value.bytes);
+  }
+  if (value.kind == "bool") {
+    return ast.boolLiteral(position, value.b);
+  }
+  return ast.nilLiteral(position);
+}
+
+/** A failure at a position carried as a value (`ast.Pos`), not as a token. */
+fn _failureAt(line: int, col: int, message: string): string {
+  return "${line}:${col}: ${message}";
+}
+
 /** A failure travels as text because `pcall` hands back the message only. */
 fn _failure(token: tok.Token, message: string): string {
   return "${token.line}:${token.col}: ${message}";
@@ -132,6 +385,8 @@ class Parser {
   typeParams: array;
   /** How many blocks deep the parser is: `import` is top level only. */
   nesting: int;
+  /** The `const`s declared so far, by name: what a constant expression may read. */
+  constants: map;
 
   fn init(tokens: array) {
     self.tokens = tokens;
@@ -139,6 +394,7 @@ class Parser {
     self.context = "";
     self.typeParams = [];
     self.nesting = 0;
+    self.constants = {};
   }
 
   fn peek(offset: int): tok.Token {
@@ -225,7 +481,88 @@ class Parser {
       }
       self.appendStatement(block);
     }
+    self.resolveTopLevelConstants(block);
     return block;
+  }
+
+  /**
+   * The second pass over a program's top-level `const`s.
+   *
+   * Every `const` moves to the front of the block (keeping source order), so a
+   * later statement's read cannot run before the binding, and the initializers
+   * are folded to a fixed point: a top-level const may reference another one
+   * declared later in the file, so a single sequential pass is not enough.
+   * Cycles and genuinely non-constant expressions are reported against the
+   * first declaration left unresolved. The reordering is observable in the
+   * dump, which is why it is part of the port rather than an internal tidy-up.
+   */
+  fn resolveTopLevelConstants(block: ast.Node) {
+    let consts = [];
+    let rest = [];
+    for entry in block.children {
+      if (len(entry) == 2) {
+        continue;
+      }
+      let node = entry[2];
+      let isConst = node.kind == "LetStmt" && ast.fieldOf(node, "kind") == "Const";
+      if (isConst) {
+        consts.push(node);
+      } else {
+        rest.push(node);
+      }
+    }
+    if (len(consts) == 0) {
+      return;
+    }
+    var pending = [];
+    var reasons = [];
+    for node in consts {
+      pending.push(node);
+      reasons.push("initializer is not a constant expression");
+    }
+    var progressed = true;
+    while (len(pending) > 0 && progressed) {
+      progressed = false;
+      var next = [];
+      var nextReasons = [];
+      var index = 0;
+      while (index < len(pending)) {
+        let node = pending[index];
+        let folded = self.foldExpression(ast.childOf(node, "init"));
+        if (folded.ok) {
+          let position = ast.fieldOf(node, "at");
+          ast.setChild(node, "init", _literalNode(position, folded.value));
+          self.constants[ast.fieldOf(node, "name")] = folded.value;
+          progressed = true;
+        } else {
+          next.push(node);
+          nextReasons.push(folded.reason);
+        }
+        index = index + 1;
+      }
+      pending = next;
+      reasons = nextReasons;
+    }
+    if (len(pending) > 0) {
+      let first = pending[0];
+      let at = ast.fieldOf(first, "at");
+      panic(_failureAt(at.line, at.col,
+      "'const' '${ast.fieldOf(first, "name")}' initializer must be a constant " +
+      "expression: ${reasons[0]}"));
+    }
+    let ordered = [];
+    for node in consts {
+      ordered.push(node);
+    }
+    for node in rest {
+      ordered.push(node);
+    }
+    block.children = [];
+    var position = 0;
+    while (position < len(ordered)) {
+      ast.listChild(block, "stmt", position, ordered[position]);
+      position = position + 1;
+    }
   }
 
   /** A `;` in statement position is empty; a `;` right after `}` is an error. */
@@ -259,7 +596,7 @@ class Parser {
       return self.parseVarDecl(ast.noAttributes());
     }
     if (token.kind == "Const") {
-      return self.refuse(token, "a 'const' declaration");
+      return self.parseVarDecl(ast.noAttributes());
     }
     if (token.kind == "Fn") {
       return self.parseFnDecl(ast.noAttributes());
@@ -329,6 +666,254 @@ class Parser {
    * `var` may omit, and the `;`. `const` is refused by its caller, because its
    * initializer is folded at parse time.
    */
+  /**
+   * The parser's constant expression evaluator (`Parser::foldConstant` in the
+   * reference): literals, a previously declared `const`, the prefix operators,
+   * the binary chain with the interpreter's arithmetic, comparisons, `&&`/`||`
+   * with their lazy semantics and `??`. Everything else is "not constant", with
+   * the reference's reason text, because that text reaches the user.
+   */
+  fn foldExpression(expr: any): Fold {
+    let result = Fold();
+    if (expr == nil) {
+      result.reason = "expression is not a compile-time constant";
+      return result;
+    }
+    let kind = expr.kind;
+    if (kind == "LiteralExpr") {
+      let lit = ast.fieldOf(expr, "lit");
+      let value = Constant(lit);
+      if (lit == "int") {
+        value.i = ast.fieldOf(expr, "i");
+      } else if (lit == "float" || lit == "double") {
+        value.bits = ast.fieldOf(expr, "bits");
+      } else if (lit == "string") {
+        value.bytes = ast.fieldOf(expr, "s");
+      } else if (lit == "bool") {
+        value.b = ast.fieldOf(expr, "b");
+      }
+      result.ok = true;
+      result.value = value;
+      return result;
+    }
+    if (kind == "VariableExpr") {
+      let name = ast.fieldOf(expr, "name");
+      if (self.constants.has(name)) {
+        result.ok = true;
+        result.value = self.constants[name];
+        return result;
+      }
+      result.reason = "'${name}' is not a previously declared 'const'";
+      return result;
+    }
+    if (kind == "MemberExpr") {
+      result.reason = "member access is not a compile-time constant";
+      return result;
+    }
+    if (kind == "UnaryExpr") {
+      let operand = self.foldExpression(ast.childOf(expr, "operand"));
+      if (!operand.ok) {
+        result.reason = operand.reason;
+        return result;
+      }
+      let op = ast.fieldOf(expr, "op");
+      let value = operand.value;
+      if (op == "Bang") {
+        result.ok = true;
+        result.value = _boolConstant(!value.truthy());
+        return result;
+      }
+      if (op == "Minus") {
+        if (value.isInt()) {
+          result.ok = true;
+          result.value = _intConstant(0 - value.i);
+          return result;
+        }
+        if (value.kind == "float") {
+          result.ok = true;
+          result.value = _floatConstant(0.0 - value.number());
+          return result;
+        }
+        if (value.kind == "double") {
+          result.ok = true;
+          result.value = _doubleConstant(0.0 - value.number());
+          return result;
+        }
+        result.reason = "unary '-' needs a numeric constant";
+        return result;
+      }
+      if (op == "Plus") {
+        if (value.isNumber()) {
+          result.ok = true;
+          result.value = value;
+          return result;
+        }
+        result.reason = "unary '+' needs a numeric constant";
+        return result;
+      }
+      if (op == "Tilde") {
+        if (value.isInt()) {
+          result.ok = true;
+          result.value = _intConstant(~value.i);
+          return result;
+        }
+        result.reason = "unary '~' needs an integer constant";
+        return result;
+      }
+      result.reason = "unsupported unary operator in a constant expression";
+      return result;
+    }
+    if (kind == "BinaryExpr") {
+      return self.foldBinary(expr);
+    }
+    result.reason = "expression is not a compile-time constant";
+    return result;
+  }
+
+  fn foldBinary(expr: ast.Node): Fold {
+    let result = Fold();
+    let op = ast.fieldOf(expr, "op");
+    let lhs = ast.childOf(expr, "lhs");
+    let rhs = ast.childOf(expr, "rhs");
+    // `&&` and `||` fold their operands and keep the interpreter's laziness.
+    if (op == "AmpAmp" || op == "PipePipe") {
+      let left = self.foldExpression(lhs);
+      if (!left.ok) {
+        result.reason = left.reason;
+        return result;
+      }
+      let takeRight = op == "AmpAmp" ? left.value.truthy() : !left.value.truthy();
+      if (!takeRight) {
+        result.ok = true;
+        result.value = left.value;
+        return result;
+      }
+      return self.foldExpression(rhs);
+    }
+    // `a ?? b` is `a` unless it is nil; only nil triggers the fallback.
+    if (op == "QuestionQuestion") {
+      let left = self.foldExpression(lhs);
+      if (!left.ok) {
+        result.reason = left.reason;
+        return result;
+      }
+      if (left.value.kind != "nil") {
+        result.ok = true;
+        result.value = left.value;
+        return result;
+      }
+      return self.foldExpression(rhs);
+    }
+    let left = self.foldExpression(lhs);
+    if (!left.ok) {
+      result.reason = left.reason;
+      return result;
+    }
+    let right = self.foldExpression(rhs);
+    if (!right.ok) {
+      result.reason = right.reason;
+      return result;
+    }
+    let a = left.value;
+    let b = right.value;
+    if (op == "Plus" && a.kind == "string" && b.kind == "string") {
+      result.ok = true;
+      result.value = _stringConstant(a.bytes + b.bytes);
+      return result;
+    }
+    if (op == "EqEq" || op == "BangEq" || op == "Lt" || op == "LtEq" || op == "Gt" || op == "GtEq") {
+      if (op == "EqEq") {
+        result.ok = true;
+        result.value = _boolConstant(a.equals(b));
+        return result;
+      }
+      if (op == "BangEq") {
+        result.ok = true;
+        result.value = _boolConstant(!a.equals(b));
+        return result;
+      }
+      var ordered = false;
+      var rank = 0;
+      if (a.isNumber() && b.isNumber()) {
+        if (a.isInt() && b.isInt()) {
+          rank = a.i < b.i ? -1 : (b.i < a.i ? 1 : 0);
+        } else {
+          rank = a.number() < b.number() ? -1 : (b.number() < a.number() ? 1 : 0);
+        }
+        ordered = true;
+      } else if (a.kind == "string" && b.kind == "string") {
+        rank = _lessBytes(a.bytes, b.bytes) ? -1 : (_lessBytes(b.bytes, a.bytes) ? 1 : 0);
+        ordered = true;
+      } else if (a.kind == "bool" && b.kind == "bool") {
+        rank = (!a.b && b.b) ? -1 : ((a.b && !b.b) ? 1 : 0);
+        ordered = true;
+      }
+      if (!ordered) {
+        result.reason = "cannot compare '${a.kind}' with '${b.kind}' in a constant expression";
+        return result;
+      }
+      var answer = false;
+      if (op == "Lt") {
+        answer = rank < 0;
+      } else if (op == "LtEq") {
+        answer = rank <= 0;
+      } else if (op == "Gt") {
+        answer = rank > 0;
+      } else if (op == "GtEq") {
+        answer = rank >= 0;
+      } else {
+        result.reason = "unsupported binary operator in a constant expression";
+        return result;
+      }
+      result.ok = true;
+      result.value = _boolConstant(answer);
+      return result;
+    }
+    if (!a.isNumber() || !b.isNumber()) {
+      result.reason = "arithmetic in a constant expression needs numeric operands";
+      return result;
+    }
+    if (a.isInt() && b.isInt()) {
+      result.ok = true;
+      result.value = _intConstant(_foldIntOp(op, a.i, b.i, result));
+      if (!result.ok) {
+        result.ok = false;
+      }
+      return result;
+    }
+    let asFloat = !a.isDouble() && !b.isDouble();
+    let x = a.number();
+    let y = b.number();
+    var folded = 0.0;
+    if (op == "Plus") {
+      folded = x + y;
+    } else if (op == "Minus") {
+      folded = x - y;
+    } else if (op == "Star") {
+      folded = x * y;
+    } else if (op == "Slash") {
+      if (y == 0.0) {
+        result.reason = "division by zero in a constant expression";
+        return result;
+      }
+      folded = x / y;
+    } else if (op == "Percent") {
+      if (y == 0.0) {
+        result.reason = "division by zero in a constant expression";
+        return result;
+      }
+      folded = x % y;
+    } else if (op == "StarStar") {
+      folded = x ** y;
+    } else {
+      result.reason = "unsupported binary operator in a constant expression";
+      return result;
+    }
+    result.ok = true;
+    result.value = asFloat ? _floatConstant(folded) : _doubleConstant(folded);
+    return result;
+  }
+
   fn parseVarDecl(attributes: map): ast.Node {
     let keyword = self.advance();
     let name = self.consume("Ident", "expected a variable name");
@@ -336,6 +921,21 @@ class Parser {
     var init = nil;
     if (self.accept("Eq")) {
       init = self.parseExpression();
+      // A `const` initializer is folded as soon as it is known, so a later
+      // declaration can use it (an `enum` value in particular). A top-level
+      // const may reference another one declared later, so a failed fold there
+      // is left to `resolveTopLevelConstants`, which retries to a fixed point;
+      // a nested const has no second chance and is rejected here.
+      if (keyword.kind == "Const") {
+        let folded = self.foldExpression(init);
+        if (folded.ok) {
+          init = _literalNode(self.pos(keyword), folded.value);
+          self.constants[name.lexeme] = folded.value;
+        } else if (self.nesting > 0) {
+          return self.failFound(keyword, "'const' initializer must be a constant expression: " +
+          folded.reason);
+        }
+      }
     } else if (keyword.kind != "Var") {
       return self.failFound(self.ahead(),
       "'${keyword.lexeme}' declaration requires a value (use 'var' for a mutable binding)");
@@ -620,9 +1220,6 @@ class Parser {
       }
       if (self.nesting > 0) {
         panic(_failure(at, "'@Public' is only allowed at the top level of a module"));
-      }
-      if (self.check("Const")) {
-        return self.refuse(self.ahead(), "a 'const' declaration");
       }
       return self.parseVarDecl(attributes);
     }

@@ -12,9 +12,10 @@
 # grouping, interpolated strings and ranges -- the built-in attributes `@Test`,
 # `@MustUse`, `@Deprecated`, `@Override` and `@Public` with their placement
 # rules, and lambdas (`x => ...`, `(a, b) => ...`, `(p: any) => ...`, `rest...`,
-# both body forms). `const`, `@interface` and the user annotations that need one,
-# `class`/`struct`/`enum`/`interface`, `native`/`extern`/`asm` and `defer` are
-# still refused.
+# both body forms) and `const` declarations with their folded initializers,
+# including the reordering the reference's second pass performs. `@interface` and
+# the user annotations that need one, `class`/`struct`/`enum`/`interface`,
+# `native`/`extern`/`asm` and `defer` are still refused.
 #
 # `tests/native_build_uuid.oskl` left this list while an array literal was
 # refused by name, and it is back with the literal, as that removal said it
@@ -27,6 +28,7 @@ benchmarks/startup.oskl
 benchmarks/strings.oskl
 examples/animation.oskl
 examples/baremetal-hello/src/baremetal_hello/main.oskl
+examples/baremetal-hello/src/baremetal_hello/report.oskl
 examples/baremetal-hello/tests/report_test.oskl
 examples/builtins.oskl
 examples/closures.oskl
@@ -35,14 +37,19 @@ examples/collections_stdlib.oskl
 examples/datetime.oskl
 examples/fibonacci.oskl
 examples/fizzbuzz.oskl
+examples/full.oskl
 examples/hello.oskl
 examples/http_cookie_mime.oskl
 examples/imports.oskl
 examples/json.oskl
+examples/ledger/src/ledger/cli.oskl
 examples/ledger/src/ledger/core.oskl
 examples/ledger/src/ledger/demo.oskl
 examples/ledger/src/ledger/journal.oskl
 examples/ledger/src/ledger/main.oskl
+examples/ledger/src/ledger/money.oskl
+examples/ledger/src/ledger/storage.oskl
+examples/ledger/src/ledger/ui.oskl
 examples/ledger/src/ledger/ui_main.oskl
 examples/ledger/tests/core_test.oskl
 examples/ledger/tests/journal_test.oskl
@@ -60,6 +67,42 @@ examples/osklog/src/osklog/query.oskl
 examples/osklog/src/osklog/render.oskl
 examples/osklog/tests/smoke.oskl
 examples/path.oskl
+examples/ui/carousel.oskl
+examples/ui/context_menu.oskl
+examples/ui/date_range_picker.oskl
+examples/ui/dialog.oskl
+examples/ui/fonts.oskl
+examples/ui/gallery.oskl
+examples/ui/hello.oskl
+examples/ui/input_scroll.oskl
+examples/ui/layout_containers.oskl
+examples/ui/layouts.oskl
+examples/ui/menu_item.oskl
+examples/ui/menu_typeahead.oskl
+examples/ui/menubar_typeahead.oskl
+examples/ui/number_field.oskl
+examples/ui/otp_input.oskl
+examples/ui/password_field.oskl
+examples/ui/popover.oskl
+examples/ui/reactive.oskl
+examples/ui/search_field.oskl
+examples/ui/sparkline.oskl
+examples/ui/split_button.oskl
+examples/ui/table_sticky.oskl
+examples/ui/table_typed_sort.oskl
+examples/ui/table_virtual_sort.oskl
+examples/ui/tag_input.oskl
+examples/ui/time_picker.oskl
+examples/ui/toast_pause.oskl
+examples/ui/todo.oskl
+examples/ui/transfer_list.oskl
+examples/ui/virtual_tree.oskl
+examples/ui/webview.oskl
+examples/ui/widgets_batch1.oskl
+examples/ui/widgets_batch2.oskl
+examples/ui/widgets_batch3.oskl
+examples/ui/widgets_batch4.oskl
+examples/ui/window.oskl
 examples/wordcount.oskl
 std/collections/concurrent.oskl
 std/collections/key.oskl
@@ -70,10 +113,13 @@ std/http/target.oskl
 std/image.oskl
 std/io/reader.oskl
 std/io/writer.oskl
+std/rand.oskl
 std/test.oskl
+std/ui/browser.oskl
 std/ui/webview.oskl
 std/ui/widgets/internal.oskl
 std/ui/window.oskl
+std/zstd.oskl
 tests/01_basics.oskl
 tests/02_strings.oskl
 tests/03_control.oskl
@@ -81,6 +127,7 @@ tests/04_functions.oskl
 tests/05_collections.oskl
 tests/06_operators.oskl
 tests/07_scope.oskl
+tests/08_constants.oskl
 tests/09_lambdas.oskl
 tests/101_std_sql.oskl
 tests/103_lambda_inference.oskl
@@ -97,6 +144,7 @@ tests/11_cycles.oskl
 tests/12_float_map_keys.oskl
 tests/131_net_sockets.oskl
 tests/132_http_client.oskl
+tests/133_http_client_roundtrip.oskl
 tests/135_std_csv.oskl
 tests/136_std_hash.oskl
 tests/138_std_net.oskl
@@ -147,6 +195,8 @@ tests/44_range_length.oskl
 tests/45_int_conversion.oskl
 tests/46_string_pad.oskl
 tests/47_deep_container_teardown.oskl
+tests/48_int64_min.oskl
+tests/49_const_overflow.oskl
 tests/50_path_nul.oskl
 tests/51_int_string_bases.oskl
 tests/52_unicode_case.oskl
@@ -221,6 +271,9 @@ tests/errors/break_inside_function.oskl
 tests/errors/break_outside_loop.oskl
 tests/errors/case_outside_switch.oskl
 tests/errors/chr_surrogate.oskl
+tests/errors/const_no_init.oskl
+tests/errors/const_non_constant.oskl
+tests/errors/const_reassign.oskl
 tests/errors/continue_outside_loop.oskl
 tests/errors/cyclic/a.oskl
 tests/errors/cyclic/b.oskl
@@ -315,6 +368,7 @@ tests/filecheck/docs_json.oskl
 tests/filecheck/format_check.oskl
 tests/filecheck/format_rewrite.oskl
 tests/filecheck/list_tests.oskl
+tests/filecheck/overflow_warning.oskl
 tests/filecheck/parse_error.oskl
 tests/filecheck/semicolon_after_block.oskl
 tests/filecheck/type_error.oskl
@@ -339,6 +393,7 @@ tests/modules/import_diamond_top.oskl
 tests/modules/legacy.oskl
 tests/modules/nested.oskl
 tests/modules/other.oskl
+tests/modules/public_surface.oskl
 tests/modules/qualuser.oskl
 tests/modules/sub/util.oskl
 tests/modules/util.oskl
@@ -452,6 +507,7 @@ tests/native_build_range_methods.oskl
 tests/native_build_regex.oskl
 tests/native_build_scalar_entry.oskl
 tests/native_build_sdl_freestanding.oskl
+tests/native_build_security.oskl
 tests/native_build_semver.oskl
 tests/native_build_sort_methods.oskl
 tests/native_build_source_snippet.oskl
@@ -571,6 +627,12 @@ tests/zip_interop_theirs.oskl
 tests/zstd_encode_interop.oskl
 tests/zstd_interop_ours.oskl
 tests/zstd_interop_theirs.oskl
+tools/backlog_dashboard/src/backlog_dashboard/main.oskl
+tools/backlog_numbers/src/backlog_numbers/main.oskl
+tools/bindgen/src/bindgen/cxxbind.oskl
+tools/bindgen/src/bindgen/ffi.oskl
+tools/bindgen/src/bindgen/lexer.oskl
+tools/bindgen/src/bindgen/main.oskl
 tools/bindgen/src/bindgen/text.oskl
 tools/bindgen/tests/ffi.oskl
 tools/bindgen/tests/lexer.oskl
@@ -581,20 +643,25 @@ tools/capture_ui_screenshots/src/capture_ui_screenshots/main.oskl
 tools/capture_ui_screenshots/src/capture_ui_screenshots/plan.oskl
 tools/capture_ui_screenshots/src/capture_ui_screenshots/render_main.oskl
 tools/capture_ui_screenshots/tests/plan_test.oskl
+tools/gen_unicode_case/src/gen_unicode_case/main.oskl
 tools/oskeldoc/src/oskeldoc/html.oskl
 tools/oskeldoc/src/oskeldoc/jsonout.oskl
 tools/oskeldoc/src/oskeldoc/markdown.oskl
 tools/oskeldoc/src/oskeldoc/model.oskl
 tools/oskeldoc/src/oskeldoc/tags.oskl
+tools/oskelp/src/oskelp/annotations.oskl
 tools/oskelp/src/oskelp/arguments.oskl
+tools/oskelp/src/oskelp/commands.oskl
 tools/oskelp/src/oskelp/files.oskl
 tools/oskelp/src/oskelp/git.oskl
 tools/oskelp/src/oskelp/lockfile.oskl
+tools/oskelp/src/oskelp/main.oskl
 tools/oskelp/src/oskelp/manifest.oskl
 tools/oskelp/src/oskelp/metadata.oskl
 tools/oskelp/src/oskelp/project.oskl
 tools/oskelp/src/oskelp/registry.oskl
 tools/oskelp/src/oskelp/resolve.oskl
+tools/oskelp/src/oskelp/workspace.oskl
 tools/oskelp/tests/arguments.oskl
 tools/oskelp/tests/cache.oskl
 tools/oskelp/tests/checksum.oskl
@@ -603,4 +670,5 @@ tools/oskelp/tests/lockfile.oskl
 tools/oskelp/tests/manifest.oskl
 tools/oskelp/tests/registry.oskl
 tools/oskelp/tests/workspace.oskl
+tools/prepare_ui_deps/src/prepare_ui_deps/main.oskl
 tools/prepare_ui_deps/tests/plan_test.oskl
