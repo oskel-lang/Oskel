@@ -13,15 +13,22 @@ assertEq(wrap("one two three", 7), ["one two", "three"]);
 assertEq(wrap("hello world from oskel", 12), ["hello world", "from oskel"]);
 assertEq(fill("hello world from oskel", 12), "hello world\nfrom oskel");
 assertEq(wrap("one\n\ntwo three", 10), ["one", "", "two three"]);
-assertEq(wrap("supercalifragilistic", 6), ["super", "califr", "agilis", "tic"]);
+// `breakLongWords` cuts at exactly the width, as Python's textwrap does, so the
+// first piece is not one short.
+assertEq(wrap("supercalifragilistic", 6), ["superc", "alifra", "gilist", "ic"]);
 assertEq(wrap("well-known", 5), ["well-", "known"]);
 assertEq(wrap("a  b", 10, {"replaceWhitespace": true, "dropWhitespace": false}), ["a  b"]);
 assertEq(wrap("short", 20, {"initialIndent": "> ", "subsequentIndent": "  "}), ["> short"]);
+// Each indent is charged against the width, so "> " plus "one" is already
+// four of the eight columns and the second word does not fit.
 assertEq(wrap("one two three four", 8,
-              {"initialIndent": "> ", "subsequentIndent": "  "}),
-         ["> one two", "  three", "  four"]);
+{"initialIndent": "> ", "subsequentIndent": "  "}),
+["> one", "  two", "  three", "  four"]);
 assertEq(wrap("a\tb", 12, {"tabsize": 4}), ["a   b"]);
-assertEq(wrap("a\tb", 12, {"expandTabs": false}), ["a\tb"]);
+// Without tab expansion the tab is still whitespace, so `replaceWhitespace`
+// (the default) turns it into one space; only turning both off keeps it.
+assertEq(wrap("a\tb", 12, {"expandTabs": false}), ["a b"]);
+assertEq(wrap("a\tb", 12, {"expandTabs": false, "replaceWhitespace": false}), ["a\tb"]);
 
 assertEq(dedent("    a\n      b"), "a\n  b");
 assertEq(dedent("  a\n\n    b\n"), "a\n\n  b\n");

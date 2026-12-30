@@ -23,7 +23,7 @@
 
 /** Concatenate one or more arrays into a new array. */
 fn chain(first: array, rest: array...): array {
-  var out = first[0: len(first)];
+  let out = first[0: len(first)];
   for xs in rest {
     for item in xs {
       out.push(item);
@@ -34,7 +34,7 @@ fn chain(first: array, rest: array...): array {
 
 /** Concatenate an array of arrays into a new array. */
 fn chainFromIterables(xs: array): array {
-  var out = [];
+  let out = [];
   for items in xs {
     for item in items {
       out.push(item);
@@ -45,7 +45,7 @@ fn chainFromIterables(xs: array): array {
 
 /** Cartesian product of two arrays, in row-major order. */
 fn product(a: array, b: array): array {
-  var out = [];
+  let out = [];
   for x in a {
     for y in b {
       out.push([x, y]);
@@ -58,10 +58,10 @@ fn product(a: array, b: array): array {
 fn productAll(sets: array): array {
   var out = [[]];
   for items in sets {
-    var next = [];
+    let next = [];
     for prefix in out {
       for item in items {
-        var row = prefix[0: len(prefix)];
+        let row = prefix[0: len(prefix)];
         row.push(item);
         next.push(row);
       }
@@ -77,9 +77,9 @@ fn permutations(xs: array, r: int): array {
   if (r < 0 || r > n) {
     return [];
   }
-  var out = [];
-  var chosen = [];
-  var used = [];
+  let out = [];
+  let chosen = [];
+  let used = [];
   var i = 0;
   while (i < n) {
     used.push(false);
@@ -112,8 +112,8 @@ fn combinations(xs: array, r: int): array {
   if (r < 0 || r > n) {
     return [];
   }
-  var out = [];
-  var chosen = [];
+  let out = [];
+  let chosen = [];
   fn _walk(start: int): void {
     if (len(chosen) == r) {
       out.push(chosen[0: r]);
@@ -137,8 +137,8 @@ fn combinationsWithReplacement(xs: array, r: int): array {
   if (r < 0 || (n == 0 && r > 0)) {
     return [];
   }
-  var out = [];
-  var chosen = [];
+  let out = [];
+  let chosen = [];
   fn _walk(start: int): void {
     if (len(chosen) == r) {
       out.push(chosen[0: r]);
@@ -168,7 +168,7 @@ fn accumulate(xs: array, rest: any...): array {
     acc = rest[1];
     hasInit = true;
   }
-  var out = [];
+  let out = [];
   var i = 0;
   if (!hasInit) {
     if (len(xs) == 0) {
@@ -188,7 +188,7 @@ fn accumulate(xs: array, rest: any...): array {
 
 /** Consecutive overlapping pairs of `xs`. */
 fn pairwise(xs: array): array {
-  var out = [];
+  let out = [];
   var i = 1;
   while (i < len(xs)) {
     out.push([xs[i - 1], xs[i]]);
@@ -202,7 +202,7 @@ fn slidingWindow(xs: array, size: int): array {
   if (size <= 0) {
     panic("std.itertools: slidingWindow() size must be positive");
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i + size <= len(xs)) {
     out.push(xs[i: i + size]);
@@ -224,10 +224,10 @@ fn batched(xs: array, size: int, rest: any...): array {
       strict = bool(rest[1]);
     }
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(xs)) {
-    var batch = xs[i: i + size];
+    let batch = xs[i: i + size];
     if (strict && len(batch) < size) {
       panic("std.itertools: batched() incomplete final batch");
     }
@@ -242,7 +242,7 @@ fn batched(xs: array, size: int, rest: any...): array {
 
 /** Keep items of `data` whose matching `selectors` entry is truthy. */
 fn compress(data: array, selectors: array): array {
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(data) && i < len(selectors)) {
     if (_truth(selectors[i])) {
@@ -273,7 +273,7 @@ fn _truth(a: any): bool {
 
 /** Keep items of `xs` for which `pred` is false. */
 fn filterfalse(pred: function, xs: array): array {
-  var out = [];
+  let out = [];
   for item in xs {
     if (!pred(item)) {
       out.push(item);
@@ -302,7 +302,7 @@ fn islice(xs: array, start: int, rest: any...): array {
   if (stop > len(xs)) {
     stop = len(xs);
   }
-  var out = [];
+  let out = [];
   if (step > 0) {
     while (i < stop) {
       out.push(xs[i]);
@@ -319,7 +319,7 @@ fn islice(xs: array, start: int, rest: any...): array {
 
 /** Apply `f` to each element pair/array of `xs`, like `starmap` for 1..3 fields. */
 fn starmap(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for item in xs {
     let n = len(item);
     if (n == 0) {
@@ -339,7 +339,7 @@ fn starmap(xs: array, f: function): array {
 
 /** Repeat `value` exactly `n` times. */
 fn repeat(value: any, n: int): array {
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < n) {
     out.push(value);
@@ -353,7 +353,7 @@ fn cycleN(xs: array, n: int): array {
   if (len(xs) == 0 || n <= 0) {
     return [];
   }
-  var out = [];
+  let out = [];
   while (len(out) < n) {
     for item in xs {
       if (len(out) < n) {
@@ -370,11 +370,11 @@ fn groupby(xs: array, rest: any...): array {
   if (len(rest) > 0) {
     key = rest[0];
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(xs)) {
     let current = key(xs[i]);
-    var group = [];
+    let group = [];
     while (i < len(xs) && key(xs[i]) == current) {
       group.push(xs[i]);
       i = i + 1;

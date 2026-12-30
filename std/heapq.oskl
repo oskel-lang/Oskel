@@ -164,7 +164,7 @@ fn nlargestBy(n: int, xs: array, key: function): array {
     }
     return sorted;
   }
-  var heap = [];
+  let heap = [];
   var i = 0;
   while (i < n) {
     heappushBy(heap, xs[i], (a: any, b: any) => key(a) < key(b));
@@ -177,7 +177,7 @@ fn nlargestBy(n: int, xs: array, key: function): array {
     }
     i = i + 1;
   }
-  var out = [];
+  let out = [];
   while (len(heap) > 0) {
     out.push(heappopBy(heap, (a: any, b: any) => key(a) < key(b)));
   }
@@ -214,7 +214,7 @@ fn nsmallestBy(n: int, xs: array, key: function): array {
   }
   // A max-heap of the n smallest items: the worst candidate sits at heap[0].
   let gt = (a: any, b: any) => key(b) < key(a);
-  var heap = [];
+  let heap = [];
   var i = 0;
   while (i < n) {
     heappushBy(heap, xs[i], gt);
@@ -227,7 +227,7 @@ fn nsmallestBy(n: int, xs: array, key: function): array {
     }
     i = i + 1;
   }
-  var out = [];
+  let out = [];
   while (len(heap) > 0) {
     out.push(heappopBy(heap, gt));
   }
@@ -243,8 +243,8 @@ fn nsmallest(n: int, xs: array): array {
 /** Merge sorted arrays in `iterables` into one sorted array, keeping equal items in input order. */
 fn mergeBy(iterables: array, less: function): array {
   let count = len(iterables);
-  var lengths = [];
-  var positions = [];
+  let lengths = [];
+  let positions = [];
   var total = 0;
   var i = 0;
   while (i < count) {
@@ -254,7 +254,7 @@ fn mergeBy(iterables: array, less: function): array {
     total = total + n;
     i = i + 1;
   }
-  var out = [];
+  let out = [];
   while (len(out) < total) {
     var best = -1;
     var k = 0;

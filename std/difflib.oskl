@@ -33,7 +33,7 @@ fn _longestMatch(a: array, b: array, i1: int, i2: int, j1: int, j2: int): array 
   var bestJ = j1;
   var bestSize = 0;
   // Map from element spelling to the list of positions in b[j1:j2].
-  var index = {};
+  let index = {};
   var j = j1;
   while (j < j2) {
     let key = str(b[j]);
@@ -53,7 +53,7 @@ fn _longestMatch(a: array, b: array, i1: int, i2: int, j1: int, j2: int): array 
         }
         var size = 0;
         while (i + size < i2 && startJ + size < j2 &&
-               a[i + size] == b[startJ + size]) {
+        a[i + size] == b[startJ + size]) {
           size = size + 1;
         }
         if (size > bestSize) {
@@ -70,8 +70,8 @@ fn _longestMatch(a: array, b: array, i1: int, i2: int, j1: int, j2: int): array 
 
 /** Matching blocks of `a` and `b`, as `[i, j, size]` arrays ending with a sentinel. */
 fn matchingBlocks(a: array, b: array): array {
-  var out = [];
-  var stack = [[0, len(a), 0, len(b)]];
+  let out = [];
+  let stack = [[0, len(a), 0, len(b)]];
   while (len(stack) > 0) {
     let range = stack.pop();
     let block = _longestMatch(a, b, range[0], range[1], range[2], range[3]);
@@ -106,7 +106,7 @@ fn quickRatio(a: array, b: array): double {
   if (total == 0) {
     return 1.0;
   }
-  var counts = {};
+  let counts = {};
   for item in a {
     let key = str(item);
     counts[key] = (counts.has(key) ? counts[key] : 0) + 1;
@@ -138,7 +138,7 @@ fn ratio(a: array, b: array): double {
 
 /** Edit opcodes `[tag, i1, i2, j1, j2]` with tags `equal`, `replace`, `delete`, `insert`. */
 fn opCodes(a: array, b: array): array {
-  var out = [];
+  let out = [];
   var i = 0;
   var j = 0;
   for block in matchingBlocks(a, b) {
@@ -176,7 +176,7 @@ fn unifiedDiff(a: array, b: array, rest: any...): array {
     n = int(rest[2]);
   }
   // Expand the edit script into one row per output line: [tag, aIndex, bIndex].
-  var rows = [];
+  let rows = [];
   for code in opCodes(a, b) {
     if (code[0] == "equal") {
       var k = code[1];
@@ -198,7 +198,7 @@ fn unifiedDiff(a: array, b: array, rest: any...): array {
     }
   }
   // Merge the context windows around changed rows into hunks.
-  var windows = [];
+  let windows = [];
   var k = 0;
   while (k < len(rows)) {
     if (rows[k][0] != " ") {
@@ -213,7 +213,7 @@ fn unifiedDiff(a: array, b: array, rest: any...): array {
     }
     k = k + 1;
   }
-  var out = [fromFile, toFile];
+  let out = [fromFile, toFile];
   for win in windows {
     var aStart = -1;
     var aCount = 0;
@@ -242,8 +242,12 @@ fn unifiedDiff(a: array, b: array, rest: any...): array {
     if (bStart == -1) {
       bStart = 0;
     }
-    out.push("@@ -" + str(aStart + 1) + "," + str(aCount) +
-      " +" + str(bStart + 1) + "," + str(bCount) + " @@");
+    // A side with no lines names the line before the hunk (so the start is not
+    // shifted), which is what GNU diff writes: `@@ -0,0 +1,1 @@`.
+    let aLine = aCount == 0 ? aStart : aStart + 1;
+    let bLine = bCount == 0 ? bStart : bStart + 1;
+    out.push("@@ -" + str(aLine) + "," + str(aCount) +
+    " +" + str(bLine) + "," + str(bCount) + " @@");
     r = win[0];
     while (r < win[1]) {
       let line = rows[r];
@@ -270,7 +274,7 @@ fn getCloseMatches(word: string, possibilities: array, rest: any...): array {
   if (len(rest) > 1) {
     cutoff = double(rest[1]);
   }
-  var scored = [];
+  let scored = [];
   for candidate in possibilities {
     let r = ratio(word.split(""), str(candidate).split(""));
     if (r >= cutoff) {
@@ -278,7 +282,7 @@ fn getCloseMatches(word: string, possibilities: array, rest: any...): array {
     }
   }
   scored.sort((x, y) => x[0] > y[0]);
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(scored) && len(out) < n) {
     out.push(scored[i][1]);
