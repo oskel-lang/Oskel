@@ -30,10 +30,10 @@ let records = [{"k": 1}, {"k": 3}, {"k": 5}];
 let key = (x: any) => x["k"];
 assertEq(bisectLeftBy(records, 2, key), 1);
 assertEq(bisectRightBy(records, 3, key), 2);
-insortLeftBy(records, 3, key);
+insortLeftBy(records, {"k": 3}, key);
 assertEq(len(records), 4);
 assertEq(records[1]["k"], 3);
-insortRightBy(records, 4, key);
+insortRightBy(records, {"k": 4}, key);
 assertEq(len(records), 5);
 assertEq(records[4]["k"], 5);
 

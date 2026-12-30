@@ -13,15 +13,18 @@ assertEq(wrap("one two three", 7), ["one two", "three"]);
 assertEq(wrap("hello world from oskel", 12), ["hello world", "from oskel"]);
 assertEq(fill("hello world from oskel", 12), "hello world\nfrom oskel");
 assertEq(wrap("one\n\ntwo three", 10), ["one", "", "two three"]);
-assertEq(wrap("supercalifragilistic", 6), ["super", "califr", "agilis", "tic"]);
+assertEq(wrap("supercalifragilistic", 6), ["superc", "alifra", "gilist", "ic"]);
 assertEq(wrap("well-known", 5), ["well-", "known"]);
 assertEq(wrap("a  b", 10, {"replaceWhitespace": true, "dropWhitespace": false}), ["a  b"]);
 assertEq(wrap("short", 20, {"initialIndent": "> ", "subsequentIndent": "  "}), ["> short"]);
 assertEq(wrap("one two three four", 8,
               {"initialIndent": "> ", "subsequentIndent": "  "}),
-         ["> one two", "  three", "  four"]);
+         ["> one", "  two", "  three", "  four"]);
 assertEq(wrap("a\tb", 12, {"tabsize": 4}), ["a   b"]);
-assertEq(wrap("a\tb", 12, {"expandTabs": false}), ["a\tb"]);
+// `expandTabs: false` keeps the tab out of the expansion but the default
+// `replaceWhitespace` still turns it into one space, as Python does.
+assertEq(wrap("a\tb", 12, {"expandTabs": false}), ["a b"]);
+assertEq(wrap("a\tb", 12, {"expandTabs": false, "replaceWhitespace": false}), ["a\tb"]);
 
 assertEq(dedent("    a\n      b"), "a\n  b");
 assertEq(dedent("  a\n\n    b\n"), "a\n\n  b\n");

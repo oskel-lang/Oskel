@@ -106,12 +106,16 @@ fn insort(xs: array, x: any): void {
   insortRight(xs, x);
 }
 
-/** `insortLeft` with `key` applied to each element of `xs`; `x` is already a key value. */
+/**
+ * `insortLeft` with `key` applied to each element of `xs`. `x` is an item, and
+ * the position is the one `key(x)` earns: the array stays ordered by the key,
+ * so `insortRightBy(xs, item, key)` never has to build a key-only value.
+ */
 fn insortLeftBy(xs: array, x: any, key: function): void {
-  xs.insert(bisectLeftBy(xs, x, key), x);
+  xs.insert(bisectLeftBy(xs, key(x), key), x);
 }
 
-/** `insortRight` with `key` applied to each element of `xs`; `x` is already a key value. */
+/** `insortRight` with `key` applied to each element of `xs`; `x` is an item. */
 fn insortRightBy(xs: array, x: any, key: function): void {
-  xs.insert(bisectRightBy(xs, x, key), x);
+  xs.insert(bisectRightBy(xs, key(x), key), x);
 }
