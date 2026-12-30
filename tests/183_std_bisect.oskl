@@ -30,11 +30,16 @@ let records = [{"k": 1}, {"k": 3}, {"k": 5}];
 let key = (x: any) => x["k"];
 assertEq(bisectLeftBy(records, 2, key), 1);
 assertEq(bisectRightBy(records, 3, key), 2);
+// `insort*By` inserts the element and orders it by `key`, so the array keeps
+// its shape: what lands is the record, never the bare key.
 insortLeftBy(records, {"k": 3}, key);
 assertEq(len(records), 4);
+assertEq(type(records[1]), "map");
 assertEq(records[1]["k"], 3);
 insortRightBy(records, {"k": 4}, key);
 assertEq(len(records), 5);
+assertEq(type(records[3]), "map");
+assertEq(records[3]["k"], 4);
 assertEq(records[4]["k"], 5);
 
 assertEq(bs.bisectLeft(xs, 4), 5);

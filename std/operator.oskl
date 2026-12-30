@@ -76,16 +76,12 @@ fn floordiv(a: int, b: int): int {
   }
   return q;
 }
-/**
- * Python-style modulo: `a % b`, with the result carrying the sign of `b`
- * (`mod(-7, 2)` is `1`, not the truncated `-1` the `%` operator answers).
- */
+/** Python-style `a % b`: the result takes the sign of `b`, so `mod(-7, 2)` is `1`. */
 fn mod(a: any, b: any): any {
-  let r = a % b;
-  if (type(a) == "int" && type(b) == "int" && r != 0 && (r < 0) != (b < 0)) {
-    return r + b;
+  if (type(a) == "int" && type(b) == "int") {
+    return a - floordiv(a, b) * b;
   }
-  return r;
+  return a % b;
 }
 /** `a ** b`. */
 fn pow(a: any, b: any): any { return a ** b; }

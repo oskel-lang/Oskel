@@ -85,8 +85,7 @@ Python-style floor division: `a // b`, rounding toward negative infinity.
 
 ### `mod(a: any, b: any): any`
 
-Python-style modulo: `a % b`, with the result carrying the sign of `b`
-(`mod(-7, 2)` is `1`, not the truncated `-1` the `%` operator answers).
+Python-style `a % b`: the result takes the sign of `b`, so `mod(-7, 2)` is `1`.
 
 ### `pow(a: any, b: any): any`
 

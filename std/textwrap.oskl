@@ -137,9 +137,8 @@ fn wrap(text: string, width: int, rest: any...): array {
       var pending = "";
       for part in parts {
         if (part == " ") {
-          // A whitespace run is kept verbatim inside a line, so a tab expanded
-          // to four spaces stays four spaces; `dropWhitespace` decides only
-          // whether the run survives at a line's edges.
+          // `dropWhitespace` trims the ends of a line; it never collapses the
+          // spaces inside one, so "a   b" keeps its three.
           pending = pending + " ";
           continue;
         }
@@ -149,7 +148,7 @@ fn wrap(text: string, width: int, rest: any...): array {
         width - len(line) - len(pending);
         if (breakLongWords && len(part) > avail) {
           if (line != "") {
-            lines.push(line);
+            lines.push(dropWhitespace ? line.trimEnd() : line);
             line = "";
             pending = "";
           }
@@ -167,7 +166,7 @@ fn wrap(text: string, width: int, rest: any...): array {
             line = line + pending + word;
             pending = "";
           } else {
-            lines.push(line);
+            lines.push(dropWhitespace ? line.trimEnd() : line);
             indent = subsequentIndent;
             line = indent + word;
             pending = "";
@@ -175,7 +174,7 @@ fn wrap(text: string, width: int, rest: any...): array {
         }
       }
       if (line != "") {
-        lines.push(line);
+        lines.push(dropWhitespace ? line.trimEnd() : line);
       }
     }
     p = p + 1;

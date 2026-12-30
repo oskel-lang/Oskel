@@ -635,6 +635,23 @@ what is not true rather than reporting it as a caveat:
   into a leaf that follows the C ABI instead is what made every string-building
   program crash the moment the first growth ran; if a helper needs to follow
   System V across an allocation, it must save its own state first.
+- **The sweep hands an empty chunk back, and two rules keep it from crashing.**
+  A chunk that is not the one the allocator is filling and survives with no
+  live block is unlinked and released through the `arenaFree` runtime handle
+  (`munmap` freestanding Linux, `free` in the hosted prelude — the block is a
+  `malloc` block, so `munmap` there would bypass the allocator —,
+  a stub answering 0 on Windows, whose own PE linker does not import
+  `VirtualFree` yet, and on bare metal); a
+  target that refuses keeps the chunk and sweeps it exactly as before. The
+  unlink follows the successful free, never precedes it: unlinking first lost
+  the chunk from the list when the free was refused. And the sweep cannot read
+  the current chunk out of `r14` — every register is a root and `scan_block`
+  reuses `r14` as its scan bound, so it holds the last scanned block's end;
+  the collector records the chunk in `kGcCurrentChunk` at its entry instead.
+  Never enqueue an unmapped chunk's blocks: a free list pointing into pages
+  nobody maps is the failure the ordering exists to prevent. The fixture is
+  `tests/native_build_arena_chunk_unmap.oskl` plus its `_limit` twin (15 MiB
+  `ulimit -v`).
 - A runtime error in a compiled binary names the source position
   (`oskel: FILE:LINE:COL: <message>`), quotes the failing line with the VM's
   caret, and prints the same bounded `stack trace:`, so a failure is locatable

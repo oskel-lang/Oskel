@@ -10,6 +10,19 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.jwt`: JSON Web Tokens over HMAC (`HS256`, `HS384`, `HS512`).**
+  `sign` writes the compact token and `tryVerify`/`verify` check it. The three
+  decisions that make an HMAC JWT safe are the module's, not the caller's: the
+  verifier is told the algorithm and the token never chooses it (an `alg`
+  mismatch and `alg: none` are refused by name, which is the algorithm-confusion
+  attack closed by construction), the tag is compared in time independent of the
+  match, and `exp`/`nbf`/`iat`/`iss`/`aud` are validated with a leeway so a
+  handler cannot forget one. Segments must be canonical base64url, and nothing
+  is decoded without verification. `sign` reproduces the reference
+  implementation's tokens byte for byte (PyJWT mints the fixtures'), and the
+  module is plain Oskel: VM, both AOT emitters, WebAssembly and arm64 under qemu
+  agree. `std.hash` gained `hmacSha384`/`hmacSha384Hex` for `HS384`, over the
+  same 128-byte block as HMAC-SHA512.
 - **`std.hash`: SHA-512, SHA-384 and HMAC-SHA512.** The 64-bit half of the
   module, over 80 rounds of 64-bit words, sharing one compression function
   between SHA-512 and SHA-384 (a different initial value and a 48-byte answer).

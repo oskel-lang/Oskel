@@ -36,6 +36,16 @@ struct RuntimeHandles {
    */
   CodeGen::Label arenaGrow;  // long oskel_arena_grow(long size)
   /**
+   * `long oskel_arena_free(void* base, long length)`: unmap a whole chunk the
+   * collector proved empty, answering 1 when the pages are gone and 0 when the
+   * target cannot give memory back. The sweep unlinks a chunk only on a 1, so a
+   * prelude with no free path (Windows, bare metal) binds a stub and keeps the
+   * chunk mapped: the collector stays correct, it just cannot return the
+   * address space. It is what keeps a long-growing container from paying for
+   * every chunk it ever outgrew (BACKLOG §9 item 12).
+   */
+  CodeGen::Label arenaFree;  // long oskel_arena_free(void* base, long length)
+  /**
    * `long oskel_time(void)`: whole seconds since the Unix epoch, UTC. It is the
    * wall clock the `time()` builtin reads, and the anchor `std.datetime` builds
    * civil dates on. Each prelude reaches it differently -- a raw syscall on

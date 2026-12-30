@@ -884,6 +884,13 @@ void emitBareMetalRuntime(CodeGen& code, const RuntimeHandles& handles) {
   code.xorReg(X64Reg::Rax, X64Reg::Rax);
   code.retInsn();
 
+  // --- long oskel_arena_free(void* base, long length) ---
+  // The arena is the `.bss` segment, which the boot loader owns: there is
+  // nothing to give back, and the collector keeps the chunk in its list.
+  code.bind(handles.arenaFree);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.retInsn();
+
   // --- long oskel_read(char* buf, long len) ---
   // The input counterpart to `oskel_write`: it fills `buf` with one line and
   // returns the byte count, consuming the terminating newline. The bytes come

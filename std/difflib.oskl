@@ -242,12 +242,12 @@ fn unifiedDiff(a: array, b: array, rest: any...): array {
     if (bStart == -1) {
       bStart = 0;
     }
-    // An empty range is named by the line before it, while a non-empty one is
-    // 1-based: that is why `unified_diff([], ["a\n"], n=0)` opens at `-0,0`.
-    let aBegin = aCount == 0 ? aStart : aStart + 1;
-    let bBegin = bCount == 0 ? bStart : bStart + 1;
-    out.push("@@ -" + str(aBegin) + "," + str(aCount) +
-    " +" + str(bBegin) + "," + str(bCount) + " @@");
+    // A side with no lines names the line before the hunk (so the start is not
+    // shifted), which is what GNU diff writes: `@@ -0,0 +1,1 @@`.
+    let aLine = aCount == 0 ? aStart : aStart + 1;
+    let bLine = bCount == 0 ? bStart : bStart + 1;
+    out.push("@@ -" + str(aLine) + "," + str(aCount) +
+    " +" + str(bLine) + "," + str(bCount) + " @@");
     r = win[0];
     while (r < win[1]) {
       let line = rows[r];

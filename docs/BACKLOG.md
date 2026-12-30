@@ -29,7 +29,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 8 | 1 | 59 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
-| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 5 | 5 | 2 | 10 |
+| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 6 | 3 | 10 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 0 | 2 | 6 | 2 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
-| | **Total** | **0** | **10** | **32** | **15** | **236** | **57** |
+| | **Total** | **0** | **10** | **31** | **16** | **237** | **57** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2047,11 +2047,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 11. **[P2]** A specialized `int` array: a block of 4- or 8-byte elements plus a
     kind word in the header, instead of 16-byte `AotValue` slots. It is the one
     memory item the 16-byte value model leaves on the table, and the numbers
-    say where: after PHASE 14.19 the `arrays` row peaks at 7.1 MiB against C's
-    3.0, and 4.19 MiB of that is the 262 144-slot block (capacity × 16). An
-    `int64` block takes it to 2.1 MiB and an `int32` one to 1.05, which is C's
-    number, and it is the only lever that reaches it once item 12 has taken the
-    chunk waste out. 8-bit elements are rejected: promotion has to be monotone (a
+    say where: after PHASE 14.19 and item 12 the `arrays` row peaks at 6.2 MiB
+    against C's 3.0, and 4.19 MiB of that is the 262 144-slot block (capacity ×
+    16). An `int64` block takes it to 2.1 MiB and an `int32` one to 1.05, which
+    is C's number, and it is the only lever that reaches it now that the chunk
+    waste is gone. 8-bit elements are rejected: promotion has to be monotone (a
     representation that flips back and forth on a counter crossing 127 costs
     more than it saves), so an array that ever held a large value would stay
     generic and pay the branch for nothing. What it costs is a second
@@ -2067,23 +2067,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     a fixture that asserts both representations and the promotion on write,
     `tests/native_build_array_growth.oskl` extended rather than replaced.
 
-12. **[P2]** An abandoned chunk is never unmapped, and it is what a growing
-    container's peak is made of. `oskel_arena_grow` leaves the previous chunk
-    behind (`mmap` a fresh one) and the sweep can only hand its blocks back
-    through the free lists, so a program whose peak comes from a few large
-    blocks pays for every chunk it ever grew: the `arrays` row (200 000 `push`
-    of an `int`) peaks at 7.1 MiB against 4.2 MiB of live slots, and 14.2
-    against 8.4 at 400 000, because the chunk each doubling left behind stays
-    mapped. Reserving virtual headroom so a doubling block could stay in its
-    chunk was measured (6.1 and 9.3 MiB) and rejected: untouched pages cost no
-    resident memory, but they count against an address-space limit, and
-    `oskel.build_binary_arena_release_limit` — an image under `ulimit -v` —
-    failed with "out of memory", with no way to give the reservation back once
-    mapped. The fix is for the sweep to count live blocks per chunk and
-    `munmap` (or `VirtualFree`) a chunk that has none, which means unlinking it
-    from the footer list and never enqueuing its blocks — a bookkeeping change
-    in `emitGcCollect`, not a new allocator. With it the headroom becomes
-    affordable, and the two together are what closes the gap to C.
+13. **[P3]** Reclaiming an arena chunk on Windows. The sweep hands an empty
+    chunk back through the `arenaFree` handle on Linux (both modes); the two
+    Windows preludes bind a stub that answers 0, because `VirtualFree` is not
+    in the own PE linker's import table, so a Windows image keeps every chunk
+    it ever outgrew -- correct, just not reclaimed. What unblocks it is one
+    entry in the freestanding pe linker's static import list and one in
+    `dllForImport` for the hosted path (`kernel32!VirtualFree`, which the
+    callback thunk's own imports already live beside), then binding
+    `handles.arenaFree` to `VirtualFree(base, 0, MEM_RELEASE)`. Untested on a
+    Windows host, which is why it is not done blind: `oskel.build_binary_arena_chunk_unmap`
+    is the fixture to register there, and Wine is the signal before CI is the
+    gate.
 
 ---
 
