@@ -52,7 +52,7 @@ fn _expandTabs(text: string, tabsize: int): string {
 
 /** Split a paragraph into words and one-character whitespace runs. */
 fn _words(text: string, replaceWhitespace: bool): array {
-  var out = [];
+  let out = [];
   var current = "";
   for c in text {
     if (c == " " || c == "\t" || c == "\n" || c == "\r") {
@@ -76,7 +76,7 @@ fn _splitLong(word: string, limit: int, breakOnHyphens: bool): array {
   if (limit < 1) {
     return [word];
   }
-  var out = [];
+  let out = [];
   var rest = word;
   while (len(rest) > limit) {
     var cut = limit;
@@ -122,7 +122,7 @@ fn wrap(text: string, width: int, rest: any...): array {
 
   let source = expandTabs ? _expandTabs(text, tabsize) : text;
   let paragraphs = source.split("\n");
-  var lines = [];
+  let lines = [];
   var started = false;
   var p = 0;
   while (p < len(paragraphs)) {
@@ -137,18 +137,18 @@ fn wrap(text: string, width: int, rest: any...): array {
       var pending = "";
       for part in parts {
         if (part == " ") {
-          if (line != "") {
-            pending = dropWhitespace ? " " : pending + " ";
-          }
+          // `dropWhitespace` trims the ends of a line; it never collapses the
+          // spaces inside one, so "a   b" keeps its three.
+          pending = pending + " ";
           continue;
         }
         var words = [part];
         let avail = line == "" ?
-          width - len(started ? subsequentIndent : initialIndent) :
-          width - len(line) - len(pending);
+        width - len(started ? subsequentIndent : initialIndent) :
+        width - len(line) - len(pending);
         if (breakLongWords && len(part) > avail) {
           if (line != "") {
-            lines.push(line);
+            lines.push(dropWhitespace ? line.trimEnd() : line);
             line = "";
             pending = "";
           }
@@ -166,7 +166,7 @@ fn wrap(text: string, width: int, rest: any...): array {
             line = line + pending + word;
             pending = "";
           } else {
-            lines.push(line);
+            lines.push(dropWhitespace ? line.trimEnd() : line);
             indent = subsequentIndent;
             line = indent + word;
             pending = "";
@@ -174,7 +174,7 @@ fn wrap(text: string, width: int, rest: any...): array {
         }
       }
       if (line != "") {
-        lines.push(line);
+        lines.push(dropWhitespace ? line.trimEnd() : line);
       }
     }
     p = p + 1;
@@ -201,7 +201,7 @@ fn dedent(text: string): string {
   let lines = text.split("\n");
   var margin = -1;
   for line in lines {
-    var stripped = line.trim();
+    let stripped = line.trim();
     if (stripped != "") {
       var prefix = 0;
       for c in line {
@@ -219,7 +219,7 @@ fn dedent(text: string): string {
   if (margin <= 0) {
     return text;
   }
-  var out = [];
+  let out = [];
   for line in lines {
     if (line.trim() == "") {
       out.push("");
@@ -236,7 +236,7 @@ fn indent(text: string, prefix: string, rest: any...): string {
   if (len(rest) > 0) {
     predicate = rest[0];
   }
-  var out = [];
+  let out = [];
   for line in text.split("\n") {
     out.push(predicate(line) ? prefix + line : line);
   }

@@ -148,7 +148,7 @@ fn pipeAll(fns: array): function {
  * Answers a closure that computes `f` once per distinct key.
  */
 fn memoize(f: function): function {
-  var cache = {};
+  let cache = {};
   return (x: any) => {
     let key = str(x);
     if (cache.has(key)) {
@@ -166,8 +166,8 @@ fn memoize(f: function): function {
  * cache exceeds `maxsize` entries. Keys are `str(arg)`.
  */
 fn lruCache(f: function, maxsize: int): function {
-  var cache = {};
-  var order = [];
+  let cache = {};
+  let order = [];
   return (x: any) => {
     let key = str(x);
     if (cache.has(key)) {
