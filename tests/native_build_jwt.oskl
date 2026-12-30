@@ -2,7 +2,7 @@
 // (PyJWT) mints must verify here and `sign` must reproduce them byte for byte,
 // because the HMAC algorithms serialize the header and the claims the same way.
 // `tryVerify` is total, so every failure shape belongs here too; the raising
-// `verify` lives in `183_std_jwt.oskl`, where a panic can be caught.
+// `verify` lives in `192_std_jwt.oskl`, where a panic can be caught.
 import std.jwt as jwt;
 import std.json as json;
 

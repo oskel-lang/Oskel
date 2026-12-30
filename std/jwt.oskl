@@ -23,7 +23,7 @@
  * function is how a service ends up trusting a forged token.
  *
  * The module opens no socket and needs no host, so the VM, `oskel build` and
- * WebAssembly agree: `tests/1xx_std_jwt.oskl` is the VM fixture and
+ * WebAssembly agree: `tests/192_std_jwt.oskl` is the VM fixture and
  * `tests/native_build_jwt.oskl` the three-engine parity fixture.
  *
  * @since 0.10.0

@@ -1,5 +1,6 @@
 # Documentation
 
+- [std.bisect](std.bisect.md) — Standard library: binary search and insertion on sorted arrays.
 - [std.bytes](std.bytes.md) — Standard library: bytes and binary codecs.
 - [std.cli](std.cli.md) — Standard library: command-line argument parsing.
 - [std.clib](std.clib.md) — Standard library: the C error surface.
@@ -60,6 +61,7 @@
 - [std.collections.contracts](std.collections.contracts.md) — Compile-time contracts for comparator-ordered collections.
 - [std.collections.key](std.collections.key.md) — Internal key codec for the `std.collections` classes.
 - [std.compress](std.compress.md) — Standard library: DEFLATE, zlib and gzip.
+- [std.copy](std.copy.md) — Standard library: shallow and deep copies.
 - [std.crypto](std.crypto.md) — Standard library: cryptographically secure random values.
 - [std.crypto.aes](std.crypto.aes.md) — Standard library: AES-256-GCM authenticated encryption (FIPS 197 for the block cipher, NIST SP 800-38D for the mode).
 - [std.csv](std.csv.md) — Standard library: CSV (RFC 4180) parsing and serialization.
@@ -72,6 +74,7 @@
 - [std.datetime](std.datetime.md) — Standard library: dates and time.
 - [std.decimal](std.decimal.md) — Arbitrary-precision decimal arithmetic.
 - [std.decimal.BigDecimal](std.decimal.BigDecimal.md) — Standard library: arbitrary-precision decimal arithmetic.
+- [std.difflib](std.difflib.md) — Standard library: sequence comparison and unified diffs.
 - [std.encoding](std.encoding.md) — Standard library: text encodings.
 - [std.event](std.event.md) — Standard library: events (a publish/subscribe emitter).
 - [std.ffi](std.ffi.md) — Standard library: the dynamic FFI surface.
@@ -79,8 +82,10 @@
 - [std.fs](std.fs.md) — Standard library: streaming files.
 - [std.fs.File](std.fs.File.md) — `std.fs.File` is a class module: one file, one public class.
 - [std.fs.dir](std.fs.dir.md) — Standard library: directories and file metadata.
+- [std.functools](std.functools.md) — Standard library: functional tools for callables and iterables.
 - [std.glob](std.glob.md) — Standard library: glob patterns.
 - [std.hash](std.hash.md) — Standard library: hashes and message authentication.
+- [std.heapq](std.heapq.md) — Standard library: heap queue (priority queue) algorithms.
 - [std.http](std.http.md) — HTTP/1.1 messages.
 - [std.http.CookieJar](std.http.CookieJar.md) — `std.http.CookieJar` is a class module: one file, one public class.
 - [std.http.Request](std.http.Request.md) — `std.http.Request` is a class module: one file, one public class.
@@ -118,13 +123,16 @@
 - [std.io.text](std.io.text.md) — Shared text primitives for `std.io`.
 - [std.io.writer](std.io.writer.md) — Namespace module for the writer half of `std.io`.
 - [std.iter](std.iter.md) — Standard library: lazy iterators.
+- [std.itertools](std.itertools.md) — Standard library: iterator-building blocks over arrays.
 - [std.json](std.json.md) — Standard library: JSON.
 - [std.jwt](std.jwt.md) — JSON Web Tokens (RFC 7519) over the HMAC algorithms of std.hash: `HS256`, `HS384` and `HS512`.
+- [std.lang.String](std.lang.String.md)
 - [std.log](std.log.md) — Standard library: leveled logging.
 - [std.log.file](std.log.file.md) — Standard library: file appenders for `std.log`.
 - [std.math](std.math.md) — Standard library: math.
 - [std.mem](std.mem.md) — Standard library: safe memory buffers over the FFI handle.
 - [std.net](std.net.md) — Standard library: network addresses and host/port text.
+- [std.operator](std.operator.md) — Standard library: functional operators.
 - [std.os](std.os.md) — Standard library: process and host operating system.
 - [std.os.process](std.os.process.md) — Standard library: child processes and the environment.
 - [std.path](std.path.md) — Standard library: filesystem paths.
@@ -132,6 +140,7 @@
 - [std.regex](std.regex.md) — Standard library: regular expressions.
 - [std.security](std.security.md) — Standard library: secure values -- password hashes, key derivation, salts, tokens and constant-time verification.
 - [std.semver](std.semver.md) — Standard library: semantic versions (SemVer 2.0.0) and ranges.
+- [std.shlex](std.shlex.md) — Standard library: shell-like lexical splitting and quoting.
 - [std.sql](std.sql.md) — Standard library: SQL text.
 - [std.sqlite](std.sqlite.md) — Standard library: SQLite3.
 - [std.stats](std.stats.md) — Standard library: descriptive statistics.
@@ -141,6 +150,7 @@
 - [std.template](std.template.md) — Standard library: text templates.
 - [std.terminal](std.terminal.md) — Standard library: ANSI terminal styling.
 - [std.test](std.test.md) — Standard library: a small test framework.
+- [std.textwrap](std.textwrap.md) — Standard library: wrapping and indenting blocks of text.
 - [std.thread](std.thread.md) — Standard library: OS threads, mutexes and channels (PHASE 15.1).
 - [std.time](std.time.md) — Standard library: durations and clocks.
 - [std.toml](std.toml.md) — Standard library: TOML, the format `oskel.toml` and `oskel.lock` are written in.
