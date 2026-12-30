@@ -1,0 +1,41 @@
+// std.bisect: binary search and insertion points on sorted arrays.
+//
+// The module is pure Oskel over array indexing and comparisons, so every
+// expected value here must hold on the VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_bisect.oskl`).
+
+import std.bisect;
+import std.bisect.*;
+import std.bisect as bs;
+import { bisectLeft, bisectRight, insortLeft, insortRight } from std.bisect;
+
+var xs = [1, 3, 3, 5];
+assertEq(bisectLeft(xs, 3), 1);
+assertEq(bisectRight(xs, 3), 3);
+assertEq(bisect(xs, 3), 3);
+assertEq(bisectLeft(xs, 4), 3);
+assertEq(bisectRight(xs, 0), 0);
+assertEq(bisectLeft(xs, 6), 4);
+assertEq(bisectRight([], 1), 0);
+assertEq(bisectLeft([], 1), 0);
+
+insortLeft(xs, 3);
+assertEq(xs, [1, 3, 3, 3, 5]);
+insortRight(xs, 4);
+assertEq(xs, [1, 3, 3, 3, 4, 5]);
+insort(xs, 0);
+assertEq(xs, [0, 1, 3, 3, 3, 4, 5]);
+
+let records = [{"k": 1}, {"k": 3}, {"k": 5}];
+let key = (x: any) => x["k"];
+assertEq(bisectLeftBy(records, 2, key), 1);
+assertEq(bisectRightBy(records, 3, key), 2);
+insortLeftBy(records, 3, key);
+assertEq(len(records), 4);
+assertEq(records[1]["k"], 3);
+insortRightBy(records, 4, key);
+assertEq(len(records), 5);
+assertEq(records[4]["k"], 5);
+
+assertEq(bs.bisectLeft(xs, 4), 5);
+assertEq(std.bisect.bisectRight(xs, 4), 6);

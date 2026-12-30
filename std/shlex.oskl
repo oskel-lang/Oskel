@@ -1,0 +1,135 @@
+/**
+ * Standard library: shell-like lexical splitting and quoting.
+ *
+ * Imported as `import std.shlex;` (qualified: `std.shlex.split`),
+ * `import std.shlex.*;` (unqualified: `split`), `import std.shlex as sh;`
+ * or `import { split, quote, join } from std.shlex;`.
+ *
+ *   import std.shlex as sh;
+ *   sh.split("cp 'my file.txt' \"out dir\"")  // ["cp", "my file.txt", "out dir"]
+ *   sh.quote("it's fine")                    // "'it'\\''s fine'"
+ *   sh.join(["a b", "c"])                    // "'a b' c"
+ *
+ * `split(text, comments?, posix?)` understands whitespace, single and double
+ * quotes, backslash escapes and optional `#` comments to end of line (when
+ * `comments` is true). Unmatched quotes raise a panic naming the problem.
+ * `quote` uses POSIX single-quote escaping, `quoteIfNeeded` quotes only when
+ * the word contains a shell metacharacter and `join` quotes and joins a word
+ * array with a single space.
+ *
+ * The module is pure Oskel over string indexing, `len`, arrays and `replace`,
+ * so the VM, the AOT binary and WebAssembly agree by construction.
+ */
+
+fn _isWordChar(c: string): bool {
+  let n = len(c);
+  if (n != 1) {
+    return false;
+  }
+  let b = ord(c);
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
+    c == "_" || c == "@" || c == "%" || c == "+" || c == "=" || c == ":" ||
+    c == "," || c == "." || c == "/" || c == "-";
+}
+
+fn _isSpace(c: string): bool {
+  return c == " " || c == "\t" || c == "\n" || c == "\r";
+}
+
+/**
+ * Split `text` into shell words, honouring quotes and backslash escapes.
+ * When `comments` is true a `#` at the start of a word begins a comment that
+ * runs to the next newline. Returns an array of words.
+ */
+fn split(text: string, rest: any...): array {
+  var comments = false;
+  if (len(rest) > 0) {
+    comments = bool(rest[0]);
+  }
+  var out = [];
+  var current = "";
+  var inWord = false;
+  var quote: string = "";
+  var i = 0;
+  let n = len(text);
+  while (i < n) {
+    let c = text[i];
+    if (quote != "") {
+      if (c == quote) {
+        quote = "";
+      } else if (quote == "\"" && c == "\\" && i + 1 < n) {
+        i = i + 1;
+        current = current + text[i];
+      } else {
+        current = current + c;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (comments && c == "#" && !inWord) {
+      while (i < n && text[i] != "\n") {
+        i = i + 1;
+      }
+      continue;
+    }
+    if (_isSpace(c)) {
+      if (inWord) {
+        out.push(current);
+        current = "";
+        inWord = false;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (c == "'" || c == "\"") {
+      quote = c;
+      inWord = true;
+      i = i + 1;
+      continue;
+    }
+    if (c == "\\" && i + 1 < n) {
+      i = i + 1;
+      current = current + text[i];
+      inWord = true;
+      i = i + 1;
+      continue;
+    }
+    current = current + c;
+    inWord = true;
+    i = i + 1;
+  }
+  if (quote != "") {
+    panic("std.shlex: no closing " + quote + " quote");
+  }
+  if (inWord) {
+    out.push(current);
+  }
+  return out;
+}
+
+/** Quote `s` for POSIX shells; safe words stay bare, others use single quotes. */
+fn quote(s: string): string {
+  if (s == "") {
+    return "''";
+  }
+  for c in s {
+    if (!_isWordChar(c)) {
+      return "'" + s.replace("'", "'\\''") + "'";
+    }
+  }
+  return s;
+}
+
+/** Alias of `quote`: quoting is already conditional on shell-safe characters. */
+fn quoteIfNeeded(s: string): string {
+  return quote(s);
+}
+
+/** Quote every word with `quoteIfNeeded` and join them with a space. */
+fn join(words: array): string {
+  var out = [];
+  for word in words {
+    out.push(quoteIfNeeded(str(word)));
+  }
+  return out.join(" ");
+}

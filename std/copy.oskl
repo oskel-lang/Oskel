@@ -1,0 +1,87 @@
+/**
+ * Standard library: shallow and deep copies.
+ *
+ * Imported as `import std.copy;` (qualified: `std.copy.deepcopy`),
+ * `import std.copy.*;` (unqualified: `deepcopy`), `import std.copy as cp;`
+ * or `import { copy, deepcopy } from std.copy;`.
+ *
+ *   let inner = [1, 2];
+ *   let data = { items: inner };
+ *   let shallow = copy(data);
+ *   shallow["items"].push(3);  // inner is [1, 2, 3]
+ *   let deep = deepcopy(data);
+ *   deep["items"].push(4);     // inner is unchanged
+ *
+ * `copy` clones one level of arrays and maps; scalars, functions and errors
+ * are immutable and returned as-is. `deepcopy` walks arrays and maps
+ * recursively and handles self-referential containers by remembering the
+ * ancestors on the current recursion path.
+ *
+ * Two deliberate adaptations to Oskel's value model:
+ *   - A class instance copied here becomes a plain map (the same result as
+ *     `map.clone()` on every engine): Oskel has no reflection to rebuild a
+ *     class header from user code.
+ *   - Oskel has no object-identity primitive, so cycle detection compares an
+ *     ancestor with `==` (structural equality). Sibling containers that happen
+ *     to be structurally equal are therefore copied independently rather than
+ *     sharing one alias; a true cycle or an ancestor reference is preserved.
+ *
+ * The module is pure Oskel over `type`, arrays, maps and `defer`, so VM, AOT
+ * and WebAssembly agree by construction.
+ */
+
+fn _shallow(value: any): any {
+  let kind = type(value);
+  if (kind == "array") {
+    return value[0: len(value)];
+  }
+  if (kind == "map") {
+    return value.clone();
+  }
+  if (kind == "error") {
+    return error(value.message, value.code);
+  }
+  return value;
+}
+
+/** A shallow copy of `value`; arrays and maps are new, their contents are shared. */
+fn copy(value: any): any {
+  return _shallow(value);
+}
+
+fn _deep(value: any, ancestors: array): any {
+  let kind = type(value);
+  if (kind != "array" && kind != "map") {
+    return _shallow(value);
+  }
+  // Cycle check: an ancestor currently on the recursion path is returned as
+  // its already-built copy. Comparing only ancestors (not all prior copies)
+  // keeps two structurally equal siblings independent.
+  for pair in ancestors {
+    if (pair[0] == value) {
+      return pair[1];
+    }
+  }
+  var out: any = nil;
+  if (kind == "array") {
+    out = [];
+    ancestors.push([value, out]);
+    defer { ancestors.pop(); }
+    for item in value {
+      out.push(_deep(item, ancestors));
+    }
+    return out;
+  }
+  out = {};
+  ancestors.push([value, out]);
+  defer { ancestors.pop(); }
+  for entry in value.entries() {
+    out[entry[0]] = _deep(entry[1], ancestors);
+  }
+  return out;
+}
+
+/** A recursive copy of `value`, preserving cycles inside arrays and maps. */
+fn deepcopy(value: any): any {
+  return _deep(value, []);
+}

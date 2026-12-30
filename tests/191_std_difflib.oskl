@@ -1,0 +1,37 @@
+// std.difflib: sequence comparison, similarity ratios and unified diffs.
+//
+// The module is pure Oskel over arrays, maps and `str`, so every expected value
+// here must hold on the VM, under `oskel build` and on WebAssembly (see
+// `tests/native_build_difflib.oskl`).
+
+import std.difflib;
+import std.difflib.*;
+import std.difflib as dl;
+import { ratio, opCodes, unifiedDiff } from std.difflib;
+
+assertEq(matchingBlocks("abcd".split(""), "abxd".split("")),
+         [[0, 0, 2], [3, 3, 1], [4, 4, 0]]);
+assertEq(matchingBlocks([], []), [[0, 0, 0]]);
+assertEq(ratio([], []), 1.0);
+assertEq(ratio("abcd".split(""), "abxd".split("")), 0.75);
+assertEq(realQuickRatio([1, 2], [1, 2, 3, 4]), 2.0 / 3.0);
+assertEq(quickRatio([1, 2], [2, 3]), 0.5);
+
+assertEq(opCodes([1, 2, 3], [1, 4, 3]),
+         [["equal", 0, 1, 0, 1], ["replace", 1, 2, 1, 2], ["equal", 2, 3, 2, 3]]);
+assertEq(opCodes([1, 2], []), [["delete", 0, 2, 0, 0]]);
+assertEq(opCodes([], [1, 2]), [["insert", 0, 0, 0, 2]]);
+
+let before = ["a\n", "b\n", "c\n", "d\n"];
+let after = ["a\n", "x\n", "c\n", "d\n"];
+assertEq(unifiedDiff(before, after, "old", "new", 1),
+         ["--- old", "+++ new", "@@ -1,4 +1,4 @@", " a\n", "-b\n", "+x\n", " c\n", " d\n"]);
+assertEq(unifiedDiff(["a\n"], ["a\n"], "old", "new", 1), ["--- old", "+++ new"]);
+assertEq(unifiedDiff([], ["a\n"], "old", "new", 0)[0], "--- old");
+assertEq(unifiedDiff([], ["a\n"], "old", "new", 0)[2], "@@ -0,0 +1,1 @@");
+assertEq(unifiedDiff([], ["a\n"], "old", "new", 0)[3], "+a\n");
+
+assertEq(getCloseMatches("appel", ["apple", "ape", "banana"], 2),
+         ["apple", "ape"]);
+assertEq(dl.ratio("abc".split(""), "abc".split("")), 1.0);
+assertEq(std.difflib.opCodes([1], [1])[0][0], "equal");

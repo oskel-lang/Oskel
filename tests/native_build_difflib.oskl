@@ -1,0 +1,20 @@
+// std.difflib on the VM, a native binary and WebAssembly: deterministic output,
+// so all three engines must print the same lines.
+
+import std.difflib.*;
+import { ratio, opCodes, unifiedDiff } from std.difflib;
+
+print(matchingBlocks("abcd".split(""), "abxd".split("")));
+print(matchingBlocks([], []));
+print(ratio([], []));
+print(ratio("abcd".split(""), "abxd".split("")));
+print(realQuickRatio([1, 2], [1, 2, 3, 4]));
+print(quickRatio([1, 2], [2, 3]));
+print(opCodes([1, 2, 3], [1, 4, 3]));
+print(opCodes([1, 2], []));
+print(opCodes([], [1, 2]));
+print(unifiedDiff(["a\n", "b\n", "c\n", "d\n"], ["a\n", "x\n", "c\n", "d\n"],
+                  "old", "new", 1));
+print(unifiedDiff(["a\n"], ["a\n"], "old", "new", 1));
+print(unifiedDiff([], ["a\n"], "old", "new", 0));
+print(getCloseMatches("appel", ["apple", "ape", "banana"], 2));

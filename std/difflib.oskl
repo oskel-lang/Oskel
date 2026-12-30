@@ -1,0 +1,288 @@
+/**
+ * Standard library: sequence comparison and unified diffs.
+ *
+ * Imported as `import std.difflib;` (qualified: `std.difflib.ratio`),
+ * `import std.difflib.*;` (unqualified: `ratio`), `import std.difflib as dl;`
+ * or `import { ratio, unifiedDiff } from std.difflib;`.
+ *
+ * Sequences are ordinary arrays; pass `text.split("")` to compare strings by
+ * Unicode code point, or `text.split("\n")` to compare lines.
+ *
+ *   import std.difflib as dl;
+ *   dl.ratio("abcd".split(""), "abxd".split(""))  // 0.75
+ *   dl.opCodes([1, 2, 3], [1, 4, 3])
+ *   // [["equal", 0, 1, 0, 1], ["replace", 1, 2, 1, 2], ["equal", 2, 3, 2, 3]]
+ *   dl.unifiedDiff(["a\n", "b\n"], ["a\n", "c\n"], "old", "new")
+ *
+ * `matchingBlocks` uses the same recursive longest-contiguous-match strategy
+ * as Python's `SequenceMatcher`, and `unifiedDiff` formats the resulting edit
+ * opcodes with a configurable number of context lines. Every function is pure
+ * Oskel over arrays, maps and `str`, so VM, AOT and WebAssembly agree.
+ */
+
+fn _seq(value: any): array {
+  if (type(value) == "array") {
+    return value;
+  }
+  return str(value).split("");
+}
+
+/** Longest contiguous common block of `a[i1:i2]` and `b[j1:j2]`, as `[i, j, size]`. */
+fn _longestMatch(a: array, b: array, i1: int, i2: int, j1: int, j2: int): array {
+  var bestI = i1;
+  var bestJ = j1;
+  var bestSize = 0;
+  // Map from element spelling to the list of positions in b[j1:j2].
+  var index = {};
+  var j = j1;
+  while (j < j2) {
+    let key = str(b[j]);
+    if (!index.has(key)) {
+      index[key] = [];
+    }
+    index[key].push(j);
+    j = j + 1;
+  }
+  var i = i1;
+  while (i < i2) {
+    let positions = index[str(a[i])];
+    if (positions != nil) {
+      for startJ in positions {
+        if (startJ < j1) {
+          continue;
+        }
+        var size = 0;
+        while (i + size < i2 && startJ + size < j2 &&
+               a[i + size] == b[startJ + size]) {
+          size = size + 1;
+        }
+        if (size > bestSize) {
+          bestI = i;
+          bestJ = startJ;
+          bestSize = size;
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return [bestI, bestJ, bestSize];
+}
+
+/** Matching blocks of `a` and `b`, as `[i, j, size]` arrays ending with a sentinel. */
+fn matchingBlocks(a: array, b: array): array {
+  var out = [];
+  var stack = [[0, len(a), 0, len(b)]];
+  while (len(stack) > 0) {
+    let range = stack.pop();
+    let block = _longestMatch(a, b, range[0], range[1], range[2], range[3]);
+    if (block[2] > 0) {
+      out.push(block);
+      if (range[0] < block[0] && range[2] < block[1]) {
+        stack.push([range[0], block[0], range[2], block[1]]);
+      }
+      if (block[0] + block[2] < range[1] && block[1] + block[2] < range[3]) {
+        stack.push([block[0] + block[2], range[1], block[1] + block[2], range[3]]);
+      }
+    }
+  }
+  out.sort((x, y) => x[0] < y[0]);
+  out.push([len(a), len(b), 0]);
+  return out;
+}
+
+/** Upper bound on `ratio`, `2 * min(len(a), len(b)) / (len(a) + len(b))`. */
+fn realQuickRatio(a: array, b: array): double {
+  let total = len(a) + len(b);
+  if (total == 0) {
+    return 1.0;
+  }
+  let shorter = len(a) < len(b) ? len(a) : len(b);
+  return 2.0 * double(shorter) / double(total);
+}
+
+/** A faster ratio from multiset overlap of `str(item)` spellings. */
+fn quickRatio(a: array, b: array): double {
+  let total = len(a) + len(b);
+  if (total == 0) {
+    return 1.0;
+  }
+  var counts = {};
+  for item in a {
+    let key = str(item);
+    counts[key] = (counts.has(key) ? counts[key] : 0) + 1;
+  }
+  var matches = 0;
+  for item in b {
+    let key = str(item);
+    let n = counts.has(key) ? counts[key] : 0;
+    if (n > 0) {
+      matches = matches + 1;
+      counts[key] = n - 1;
+    }
+  }
+  return 2.0 * matches / double(total);
+}
+
+/** Similarity of two sequences, `2 * M / (len(a) + len(b))` in `[0.0, 1.0]`. */
+fn ratio(a: array, b: array): double {
+  let total = len(a) + len(b);
+  if (total == 0) {
+    return 1.0;
+  }
+  var matches = 0;
+  for block in matchingBlocks(a, b) {
+    matches = matches + block[2];
+  }
+  return 2.0 * matches / double(total);
+}
+
+/** Edit opcodes `[tag, i1, i2, j1, j2]` with tags `equal`, `replace`, `delete`, `insert`. */
+fn opCodes(a: array, b: array): array {
+  var out = [];
+  var i = 0;
+  var j = 0;
+  for block in matchingBlocks(a, b) {
+    let bi = block[0];
+    let bj = block[1];
+    let size = block[2];
+    if (i < bi && j < bj) {
+      out.push(["replace", i, bi, j, bj]);
+    } else if (i < bi) {
+      out.push(["delete", i, bi, j, bj]);
+    } else if (j < bj) {
+      out.push(["insert", i, bi, j, bj]);
+    }
+    if (size > 0) {
+      out.push(["equal", bi, bi + size, bj, bj + size]);
+    }
+    i = bi + size;
+    j = bj + size;
+  }
+  return out;
+}
+
+/** Unified diff lines for `a` and `b`; optional context `n` (default 3) and file labels. */
+fn unifiedDiff(a: array, b: array, rest: any...): array {
+  var fromFile = "--- ";
+  var toFile = "+++ ";
+  var n = 3;
+  if (len(rest) > 0) {
+    fromFile = "--- " + str(rest[0]);
+  }
+  if (len(rest) > 1) {
+    toFile = "+++ " + str(rest[1]);
+  }
+  if (len(rest) > 2) {
+    n = int(rest[2]);
+  }
+  // Expand the edit script into one row per output line: [tag, aIndex, bIndex].
+  var rows = [];
+  for code in opCodes(a, b) {
+    if (code[0] == "equal") {
+      var k = code[1];
+      while (k < code[2]) {
+        rows.push([" ", k, code[3] + (k - code[1])]);
+        k = k + 1;
+      }
+    } else {
+      var i = code[1];
+      while (i < code[2]) {
+        rows.push(["-", i, -1]);
+        i = i + 1;
+      }
+      var j = code[3];
+      while (j < code[4]) {
+        rows.push(["+", -1, j]);
+        j = j + 1;
+      }
+    }
+  }
+  // Merge the context windows around changed rows into hunks.
+  var windows = [];
+  var k = 0;
+  while (k < len(rows)) {
+    if (rows[k][0] != " ") {
+      let lo = k - n < 0 ? 0 : k - n;
+      let hi = k + n + 1 > len(rows) ? len(rows) : k + n + 1;
+      if (len(windows) > 0 && lo <= windows[len(windows) - 1][1]) {
+        let last = windows.pop();
+        windows.push([last[0], hi > last[1] ? hi : last[1]]);
+      } else {
+        windows.push([lo, hi]);
+      }
+    }
+    k = k + 1;
+  }
+  var out = [fromFile, toFile];
+  for win in windows {
+    var aStart = -1;
+    var aCount = 0;
+    var bStart = -1;
+    var bCount = 0;
+    var r = win[0];
+    while (r < win[1]) {
+      let line = rows[r];
+      if (line[1] >= 0) {
+        if (aStart == -1) {
+          aStart = line[1];
+        }
+        aCount = aCount + 1;
+      }
+      if (line[2] >= 0) {
+        if (bStart == -1) {
+          bStart = line[2];
+        }
+        bCount = bCount + 1;
+      }
+      r = r + 1;
+    }
+    if (aStart == -1) {
+      aStart = 0;
+    }
+    if (bStart == -1) {
+      bStart = 0;
+    }
+    out.push("@@ -" + str(aStart + 1) + "," + str(aCount) +
+      " +" + str(bStart + 1) + "," + str(bCount) + " @@");
+    r = win[0];
+    while (r < win[1]) {
+      let line = rows[r];
+      if (line[0] == "-") {
+        out.push("-" + str(a[line[1]]));
+      } else if (line[0] == "+") {
+        out.push("+" + str(b[line[2]]));
+      } else {
+        out.push(" " + str(a[line[1]]));
+      }
+      r = r + 1;
+    }
+  }
+  return out;
+}
+
+/** The `n` closest entries of `possibilities` to `word` with `ratio >= cutoff`. */
+fn getCloseMatches(word: string, possibilities: array, rest: any...): array {
+  var n = 3;
+  var cutoff = 0.6;
+  if (len(rest) > 0) {
+    n = int(rest[0]);
+  }
+  if (len(rest) > 1) {
+    cutoff = double(rest[1]);
+  }
+  var scored = [];
+  for candidate in possibilities {
+    let r = ratio(word.split(""), str(candidate).split(""));
+    if (r >= cutoff) {
+      scored.push([r, str(candidate)]);
+    }
+  }
+  scored.sort((x, y) => x[0] > y[0]);
+  var out = [];
+  var i = 0;
+  while (i < len(scored) && len(out) < n) {
+    out.push(scored[i][1]);
+    i = i + 1;
+  }
+  return out;
+}
