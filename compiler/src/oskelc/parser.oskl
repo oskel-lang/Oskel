@@ -764,7 +764,7 @@ class Parser {
       if (len(params) != 0) {
         panic(_failure(name, "a '@Test' function takes no parameters"));
       }
-      if (ret.kind != "absent" && ret.primary != "void") {
+      if (ret.present() && ret.dumped() != "void") {
         panic(_failure(name, "a '@Test' function must return 'void'"));
       }
     }
@@ -1341,8 +1341,117 @@ class Parser {
     "expected a string, identifier, scalar literal or [expr] map key");
   }
 
+  /**
+   * Does a lambda's parameter head end in `=>`?
+   *
+   * A probe, never a parse: it does not move the cursor and it answers a
+   * question the caller then parses for real. `arrowAfterHead` is the answer
+   * for every head the grammar accepts -- `x`, `x: int | string`, `rest...`,
+   * `(a, b)`, `(p: any)`, a callback type -- because the `=>` it looks for sits
+   * at bracket depth zero, and a `,`/`;`/`=` at that depth means the head was
+   * an expression instead.
+   */
+  fn atLambda(offset: int): bool {
+    let head = self.peek(offset);
+    let start = self.index + offset;
+    if (head.kind == "Ident") {
+      // A single parameter may carry a type and a `...`, so the head ends at the
+      // first `=>` outside every bracket -- which is also what a head that does
+      // not parse lands on, so the reference's two answers collapse into one.
+      return self.arrowAfterHead(start);
+    }
+    if (head.kind == "LParen") {
+      // A parenthesized head ends at its own `)`: `(x: int): int => x` is a
+      // parenthesized expression followed by a stray `:`, not a lambda.
+      let close = self.matchingParen(start);
+      return close > 0 && self.tokens[close + 1].kind == "Arrow";
+    }
+    return false;
+  }
+
+  /** The index of the `)` matching the `(` at `start`, or -1 when unbalanced. */
+  fn matchingParen(start: int): int {
+    var depth = 0;
+    var index = start;
+    while (index < len(self.tokens)) {
+      let kind = self.tokens[index].kind;
+      if (kind == "LParen") {
+        depth = depth + 1;
+      } else if (kind == "RParen") {
+        depth = depth - 1;
+        if (depth == 0) {
+          return index;
+        }
+      } else if (kind == "Eof") {
+        return -1;
+      }
+      index = index + 1;
+    }
+    return -1;
+  }
+
+  /** Scans the token stream from `start` for a `=>` outside every bracket. */
+  fn arrowAfterHead(start: int): bool {
+    var depth = 0;
+    var index = start;
+    while (index < len(self.tokens)) {
+      let kind = self.tokens[index].kind;
+      if (kind == "LParen" || kind == "LBracket" || kind == "LBrace") {
+        depth = depth + 1;
+      } else if (kind == "RParen" || kind == "RBracket" || kind == "RBrace") {
+        if (depth == 0) {
+          return false;
+        }
+        depth = depth - 1;
+      } else if (kind == "Arrow") {
+        if (depth == 0) {
+          return true;
+        }
+      } else if (kind == "Semicolon" || kind == "Comma" || kind == "Eq" || kind == "Eof") {
+        if (depth == 0) {
+          return false;
+        }
+      }
+      index = index + 1;
+    }
+    return false;
+  }
+
+  /**
+   * A lambda expression. One parameter needs no parentheses and may carry a
+   * type or `rest...`; a return type is not part of the spelling, so `(x): int
+   * => x` is an error in the reference too.
+   */
+  fn parseLambda(isAsync: bool): ast.Node {
+    let first = self.ahead();
+    if (isAsync) {
+      self.consume("Async", "expected 'async' before the lambda");
+    }
+    var params = [];
+    if (self.check("Ident")) {
+      let name = self.advance();
+      let type = self.parseTypeAnnotation(false);
+      let variadic = self.accept("Ellipsis");
+      params.push(ast.param(name.lexeme, type, variadic));
+    } else {
+      params = self.parseParams();
+    }
+    let arrow = self.consume("Arrow", "expected '=>' after the lambda parameters");
+    let body = ast.restamp(self.parseFunctionBody(arrow), self.pos(first));
+    return ast.lambdaExpr(self.pos(first), params, body, isAsync);
+  }
+
   fn parsePrimary(): ast.Node {
     let token = self.ahead();
+    if (token.kind == "Async") {
+      if (!self.atLambda(1)) {
+        return self.fail(token, "expected a lambda after 'async'");
+      }
+      return self.parseLambda(true);
+    }
+    if (self.atLambda(0)) {
+      return self.parseLambda(false);
+    }
     if (token.kind == "Int") {
       self.advance();
       let value = token.intValue;
