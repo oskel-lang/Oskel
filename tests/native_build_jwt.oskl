@@ -1,0 +1,101 @@
+// VM/AOT/WASM parity for `std.jwt`: the tokens the reference implementation
+// (PyJWT) mints must verify here and `sign` must reproduce them byte for byte,
+// because the HMAC algorithms serialize the header and the claims the same way.
+// `tryVerify` is total, so every failure shape belongs here too; the raising
+// `verify` lives in `183_std_jwt.oskl`, where a panic can be caught.
+import std.jwt as jwt;
+import std.json as json;
+
+let secret = "a-shared-secret-that-is-long-enough-to-matter";
+let claims = {"sub": "42", "iss": "oskel-test", "aud": "api", "iat": 1700000000, "exp": 4102444800};
+// Minted by `jwt.encode(claims, secret, algorithm=...)` in PyJWT.
+let reference256 = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0MiIsImlzcyI6Im9za2VsLXRlc3QiLCJhdWQiOiJhcGkiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.vGfjsuGwB4bgSFGFM6bLme2Mt_gkx8Dum_c5W2-uN4Y";
+let reference384 = "eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0MiIsImlzcyI6Im9za2VsLXRlc3QiLCJhdWQiOiJhcGkiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.YxHPyEoDDIonSPsU9amWxxFQFVa1xW7AhlBV0WxkJAMJmuqK4qQHy7mI3MxChLK8";
+let reference512 = "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0MiIsImlzcyI6Im9za2VsLXRlc3QiLCJhdWQiOiJhcGkiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.FSi5vDZkWsohIYU8XNm34bBTQQjgQxsmQgND17U_5rFBZCHZW_xk5ZO5Bk09xkQpP_nHfTXVRXd7k1SzqRheKA";
+let now = 1800000000;
+
+print("sign HS256 reproduces the reference:", jwt.sign(claims, secret, "HS256") == reference256);
+print("sign HS384 reproduces the reference:", jwt.sign(claims, secret, "HS384") == reference384);
+print("sign HS512 reproduces the reference:", jwt.sign(claims, secret, "HS512") == reference512);
+
+let verified = jwt.tryVerify(reference512, secret, "HS512", {"now": now});
+print("verify HS512:", verified.ok, verified.claims["sub"], verified.claims["iss"]);
+assert(verified.ok, "the reference token must verify");
+assert(verified.claims["aud"] == "api", "claims survive the round trip");
+assert(jwt.tryVerify(reference256, secret, "HS256", {"now": now}).ok, "HS256");
+assert(jwt.tryVerify(reference384, secret, "HS384", {"now": now}).ok, "HS384");
+
+// A byte array secret signs the same token as its UTF-8 text.
+let bytesSecret = [];
+for c in secret {
+  bytesSecret[len(bytesSecret)] = ord(c);
+}
+assert(jwt.sign(claims, bytesSecret, "HS256") == reference256, "byte-array secret");
+assert(jwt.tryVerify(reference256, bytesSecret, "HS256", {"now": now}).ok, "byte-array verify");
+
+// The claim checks.
+let expired = jwt.tryVerify(reference256, secret, "HS256", {"now": 4200000000});
+print("expired:", expired.ok, expired.error.message);
+assert(expired.ok == false, "an expired token must not verify");
+assert(expired.error.message == "std.jwt: the token expired at 4102444800", "expiry message");
+assert(jwt.tryVerify(reference256, secret, "HS256", {"now": 4102444801, "leeway": 10}).ok, "leeway covers the expiry");
+assert(jwt.tryVerify(reference256, secret, "HS256", {"now": 4102444812, "leeway": 10}).ok == false, "leeway is finite");
+
+let early = jwt.sign({"nbf": 2000000000}, secret, "HS256");
+print("nbf:", jwt.tryVerify(early, secret, "HS256", {"now": 1900000000}).error.message);
+assert(jwt.tryVerify(early, secret, "HS256", {"now": 1900000000}).ok == false, "nbf in the future");
+assert(jwt.tryVerify(early, secret, "HS256", {"now": 2000000000}).ok, "nbf reached");
+assert(jwt.tryVerify(early, secret, "HS256", {"now": 1999999995, "leeway": 5}).ok, "nbf with leeway");
+
+let future = jwt.sign({"iat": 2000000000}, secret, "HS256");
+assert(jwt.tryVerify(future, secret, "HS256", {"now": 1900000000}).ok == false, "iat in the future");
+assert(jwt.tryVerify(future, secret, "HS256", {"now": 2000000000}).ok, "iat reached");
+
+// `requireExp`, `issuer` and `audience`.
+let withoutExp = jwt.sign({"sub": "42", "iss": "oskel-test", "aud": "api"}, secret, "HS256");
+print("requireExp:", jwt.tryVerify(withoutExp, secret, "HS256", {"now": now, "requireExp": true}).error.message);
+assert(jwt.tryVerify(withoutExp, secret, "HS256", {"now": now, "requireExp": true}).ok == false, "requireExp");
+assert(jwt.tryVerify(withoutExp, secret, "HS256", {"now": now}).ok, "exp is optional by default");
+assert(jwt.tryVerify(reference512, secret, "HS512", {"now": now, "issuer": "oskel-test", "audience": "api"}).ok, "iss/aud");
+assert(jwt.tryVerify(reference512, secret, "HS512", {"now": now, "issuer": "someone-else"}).ok == false, "wrong issuer");
+assert(jwt.tryVerify(reference512, secret, "HS512", {"now": now, "audience": "other"}).ok == false, "wrong audience");
+let audiences = jwt.sign({"aud": ["api", "admin"], "exp": 4102444800}, secret, "HS256");
+assert(jwt.tryVerify(audiences, secret, "HS256", {"now": now, "audience": "admin"}).ok, "aud array");
+
+// Every failure shape, worded the same on all three engines.
+let wrongAlg = jwt.tryVerify(reference512, secret, "HS256", {"now": now});
+print("alg mismatch:", wrongAlg.error.message);
+assert(wrongAlg.error.message == "std.jwt: the token names 'HS512' but this verifier accepts 'HS256'", "alg mismatch message");
+
+// A byte in the middle of the signature: the tag no longer matches, and the
+// message says so rather than blaming the encoding.
+let pieces = reference512.split(".");
+let signature = pieces[2];
+let flipped = (signature[0] == "A" ? "B" : "A") + signature[1: len(signature)];
+let tampered = pieces[0] + "." + pieces[1] + "." + flipped;
+print("tampered:", jwt.tryVerify(tampered, secret, "HS512", {"now": now}).error.message);
+assert(jwt.tryVerify(tampered, secret, "HS512", {"now": now}).ok == false, "a tampered signature");
+assert(jwt.tryVerify(tampered, secret, "HS512", {"now": now}).error.message == "std.jwt: the signature does not verify", "signature message");
+assert(jwt.tryVerify(reference512, "another-secret", "HS512", {"now": now}).ok == false, "wrong secret");
+// "AB" decodes to the same byte as "AA" but is not what any writer produces:
+// one token, one spelling, so a segment with padding bits set is refused.
+assert(jwt.tryVerify("AB.e30.", secret, "HS256", {"now": now}).error.message == "std.jwt: the header is not canonical base64url", "non-canonical segment");
+
+let none = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiI0MiJ9.";
+print("none:", jwt.tryVerify(none, secret, "HS512", {"now": now}).error.message);
+assert(jwt.tryVerify(none, secret, "HS512", {"now": now}).error.message == "std.jwt: the token is unsigned ('alg' is 'none')", "alg none");
+
+assert(jwt.tryVerify("only.two", secret, "HS256", {"now": now}).error.message == "std.jwt: a token is three dot-separated segments, got 2", "segments");
+assert(jwt.tryVerify("!!!.###.$$$", secret, "HS256", {"now": now}).error.message == "std.jwt: the header is not canonical base64url", "base64url");
+
+// An options map is validated, so a typo cannot silently disable a check.
+print("unknown option:", jwt.tryVerify(reference256, secret, "HS256", {"leway": 60}).error.message);
+assert(jwt.tryVerify(reference256, secret, "HS256", {"leway": 60}).error.message == "std.jwt: unknown option 'leway' (leeway, now, requireExp, issuer, audience)", "unknown option");
+assert(jwt.tryVerify(reference256, secret, "MD5", {"now": now}).error.message == "std.jwt: unsupported algorithm 'MD5' (HS256, HS384 or HS512)", "unsupported");
+
+// A claim of the wrong type is an error, not a skip.
+let stringExp = jwt.sign({"exp": "tomorrow"}, secret, "HS256");
+assert(jwt.tryVerify(stringExp, secret, "HS256", {"now": now}).ok == false, "a string exp");
+print("string exp:", jwt.tryVerify(stringExp, secret, "HS256", {"now": now}).error.message);
+
+print("std.jwt parity ok");

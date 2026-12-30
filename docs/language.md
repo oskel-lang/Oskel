@@ -158,6 +158,7 @@ The language surface this reference documents is implemented on the development 
    - [12.45 XML](#1245-xml)
    - [12.46 Security and secret material](#1246-security-and-secret-material)
   - [12.47 Authenticated encryption](#1247-authenticated-encryption)
+  - [12.48 JSON Web Tokens](#1248-json-web-tokens)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -7461,6 +7462,63 @@ argument paths. Two limits worth knowing: it is **not constant-time** (the
 S-box is a table lookup and GHASH multiplies bit by bit), so it suits a protocol
 over a network, not an attacker who can measure this process's caches; and it is
 not streaming, because the whole message is held in memory.
+
+### 12.48 JSON Web Tokens
+
+`import std.jwt;` signs and verifies the HMAC family of RFC 7519 -- `HS256`,
+`HS384` and `HS512` -- over the hashes of `std.hash`. It is deliberately not a
+general JOSE library: no RSA, no ECDSA, no JWE, and no `alg` negotiation,
+because the three things an HMAC JWT must do right are all decisions the caller
+should not be able to get wrong by accident.
+
+| Function | Description |
+| --- | --- |
+| `sign(claims, secret, algorithm)` | The compact `header.payload.signature` token. |
+| `tryVerify(token, secret, algorithm[, options])` | `{ ok, claims, error }`; total, never raises. |
+| `verify(token, secret, algorithm[, options])` | The claims, or a raised error. |
+
+```oskl
+import std.jwt;
+
+let token = jwt.sign({"sub": "42", "exp": now + 3600}, sharedSecret, "HS512");
+let result = jwt.tryVerify(token, sharedSecret, "HS512", {"leeway": 60});
+if (result.ok) {
+  print(result.claims["sub"]);
+} else {
+  print("rejected:", result.error.message);   // std.jwt: the token expired at ...
+}
+```
+
+**The verifier is told the algorithm; the token never chooses it.** `tryVerify`
+compares the header's `alg` against the argument and refuses a mismatch by name
+(`the token names 'HS256' but this verifier accepts 'HS512'`), and `alg: none`
+has its own message -- `the token is unsigned` -- instead of falling through as
+"unsupported". A verifier that reads `alg` from the untrusted header is the
+algorithm-confusion attack, so this module has no way to express one.
+
+**The signature is compared in time that does not depend on the match**
+(`std.hash.constantTimeEqual`), over the bytes of the segments, so the tag
+cannot be guessed byte by byte.
+
+**The claims are checked here, not left to the caller.** `exp` expires, `nbf`
+refuses early use, `iat` refuses a token issued in the future, and `requireExp`,
+`issuer` and `audience` are options -- all with `leeway` seconds of clock skew.
+A claim whose type is not a number of seconds is an error, not a silent skip,
+and an unknown option key is an error too, so a typo cannot turn a check off.
+
+Two more properties worth knowing. Every segment must be **canonical**
+base64url: `AB` and `AA` decode to the same byte, and accepting both would give
+one token several spellings, so the bytes are re-encoded and compared (padding
+is tolerated and ignored; the writer never emits it). And **nothing is decoded
+without verification** -- there is no function that returns claims from an
+unverified token, because that function is how a service ends up trusting a
+forged one. The signature is checked *before* the payload is parsed.
+
+The secret is a shared secret: whatever can verify an HS* token can mint one,
+so a public key must never be passed here. `sign` reproduces the reference
+implementation's tokens byte for byte -- `tests/native_build_jwt.oskl` fixes
+tokens minted by PyJWT -- and the whole module is plain Oskel, so the VM,
+`oskel build`, WebAssembly and the arm64 lowering agree.
 
 ## 13. Errors and diagnostics
 
