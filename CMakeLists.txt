@@ -2618,7 +2618,8 @@ if(BUILD_TESTING)
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
         native_build_direct_call native_build_scalar_entry native_build_proven_params
-        native_build_loop_carried native_build_array_growth 43_cyclic_equality)
+        native_build_loop_carried native_build_array_growth
+        native_build_arena_chunk_unmap 43_cyclic_equality)
       add_test(NAME ir_emitter.${ir_fixture}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -4858,6 +4859,28 @@ if(BUILD_TESTING)
           "-DOSKEL_RUN_LIMIT_KB=49152"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endif()
+    # The reclamation half (BACKLOG §9 item 12): a chunk the sweep finds empty
+    # goes back to the OS, so growing one array through four doublings keeps
+    # only the chunks that still hold something. The output cannot show that --
+    # the VM prints the same bytes either way -- so the ceiling is the
+    # assertion: 200 000 elements need 16 MiB with the abandoned chunks and 14
+    # with them unmapped, and a regression reports "out of memory" (exit 70)
+    # at the 15 MiB bound instead of growing until the runner swaps.
+    add_test(NAME oskel.build_binary_arena_chunk_unmap
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_arena_chunk_unmap"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_chunk_unmap.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    if(UNIX AND NOT APPLE)
+      add_test(NAME oskel.build_binary_arena_chunk_unmap_limit
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_TEST_NAME=oskel.build_binary_arena_chunk_unmap_limit"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_chunk_unmap.oskl"
+          "-DOSKEL_RUN_LIMIT_KB=15360"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
 
     # The explicit arena scope (BACKLOG §6 item 49): `arenaMark`/`arenaRelease`
     # hand a block's temporaries back in one store, which is what a streaming
@@ -6305,6 +6328,7 @@ if(BUILD_TESTING)
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_security
       native_build_dead_builtin_calls native_build_loop_carried native_build_array_growth
+      native_build_arena_chunk_unmap
       183_std_bisect 184_std_heapq 185_std_operator 186_std_copy 187_std_functools
       188_std_itertools 189_std_textwrap 190_std_shlex 191_std_difflib
     )

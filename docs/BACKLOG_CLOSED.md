@@ -890,6 +890,50 @@ the ones that only ever had a one-line record.
 
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
+12. **[P2]** An abandoned chunk is never unmapped, and it is what a growing
+    container's peak is made of. `oskel_arena_grow` leaves the previous chunk
+    behind (`mmap` a fresh one) and the sweep can only hand its blocks back
+    through the free lists, so a program whose peak comes from a few large
+    blocks pays for every chunk it ever grew: the `arrays` row (200 000 `push`
+    of an `int`) peaked at 7.8 MiB against 4.2 MiB of live slots, and 14.6
+    against 8.4 at 400 000, because the chunk each doubling left behind stayed
+    mapped.
+
+    The sweep now counts the live blocks of each chunk first and, when a chunk
+    that is not the one the allocator is filling has none, hands it back whole
+    through a new `oskel_arena_free` runtime handle (`munmap` freestanding
+    Linux, `free` on the hosted libc block -- never `munmap` there, the block
+    belongs to malloc --, and a stub that answers 0 on both Windows preludes
+    (the own PE linker does not import `VirtualFree` yet, `docs/BACKLOG.md` §9
+    item 13) and on bare metal, where the arena is the `.bss` segment). Only a
+    chunk whose pages are really gone is unlinked, so a target without the
+    handle keeps it and sweeps it as before; and its blocks are never enqueued
+    into a free list, which is what keeps a list from pointing into unmapped
+    pages. `tests/native_build_arena_chunk_unmap.oskl` is the fixture at 200 000
+    elements: 19 % less peak RSS on the `arrays` row (7.8 -> 6.3 MiB), 24 % at
+    400 000 (14.6 -> 11.5), and `oskel.build_binary_arena_chunk_unmap_limit`
+    pins the address space at 15 MiB, which the previous behaviour missed with
+    "out of memory".
+
+    Two traps, each a crash first. The sweep cannot read the chunk the
+    allocator is filling out of `r14`: every register is a root, and `scan_block`
+    reuses `r14` as its scan bound, so the comparison matched garbage and the
+    current chunk was unmapped under the running program -- it is recorded in
+    the state block at the collector's entry now (`kGcCurrentChunk`). And the
+    unlink happens *after* the free answers 1: unlinking first lost the chunk
+    from the collector's list when the free was refused, which leaked its
+    blocks as well as its pages.
+
+    The virtual headroom the analysis asked for as the second half was measured
+    again on top of this (chunks of `2 * length` instead of the request): 400 000
+    elements dropped to 9.5 MiB, but `oskel.build_binary_arena_release_limit`
+    failed again -- a loop that keeps its last value grows chunks it never
+    abandons, and the reservation is counted against the ceiling. It stays
+    rejected; what closes the rest of the gap is the specialized `int` array
+    (`docs/BACKLOG.md` §9 item 11).
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
 2. **[P2]** `Map::erase` calls `rebuildIndex()` (O(n)), O(n²) for many
    deletions. Maintain the index incrementally.
 
@@ -1515,6 +1559,7 @@ numbers are stable and never reused.
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 - #1 — `Value::equals` scanned a vector of visited container pairs per container, so a nested comparison was O(n^2); the pairs live in an `EqualityVisited` set now and the comparison is linear, pinned by `vm_test`'s cyclic-equality cases. (closed).
+- #12 — An abandoned arena chunk was never unmapped, so a growing container paid for every chunk it ever grew; the sweep counts live blocks per chunk and hands an empty one back (`oskel_arena_free`), 7.8 -> 6.3 MiB on the `arrays` row. (closed).
 
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 

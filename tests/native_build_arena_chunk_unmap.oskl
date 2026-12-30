@@ -1,0 +1,31 @@
+// A chunk the sweep finds empty goes back to the OS (BACKLOG §9 item 12).
+//
+// Growing one array through several doublings abandons a chunk per doubling,
+// and none of those chunks is empty *while* the block it carries is the one
+// being copied out of -- so the collection that runs before the next doubling
+// keeps it, and the collection after that is the one that finds it dead. The
+// sweep therefore has two jobs it used to split: it frees a dead block into a
+// list inside a chunk that stays, and it hands a whole chunk back when nothing
+// in it survives.
+//
+// The address space is the assertion the output cannot make: with the chunks
+// abandoned the image needs 16 MiB to reach 200 000 elements, and with them
+// unmapped it needs 14. `oskel.build_binary_arena_chunk_unmap_limit` runs it
+// under a 15 MiB `ulimit -v`, which the previous behaviour misses with "out of
+// memory" (exit 70) instead of growing until the runner swaps. The VM is the
+// value reference: it has no arena, so the two print the same bytes.
+fn fill(n: int): any {
+  let xs = [];
+  var i = 0;
+  while (i < n) {
+    xs.push(i);
+    i = i + 1;
+  }
+  return xs;
+}
+
+fn main(): void {
+  let xs = fill(200000);
+  print(len(xs));
+  print(xs[199999]);
+}
