@@ -20,8 +20,10 @@ order, `bisectRight` the last one:
 finds the position in O(log n) and the insertion pays for the shift.
 
 The `*By` variants take a `key` function applied to each array element, not
-to the searched value, matching Python 3.10's `key=` argument: `x` is
-already a comparison key. Pass `key(record)` as `x` to search a record.
+to the searched value, matching Python 3.10's `key=` argument: for
+`bisect*By` the `x` is already a comparison key (pass `key(record)` to
+search a record), while `insort*By` inserts the element `x` and orders it by
+`key(x)`.
 
 Every function is pure Oskel over indexing, `<`/`<=` and `array.insert`, so
 the VM, the AOT binary and WebAssembly agree by construction.
@@ -62,9 +64,9 @@ Alias of `insortRight`, as in Python.
 
 ### `insortLeftBy(xs: array, x: any, key: function): void`
 
-`insortLeft` with `key` applied to each element of `xs`; `x` is already a key value.
+`insortLeft` ordered by `key`: inserts `x` at the leftmost point where `key(x)` fits.
 
 ### `insortRightBy(xs: array, x: any, key: function): void`
 
-`insortRight` with `key` applied to each element of `xs`; `x` is already a key value.
+`insortRight` ordered by `key`: inserts `x` at the rightmost point where `key(x)` fits.
 

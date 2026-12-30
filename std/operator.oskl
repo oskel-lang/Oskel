@@ -76,8 +76,13 @@ fn floordiv(a: int, b: int): int {
   }
   return q;
 }
-/** `a % b`. */
-fn mod(a: any, b: any): any { return a % b; }
+/** Python-style `a % b`: the result takes the sign of `b`, so `mod(-7, 2)` is `1`. */
+fn mod(a: any, b: any): any {
+  if (type(a) == "int" && type(b) == "int") {
+    return a - floordiv(a, b) * b;
+  }
+  return a % b;
+}
 /** `a ** b`. */
 fn pow(a: any, b: any): any { return a ** b; }
 /** `-a`. */
@@ -111,7 +116,7 @@ fn itemgetter(i: any, rest: any...): function {
     indices.push(index);
   }
   return (target: any) => {
-    var out = [];
+    let out = [];
     for index in indices {
       out.push(target[index]);
     }

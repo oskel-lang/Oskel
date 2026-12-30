@@ -17,12 +17,12 @@ assertEq(productAll([[1, 2], ["a", "b"]]), [[1, "a"], [1, "b"], [2, "a"], [2, "b
 assertEq(productAll([]), [[]]);
 
 assertEq(permutations([1, 2, 3], 2),
-         [[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]]);
+[[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]]);
 assertEq(combinations([1, 2, 3], 2), [[1, 2], [1, 3], [2, 3]]);
 assertEq(combinations([1, 2, 3], 0), [[]]);
 assertEq(combinations([1, 2, 3], 4), []);
 assertEq(combinationsWithReplacement([1, 2, 3], 2),
-         [[1, 1], [1, 2], [1, 3], [2, 2], [2, 3], [3, 3]]);
+[[1, 1], [1, 2], [1, 3], [2, 2], [2, 3], [3, 3]]);
 
 assertEq(accumulate([1, 2, 3, 4]), [1, 3, 6, 10]);
 assertEq(accumulate([1, 2, 3, 4], (a: int, b: int) => a * b), [1, 2, 6, 24]);
@@ -44,9 +44,11 @@ assertEq(starmap([[1, 2], [3, 4]], (a: int, b: int) => a + b), [3, 7]);
 assertEq(repeat("x", 3), ["x", "x", "x"]);
 assertEq(cycleN([1, 2], 5), [1, 2, 1, 2, 1]);
 assertEq(groupby(["a", "a", "b", "b", "a"]),
-         [["a", ["a", "a"]], ["b", ["b", "b"]], ["a", ["a"]]]);
+[["a", ["a", "a"]], ["b", ["b", "b"]], ["a", ["a"]]]);
+// `groupby` groups *consecutive* runs, as Python does: the key alternating
+// 1, 0, 1, 0 gives four groups, not two.
 assertEq(groupby([1, 2, 3, 4], (x: int) => x % 2),
-         [[1, [1, 3]], [0, [2, 4]]]);
+[[1, [1]], [0, [2]], [1, [3]], [0, [4]]]);
 
 assertEq(it.starmap([[1, 2], [3, 4]], (a: int, b: int) => a * b), [2, 12]);
 assertEq(std.itertools.chain([1], [2]), [1, 2]);
