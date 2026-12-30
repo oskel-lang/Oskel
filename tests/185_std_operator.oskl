@@ -1,0 +1,54 @@
+// std.operator: functional equivalents of Python's operator module.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_operator.oskl`).
+
+import std.operator;
+import std.operator.*;
+import std.operator as op;
+import { add, itemgetter, methodcaller } from std.operator;
+
+assertEq(eq(3, 3), true);
+assertEq(ne(3, 4), true);
+assertEq(lt(1, 2), true);
+assertEq(le(2, 2), true);
+assertEq(gt(3, 2), true);
+assertEq(ge(2, 3), false);
+assertEq(not_(false), true);
+assertEq(truth("x"), true);
+assertEq(truth(""), false);
+
+assertEq(add(2, 3), 5);
+assertEq(sub(8, 3), 5);
+assertEq(mul(4, 5), 20);
+assertEq(truediv(7, 2), 3.5);
+assertEq(floordiv(-7, 2), -4);
+assertEq(mod(-7, 2), 1);
+assertEq(pow(2, 10), 1024);
+assertEq(neg(4), -4);
+assertEq(pos(-4), -4);
+assertEq(abs(-9), 9);
+assertEq(abs(9), 9);
+assertEq(and_(6, 3), 2);
+assertEq(or_(6, 3), 7);
+assertEq(xor(6, 3), 5);
+assertEq(invert(0), -1);
+assertEq(lshift(1, 10), 1024);
+assertEq(rshift(16, 2), 4);
+assertEq(contains("hello", "ell"), true);
+assertEq(contains([1, 2], 3), false);
+
+let get = itemgetter(1, 0);
+assertEq(get(["a", "b", "c"]), ["b", "a"]);
+assertEq(itemgetter("x")({"x": 42}), 42);
+assertEq(attrgetter("x")({"x": 42}), 42);
+
+let starts = methodcaller("startsWith", "a");
+assertEq(starts("abc"), true);
+assertEq(methodcaller("upper")("ab"), "AB");
+assertEq(methodcaller("push", 9)([1, 2]), [1, 2, 9]);
+assertEq(methodcaller("custom", 2)({"custom": (x: any) => x + 2}), 4);
+
+assertEq(op.add(1, 2), 3);
+assertEq(std.operator.mul(3, 4), 12);

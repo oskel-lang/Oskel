@@ -5027,11 +5027,11 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # The application stdlib modules -- hashing, UUIDs, URLs, network
-    # addresses, CLI parsing, logging, semantic versions, glob patterns and
-    # terminal styling -- are plain Oskel over the portable primitive surface,
-    # so each fixture must build to a native binary and agree with the VM byte
-    # for byte.
-    foreach(std_module cli ctype crypto_aes database glob hash http image ini jwt log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire)
+    # addresses, CLI parsing, logging, semantic versions, glob patterns,
+    # terminal styling and the pure algorithmic modules -- are plain Oskel over
+    # the portable primitive surface, so each fixture must build to a native
+    # binary and agree with the VM byte for byte.
+    foreach(std_module cli ctype crypto_aes database glob hash http image ini jwt log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire bisect heapq operator copy functools itertools textwrap shlex difflib)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -6325,6 +6325,8 @@ if(BUILD_TESTING)
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_jwt native_build_security
       native_build_dead_builtin_calls native_build_loop_carried native_build_array_growth
+      183_std_bisect 184_std_heapq 185_std_operator 186_std_copy 187_std_functools
+      188_std_itertools 189_std_textwrap 190_std_shlex 191_std_difflib
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -8646,7 +8648,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype crypto crypto_aes database glob hash http image ini jwt log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype crypto crypto_aes database glob hash http image ini jwt log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time bisect heapq operator copy functools itertools textwrap shlex difflib)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"

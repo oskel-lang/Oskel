@@ -1,0 +1,55 @@
+// std.heapq: heap queue algorithms over arrays.
+//
+// The module is pure Oskel over indexing, `len`, `push`, `pop` and `insert`, so
+// every expected value here must hold on the VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_heapq.oskl`).
+
+import std.heapq;
+import std.heapq.*;
+import std.heapq as hq;
+import { heapify, heappush, heappop } from std.heapq;
+
+var h = [5, 1, 3, 1];
+heapify(h);
+assertEq(h[0], 1);
+heappush(h, 2);
+assertEq(heappop(h), 1);
+assertEq(heappop(h), 1);
+assertEq(heappop(h), 2);
+assertEq(heappop(h), 3);
+assertEq(heappop(h), 5);
+assertEq(len(h), 0);
+
+var s = [];
+heappush(s, 4);
+heappush(s, 1);
+heappush(s, 3);
+assertEq(heappushpop(s, 2), 1);
+s.sort();
+assertEq(s, [2, 3, 4]);
+assertEq(heapreplace(s, 5), 2);
+s.sort();
+assertEq(s, [3, 4, 5]);
+
+assertEq(nsmallest(3, [5, 1, 3, 1, 9]), [1, 1, 3]);
+assertEq(nlargest(2, [5, 1, 3, 1, 9]), [9, 5]);
+assertEq(nsmallest(0, [1, 2]), []);
+assertEq(nlargest(10, [1, 2]), [2, 1]);
+assertEq(merge([[1, 4], [2, 3]]), [1, 2, 3, 4]);
+assertEq(mergeBy([[1, 4], [2, 3]], (a: any, b: any) => a < b), [1, 2, 3, 4]);
+
+let less = (a: any, b: any) => a["p"] < b["p"];
+let key = (x: any) => x["p"];
+var records = [{"p": 5}, {"p": 1}, {"p": 3}];
+heapifyBy(records, less);
+assertEq(records[0]["p"], 1);
+heappushBy(records, {"p": 2}, less);
+assertEq(heappopBy(records, less)["p"], 1);
+assertEq(heappushpopBy(records, {"p": 0}, less)["p"], 0);
+assertEq(heapreplaceBy(records, {"p": 9}, less)["p"], 2);
+assertEq(nsmallestBy(2, [{"p": 4}, {"p": 1}, {"p": 3}], key)[0]["p"], 1);
+assertEq(nlargestBy(2, [{"p": 4}, {"p": 1}, {"p": 3}], key)[0]["p"], 4);
+assertEq(mergeBy([[{"p": 1}], [{"p": 2}]], less)[1]["p"], 2);
+
+assertEq(hq.heapify != nil, true);
+assertEq(std.heapq.heappush != nil, true);
