@@ -12,6 +12,8 @@
  */
 
 import oskelc.dump as dump;
+import oskelc.ast as ast;
+import oskelc.dump as dump;
 import oskelc.lexer as lexer;
 import oskelc.parser as parser;
 import std.test.*;
@@ -40,6 +42,29 @@ fn lineAt(text: string, path: string): string {
     }
   }
   return "";
+}
+
+/** The dump lines of `text`, which is how the expectations below are written. */
+fn dumpLines(text: string): array {
+  let parsed = parse(text);
+  assertTrue(parsed.ok);
+  return dump.astLines(parsed.program);
+}
+
+/** Whether any line carries `needle`: a whole-line compare would pin every field. */
+fn hasLine(lines: array, needle: string): bool {
+  for line in lines {
+    if (line.contains(needle)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn parse(text: string): parser.ParseResult {
+  let lexed = lexer.lex(text);
+  assertTrue(lexed.ok);
+  return parser.parse(lexed.tokens);
 }
 
 fn failure(text: string): parser.ParseResult {
@@ -677,5 +702,42 @@ run(SUITE, () => {
     let parsed = failure("print(1;\n");
     assertFalse(parsed.ok);
     assertEqual("expected ')' after the arguments, found ';'", parsed.message);
+  });
+
+  test("a class expands into its two builders and its constructor", () => {
+    let lines = dumpLines("class P {\n  x: int = 5;\n}\n");
+    assertTrue(hasLine(lines, ".stmt.0\tFnDeclStmt\tat=1:1\tname=$class$fields$P"));
+    assertTrue(hasLine(lines, ".stmt.1\tFnDeclStmt\tat=1:1\tname=$class$methods$P"));
+    assertTrue(hasLine(lines, ".stmt.2\tFnDeclStmt\tat=1:1\tname=P\tret=\tnative=0"));
+    // The field map is one literal entry per field, the default in its own place.
+    assertTrue(hasLine(lines, "entry.0\tMapEntry\tkind=literal\tkey=x"));
+    assertTrue(hasLine(lines, "entry.0.value\tLiteralExpr\tat=2:12\tlit=int\ti=5"));
+  });
+
+  test("a method becomes a lambda stamped at its name", () => {
+    let lines = dumpLines("class P {\n  fn get(): int { return 1; }\n}\n");
+    assertTrue(hasLine(lines, "stmt.1.expr.value\tLambdaExpr\tat=2:6\tname=P.get\tret=int"));
+    // The lambda's body is a copy stamped at the lambda, not at the method block.
+    assertTrue(hasLine(lines, "stmt.1.expr.value.body\tBlockStmt\tat=2:6"));
+  });
+
+  test("extends merges the parent's fields and methods", () => {
+    let lines = dumpLines("class P {\n  x: int;\n  fn get(): int { return self.x; }\n}\n" +
+    "class Q extends P {\n  y: int;\n}\n");
+    assertTrue(hasLine(lines, ".stmt.5\tFnDeclStmt\tat=5:1\tname=Q\tret=\tnative=0"));
+    assertTrue(hasLine(lines, "classInfo\tClassInfo\tname=Q\tparent=P\tinterfaces=\t" +
+    "ancestors=P\tresolved=1\tat=5:1"));
+    // The child's shape carries the parent's field first and then its own.
+    assertTrue(hasLine(lines, "classInfo.field.0\tStructField\tname=x\ttype=int\tat=2:3"));
+    assertTrue(hasLine(lines, "classInfo.field.1\tStructField\tname=y\ttype=int\tat=6:3"));
+  });
+
+  test("a class diagnoses a duplicate member and a method/field clash", () => {
+    assertEqual("duplicate field 'x' in class 'P'",
+    failure("class P {\n  x: int;\n  x: int;\n}\n").message);
+    assertEqual("'x' is both a field and a method of class 'P'",
+    failure("class P {\n  x: int;\n  fn x(): int { return 1; }\n}\n").message);
+    assertEqual("'init' cannot be async: the constructor calls it without awaiting",
+    failure("class P {\n  async fn init() {}\n}\n").message);
   });
 });

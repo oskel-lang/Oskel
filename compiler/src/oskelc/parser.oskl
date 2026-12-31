@@ -276,6 +276,253 @@ fn _lessBytes(left: array, right: array): bool {
   return len(left) < len(right);
 }
 
+/**
+ * One declared class, as the parser records it: the members it wrote and the
+ * shape resolution computes from them. The `ClassInfo` node the constructor
+ * carries is built from this, so the two cannot disagree.
+ */
+class ClassRecord {
+  name: string;
+  parent: string;
+  interfaces: array;
+  ancestors: array;
+  fields: array;
+  methods: array;
+  line: int;
+  col: int;
+
+  fn init(name: string) {
+    self.name = name;
+    self.parent = "";
+    self.interfaces = [];
+    self.ancestors = [];
+    self.fields = [];
+    self.methods = [];
+    self.line = 0;
+    self.col = 0;
+  }
+
+  fn findMethod(name: string): any {
+    for method in self.methods {
+      if (ast.fieldOf(method, "name") == name) {
+        return method;
+      }
+    }
+    return nil;
+  }
+}
+
+/**
+ * The builder function name of a class (`$class$fields$X`), scoped to the
+ * parent's module when the class is spelled `mod.X`: the builder is called from
+ * the declaring module's scope, so a qualified class keeps its prefix.
+ */
+fn _builderName(className: string, kind: string): string {
+  var dot = -1;
+  var index = 0;
+  while (index < len(className)) {
+    if (className[index] == ".") {
+      dot = index;
+    }
+    index = index + 1;
+  }
+  let suffix = "$class$" + kind + "$";
+  if (dot < 0) {
+    return suffix + className;
+  }
+  return className[0: dot + 1] + suffix + className[dot + 1:];
+}
+
+/** The `ClassInfo` node a constructor carries. */
+fn _classInfoNode(info: ClassRecord, fields: array, methods: array): ast.Node {
+  return ast.classInfo(ast.Pos(info.line, info.col), info.name, info.parent, info.interfaces,
+  info.ancestors, true, fields, methods);
+}
+
+/**
+ * `fn $class$fields$Name() { ... }`: builds the instance's field map. A class
+ * with no parent writes it as a literal -- one entry per field, so the compiler
+ * can size the table once -- and a child calls its parent's builder and then
+ * assigns its own fields, which is what keeps an imported parent's defaults in
+ * the module that declared them.
+ */
+fn _fieldBuilder(own: ClassRecord, parent: string, line: int, col: int): ast.Node {
+  let at = ast.Pos(line, col);
+  var body = ast.blockStmt(at);
+  var slot = 0;
+  if (parent == "") {
+    var entries = [];
+    for field in own.fields {
+      let fieldAt = ast.fieldOf(field, "at");
+      let position = ast.Pos(fieldAt.line, fieldAt.col);
+      var value = ast.childOf(field, "init");
+      if (value == nil) {
+        value = ast.nilLiteral(position);
+      }
+      entries.push(ast.mapEntryLiteral(ast.fieldOf(field, "name"), value));
+    }
+    ast.listChild(body, "stmt", 0, _letWithInit(at, "$fields", ast.mapExpr(at, entries)));
+    slot = 1;
+  } else {
+    let call = ast.callExpr(at, ast.variableExpr(at, _builderName(parent, "fields")), [], "");
+    ast.listChild(body, "stmt", 0, _letWithInit(at, "$fields", call));
+    slot = 1;
+    for field in own.fields {
+      let fieldAt = ast.fieldOf(field, "at");
+      var value = ast.childOf(field, "init");
+      if (value == nil) {
+        value = ast.nilLiteral(at);
+      }
+      let fieldPos = ast.Pos(fieldAt.line, fieldAt.col);
+      let target = ast.memberExpr(fieldPos, ast.variableExpr(fieldPos, "$fields"),
+      ast.fieldOf(field, "name"), false);
+      let assign = ast.assignExpr(ast.Pos(fieldAt.line, fieldAt.col), "Eq", false, target, value);
+      ast.listChild(body, "stmt", slot, ast.exprStmt(ast.Pos(fieldAt.line, fieldAt.col), assign));
+      slot = slot + 1;
+    }
+  }
+  ast.listChild(body, "stmt", slot, ast.returnStmt(at, ast.variableExpr(at, "$fields")));
+  let decl = ast.fnDecl(at, _builderName(own.name, "fields"), ast.absentType(), [], "", at,
+  ast.noAttributes());
+  return ast.child(decl, "body", body);
+}
+
+/**
+ * `fn $class$methods$Name(self) { ... }`: clones the parent's method table (so an
+ * inherited method stays callable and overridable) under the hidden
+ * `$super$<parent>` key `super` reads, then attaches one lambda per method. The
+ * lambda's body is a **copy** of the method's block stamped at the method name,
+ * because the dump prints a lambda's body at the lambda.
+ */
+fn _methodBuilder(own: ClassRecord, parent: string, line: int, col: int): ast.Node {
+  let at = ast.Pos(line, col);
+  var body = ast.blockStmt(at);
+  var slot = 0;
+  if (parent == "") {
+    ast.listChild(body, "stmt", 0, _letWithInit(at, "$methods", ast.mapExpr(at, [])));
+    slot = 1;
+  } else {
+    let call = ast.callExpr(at, ast.variableExpr(at, _builderName(parent, "methods")),
+    [ast.variableExpr(at, "self")], "");
+    ast.listChild(body, "stmt", 0, _letWithInit(at, "$super", call));
+    let clone = ast.callExpr(at, ast.memberExpr(at, ast.variableExpr(at, "$super"), "clone",
+    false), [], "");
+    ast.listChild(body, "stmt", 1, _letWithInit(at, "$methods", clone));
+    let key = "$super$" + parent;
+    let target = ast.memberExpr(at, ast.variableExpr(at, "$methods"), key, false);
+    let assign = ast.assignExpr(at, "Eq", false, target, ast.variableExpr(at, "$super"));
+    ast.listChild(body, "stmt", 2, ast.exprStmt(at, assign));
+    slot = 3;
+  }
+  for method in own.methods {
+    let methodAt = ast.fieldOf(method, "at");
+    let position = ast.Pos(methodAt.line, methodAt.col);
+    let name = ast.fieldOf(method, "name");
+    let lambda = ast.lambdaExpr(position, ast.paramsOf(method),
+    _restampedCopy(ast.childOf(method, "body"), position), ast.fieldOf(method, "async"));
+    ast.setField(lambda, "name", own.name + "." + name);
+    ast.setField(lambda, "ret", ast.fieldOf(method, "ret"));
+    ast.setField(lambda, "owner", own.name);
+    let target = ast.memberExpr(position, ast.variableExpr(position, "$methods"), name, false);
+    let assign = ast.assignExpr(position, "Eq", false, target, lambda);
+    ast.listChild(body, "stmt", slot, ast.exprStmt(position, assign));
+    slot = slot + 1;
+  }
+  ast.listChild(body, "stmt", slot, ast.returnStmt(at, ast.variableExpr(at, "$methods")));
+  let decl = ast.fnDecl(at, _builderName(own.name, "methods"), ast.absentType(), [], "", at,
+  ast.noAttributes());
+  ast.listChild(decl, "param", 0, ast.param("self", ast.absentType(), false));
+  return ast.child(decl, "body", body);
+}
+
+/**
+ * The constructor body: build the field map, build the method table, tag the
+ * instance with its class, run `init` (the child's or the nearest inherited
+ * one) and answer `self`. Its parameter list is the effective `init`'s, which is
+ * why a caller writes `P(1, 2)` exactly as `init` declares it.
+ */
+fn _constructorBody(node: ast.Node, own: ClassRecord, effective: ClassRecord, line: int,
+col: int): ast.Node {
+  let at = ast.Pos(line, col);
+  var body = ast.blockStmt(at);
+  var slot = 0;
+  let fieldsCall = ast.callExpr(at, ast.variableExpr(at, _builderName(own.name, "fields")), [],
+  "");
+  ast.listChild(body, "stmt", slot, _letWithInit(at, "self", fieldsCall));
+  slot = slot + 1;
+  let methodsCall = ast.callExpr(at, ast.variableExpr(at, _builderName(own.name, "methods")),
+  [ast.variableExpr(at, "self")], "");
+  ast.listChild(body, "stmt", slot, _letWithInit(at, "$methods", methodsCall));
+  slot = slot + 1;
+  let setClass = ast.callExpr(at, ast.variableExpr(at, "$setClass"),
+  [ast.variableExpr(at, "self"), ast.stringLiteral(at, _bytes.fromString(own.name)),
+  ast.variableExpr(at, "$methods")], "");
+  ast.listChild(body, "stmt", slot, ast.exprStmt(at, setClass));
+  slot = slot + 1;
+  let init = effective.findMethod("init");
+  if (init != nil) {
+    var args = [];
+    for param in ast.paramsOf(init) {
+      args.push(ast.variableExpr(at, ast.fieldOf(param, "name")));
+    }
+    let call = ast.callExpr(at, ast.memberExpr(at, ast.variableExpr(at, "self"), "init", false),
+    args, "");
+    ast.listChild(body, "stmt", slot, ast.exprStmt(at, call));
+    slot = slot + 1;
+  }
+  ast.listChild(body, "stmt", slot, ast.returnStmt(at, ast.variableExpr(at, "self")));
+  // Every metadata child is rebuilt from the **effective** shape: a child's
+  // constructor carries the parent's fields first and its own methods merged in.
+  node.children = [];
+  var params = [];
+  if (init != nil) {
+    params = ast.paramsOf(init);
+  }
+  var slot = 0;
+  while (slot < len(params)) {
+    ast.listChild(node, "param", slot, params[slot]);
+    slot = slot + 1;
+  }
+  ast.child(node, "body", body);
+  slot = 0;
+  for field in effective.fields {
+    ast.listChild(node, "classField", slot, field);
+    slot = slot + 1;
+  }
+  slot = 0;
+  for method in effective.methods {
+    let sig = ast.classMethodSig(ast.fieldOf(method, "name"), ast.fieldOf(method, "ret"),
+    ast.fieldOf(method, "async"), ast.paramsOf(method));
+    ast.listChild(node, "classMethod", slot, sig);
+    slot = slot + 1;
+  }
+  ast.setField(node, "parent", effective.parent);
+  ast.setField(node, "ancestors", ast.joinedNames(effective.ancestors));
+  ast.setField(node, "interfaces", ast.joinedNames(effective.interfaces));
+  ast.setChild(node, "classInfo", _classInfoNode(effective, effective.fields, effective.methods));
+  return node;
+}
+
+/** A `let` with an initializer: the builder's own shape, which `letStmt` leaves to the caller. */
+fn _letWithInit(position: ast.Pos, name: string, value: ast.Node): ast.Node {
+  let decl = ast.letStmt(position, name, "Let", ast.absentType(), "", position,
+  ast.noAttributes());
+  return ast.child(decl, "init", value);
+}
+
+/** A shallow copy of a block re-stamped at `position`: the dump prints a lambda's body at the lambda. */
+fn _restampedCopy(block: ast.Node, position: ast.Pos): ast.Node {
+  let copy = ast.blockStmt(position);
+  for entry in block.children {
+    if (len(entry) == 3) {
+      ast.listChild(copy, entry[0], entry[1], entry[2]);
+    } else {
+      ast.child(copy, entry[0], entry[1]);
+    }
+  }
+  return copy;
+}
+
 /** The literal node a folded constant becomes, at the position the reference stamps. */
 fn _literalNode(position: ast.Pos, value: Constant): ast.Node {
   if (value.kind == "int") {
@@ -387,6 +634,8 @@ class Parser {
   nesting: int;
   /** The `const`s declared so far, by name: what a constant expression may read. */
   constants: map;
+  /** The classes declared in this module, by name, in declaration order. */
+  classes: map;
 
   fn init(tokens: array) {
     self.tokens = tokens;
@@ -395,6 +644,7 @@ class Parser {
     self.typeParams = [];
     self.nesting = 0;
     self.constants = {};
+    self.classes = {};
   }
 
   fn peek(offset: int): tok.Token {
@@ -472,6 +722,322 @@ class Parser {
 
   // ---------------------------------------------------------------- program
 
+  /**
+   * A `class` declaration (PHASE 6.8). A class is sugar: the parser records its
+   * members and returns the **constructor** `FnDeclStmt` (`ctor=1`) that
+   * `expandClassDeclarations` fills in once the whole module is parsed, because
+   * a class may extend one declared later in the file.
+   */
+  fn parseClassDecl(attributes: map): ast.Node {
+    let keyword = self.advance();
+    if (self.nesting > 0) {
+      return self.fail(keyword, "'class' is only allowed at the top level of a module");
+    }
+    let name = self.consume("Ident", "expected a class name");
+    if (self.classes.has(name.lexeme)) {
+      return self.fail(name, "class '${name.lexeme}' is already declared");
+    }
+    var parent = "";
+    if (self.accept("Extends")) {
+      let first = self.consume("Ident", "expected a parent class name");
+      parent = first.lexeme;
+      while (self.accept("Dot")) {
+        let part = self.consume("Ident", "expected a class name after '.'");
+        parent = parent + "." + part.lexeme;
+      }
+      if (parent == name.lexeme) {
+        return self.fail(name, "class '${name.lexeme}' cannot extend itself");
+      }
+    }
+    var interfaces = [];
+    if (self.accept("Implements")) {
+      while (true) {
+        let first = self.consume("Ident", "expected an interface name");
+        var interfaceName = first.lexeme;
+        while (self.accept("Dot")) {
+          let part = self.consume("Ident", "expected an interface name after '.'");
+          interfaceName = interfaceName + "." + part.lexeme;
+        }
+        interfaces.push(interfaceName);
+        if (!self.accept("Comma")) {
+          break;
+        }
+      }
+    }
+    self.consume("LBrace", "expected '{' to start the class body");
+    let info = ClassRecord(name.lexeme);
+    info.parent = parent;
+    info.interfaces = interfaces;
+    info.line = keyword.line;
+    info.col = keyword.col;
+    var seenFields = {};
+    var seenMethods = {};
+    while (!self.check("RBrace")) {
+      if (self.check("Eof")) {
+        return self.fail(self.ahead(), "expected '}' to close the class body");
+      }
+      if (self.skipEmptyStatement()) {
+        continue;
+      }
+      var isOverride = false;
+      while (self.check("At")) {
+        let at = self.advance();
+        let attribute = self.consume("Ident", "expected an attribute name after '@'");
+        if (attribute.lexeme != "Override") {
+          return self.fail(at, "'@${attribute.lexeme}' cannot be applied to a class member");
+        }
+        if (self.check("LParen")) {
+          return self.fail(attribute, "'@Override' does not take arguments");
+        }
+        if (isOverride) {
+          return self.fail(attribute, "annotation '@Override' is applied twice");
+        }
+        isOverride = true;
+      }
+      let isAsync = self.accept("Async");
+      if (isAsync) {
+        self.consume("Fn", "expected 'fn' after 'async'");
+      }
+      if (isAsync || self.accept("Fn")) {
+        let methodName = self.consume("Ident", "expected a method name");
+        if (methodName.lexeme == "self") {
+          return self.fail(methodName, "'self' is reserved inside a class");
+        }
+        if (isAsync && methodName.lexeme == "init") {
+          return self.fail(methodName,
+          "'init' cannot be async: the constructor calls it without awaiting");
+        }
+        if (isOverride && methodName.lexeme == "init") {
+          return self.fail(methodName,
+          "'@Override' cannot be applied to 'init': a constructor defines the child's signature");
+        }
+        if (seenMethods.has(methodName.lexeme)) {
+          return self.fail(methodName,
+          "duplicate method '${methodName.lexeme}' in class '${name.lexeme}'");
+        }
+        seenMethods[methodName.lexeme] = true;
+        let params = self.parseParams();
+        for param in params {
+          if (ast.fieldOf(param, "name") == "self") {
+            return self.fail(methodName, "'self' is reserved inside a class");
+          }
+        }
+        let ret = self.parseTypeAnnotation(true);
+        var body = nil;
+        self.nesting = self.nesting + 1;
+        if (self.check("Arrow")) {
+          let arrow = self.advance();
+          let isBlock = self.check("LBrace");
+          body = self.parseFunctionBody(arrow);
+          if (!isBlock) {
+            self.accept("Semicolon");
+          }
+        } else {
+          body = self.parseBlock();
+        }
+        self.nesting = self.nesting - 1;
+        let method = ast.classMethodInfo(self.pos(methodName), methodName.lexeme, ret,
+        name.lexeme, isAsync, isOverride, false, params, body);
+        info.methods.push(method);
+        continue;
+      }
+      if (isOverride) {
+        return self.fail(self.ahead(), "'@Override' applies only to a method");
+      }
+      let fieldName = self.consume("Ident", "expected a field or a method in the class body");
+      if (fieldName.lexeme == "self") {
+        return self.fail(fieldName, "'self' is reserved inside a class");
+      }
+      if (seenFields.has(fieldName.lexeme)) {
+        return self.fail(fieldName,
+        "duplicate field '${fieldName.lexeme}' in class '${name.lexeme}'");
+      }
+      seenFields[fieldName.lexeme] = true;
+      let fieldType = self.parseTypeAnnotation(false);
+      let field = ast.structField(self.pos(fieldName), fieldName.lexeme, fieldType);
+      if (self.accept("Eq")) {
+        ast.child(field, "init", self.parseExpression());
+      }
+      info.fields.push(field);
+      if (!self.accept("Semicolon") && !self.check("RBrace")) {
+        return self.fail(self.ahead(), "expected ';' or '}' after the class field");
+      }
+    }
+    self.consume("RBrace", "expected '}' to close the class body");
+    for method in info.methods {
+      let methodName = ast.fieldOf(method, "name");
+      if (seenFields.has(methodName)) {
+        return self.fail(self.ahead(),
+        "'${methodName}' is both a field and a method of class '${name.lexeme}'");
+      }
+    }
+    let init = info.findMethod("init");
+    if (init != nil) {
+      for param in ast.paramsOf(init) {
+        if (ast.fieldOf(param, "variadic")) {
+          return self.fail(keyword,
+          "'init' cannot take a variadic parameter: the constructor forwards its arguments " +
+          "one by one");
+        }
+      }
+    }
+    self.classes[name.lexeme] = info;
+    let position = ast.Pos(keyword.docLine, keyword.docCol);
+    let ctor = ast.fnDecl(self.pos(keyword), name.lexeme, ast.absentType(), [], keyword.doc,
+    position, attributes);
+    ast.setField(ctor, "ctor", true);
+    if (init != nil) {
+      var index = 0;
+      for param in ast.paramsOf(init) {
+        ast.listChild(ctor, "param", index, param);
+        index = index + 1;
+      }
+    }
+    ast.child(ctor, "body", ast.blockStmt(self.pos(keyword)));
+    var slot = 0;
+    for field in info.fields {
+      ast.listChild(ctor, "classField", slot, field);
+      slot = slot + 1;
+    }
+    slot = 0;
+    for method in info.methods {
+      let sig = ast.classMethodSig(ast.fieldOf(method, "name"), ast.fieldOf(method, "ret"),
+      ast.fieldOf(method, "async"), ast.paramsOf(method));
+      ast.listChild(ctor, "classMethod", slot, sig);
+      slot = slot + 1;
+    }
+    ast.child(ctor, "classInfo", _classInfoNode(info, info.fields, info.methods));
+    return ctor;
+  }
+
+  /**
+   * The effective shape of `name`: its own members plus, up the chain, the
+   * parent's fields (a field declared first keeps its index) and its methods (a
+   * child's method of the same name replaces the parent's, and must match its
+   * arity). A class extending one declared later in the file resolves because
+   * every declaration is recorded before this runs.
+   */
+  fn resolveClass(name: string, visiting: map): ClassRecord {
+    let own = self.classes[name];
+    let result = ClassRecord(own.name);
+    result.parent = own.parent;
+    result.interfaces = own.interfaces;
+    result.line = own.line;
+    result.col = own.col;
+    result.fields = own.fields;
+    result.methods = own.methods;
+    if (own.parent == "") {
+      return result;
+    }
+    if (visiting.has(name)) {
+      panic(_failureAt(own.line, own.col, "class '${name}' extends itself"));
+    }
+    if (!self.classes.has(own.parent)) {
+      panic(_failureAt(own.line, own.col, "class '${own.parent}' is not declared"));
+    }
+    visiting[name] = true;
+    let base = self.resolveClass(own.parent, visiting);
+    var fields = [];
+    for field in base.fields {
+      fields.push(field);
+    }
+    for field in own.fields {
+      fields.push(field);
+    }
+    var methods = [];
+    for method in base.methods {
+      methods.push(method);
+    }
+    for method in own.methods {
+      let methodName = ast.fieldOf(method, "name");
+      var replaced = false;
+      var slot = 0;
+      while (slot < len(methods)) {
+        if (ast.fieldOf(methods[slot], "name") == methodName) {
+          if (len(ast.paramsOf(methods[slot])) != len(ast.paramsOf(method))) {
+            let at = ast.fieldOf(method, "at");
+            panic(_failureAt(at.line, at.col,
+            "method '${methodName}' of class '${own.name}' must have the same arity as the " +
+            "method it overrides in '${own.parent}'"));
+          }
+          methods[slot] = method;
+          replaced = true;
+          break;
+        }
+        slot = slot + 1;
+      }
+      if (!replaced) {
+        methods.push(method);
+      }
+    }
+    var interfaces = [];
+    for interfaceName in base.interfaces {
+      interfaces.push(interfaceName);
+    }
+    for interfaceName in own.interfaces {
+      if (!_contains(interfaces, interfaceName)) {
+        interfaces.push(interfaceName);
+      }
+    }
+    var ancestors = [];
+    ancestors.push(own.parent);
+    for ancestor in base.ancestors {
+      if (!_contains(ancestors, ancestor)) {
+        ancestors.push(ancestor);
+      }
+    }
+    result.fields = fields;
+    result.methods = methods;
+    result.interfaces = interfaces;
+    result.ancestors = ancestors;
+    for field in fields {
+      let fieldName = ast.fieldOf(field, "name");
+      for method in methods {
+        if (ast.fieldOf(method, "name") == fieldName) {
+          let at = ast.fieldOf(field, "at");
+          panic(_failureAt(at.line, at.col,
+          "'${fieldName}' is both a field and a method in the hierarchy of '${own.name}'"));
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Fills in every class constructor: the field builder, the method builder and
+   * the constructor body. Runs before the constant pass, as the reference does,
+   * because the generated functions are ordinary declarations afterwards.
+   */
+  fn expandClassDeclarations(block: ast.Node) {
+    if (len(self.classes) == 0) {
+      return;
+    }
+    var expanded = [];
+    for entry in block.children {
+      if (len(entry) == 2) {
+        expanded.push(entry[1]);
+        continue;
+      }
+      let node = entry[2];
+      if (node.kind != "FnDeclStmt" || ast.fieldOf(node, "ctor") != true) {
+        expanded.push(node);
+        continue;
+      }
+      let own = self.classes[ast.fieldOf(node, "name")];
+      let effective = self.resolveClass(own.name, {});
+      let at = ast.fieldOf(node, "at");
+      expanded.push(_fieldBuilder(own, effective.parent, at.line, at.col));
+      expanded.push(_methodBuilder(own, effective.parent, at.line, at.col));
+      expanded.push(_constructorBody(node, own, effective, at.line, at.col));
+    }
+    block.children = [];
+    var index = 0;
+    while (index < len(expanded)) {
+      ast.listChild(block, "stmt", index, expanded[index]);
+      index = index + 1;
+    }
+  }
+
   fn parseProgram(): ast.Node {
     let start = self.pos(self.ahead());
     let block = ast.blockStmt(start);
@@ -481,6 +1047,7 @@ class Parser {
       }
       self.appendStatement(block);
     }
+    self.expandClassDeclarations(block);
     self.resolveTopLevelConstants(block);
     return block;
   }
@@ -597,6 +1164,9 @@ class Parser {
     }
     if (token.kind == "Const") {
       return self.parseVarDecl(ast.noAttributes());
+    }
+    if (token.kind == "Class") {
+      return self.parseClassDecl(ast.noAttributes());
     }
     if (token.kind == "Fn") {
       return self.parseFnDecl(ast.noAttributes());
@@ -1244,6 +1814,9 @@ class Parser {
         }
         if (attributes["test"]) {
           panic(_failure(at, "'@Test' applies only to a function"));
+        }
+        if (kind == "Class") {
+          return self.parseClassDecl(attributes);
         }
         return self.refuse(self.ahead(), "an attributed declaration");
       }
