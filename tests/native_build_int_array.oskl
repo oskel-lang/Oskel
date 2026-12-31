@@ -87,6 +87,13 @@ fn main(): void {
   var mixed2 = [1, 2, 3];
   mixed2[1] = 2.5;
   print("widened by store ${describe(mixed2)}");
+  // `contains`/`indexOf` convert the receiver, and the conversion allocates:
+  // the arena cursor has to survive the call, or the next allocation hands out
+  // the block the conversion just built.
+  var scanned = [];
+  for i in 0..20 { scanned.push(i); }
+  print("scanned ${scanned.indexOf(19)} ${scanned.contains(20)}");
+  print("scanned join ${scanned.join(",")}");
   var mixed3 = [1, 2, 3];
   print("widened by concat ${describe(mixed3.concat(["z"]))}");
   // An append at index == length goes through the same widening as `push`, and

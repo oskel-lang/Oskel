@@ -4353,14 +4353,17 @@ void emitArrayContainsMethod(CodeGen& cg, CodeGen::Label label, const Collection
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.push(R13);
-  cg.push(R14);
-  cg.subRegImm32(Rsp, 16);
+  cg.subRegImm32(Rsp, 48);
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
+  // The needle goes to the frame, not to `r13`/`r14`: the converter allocates,
+  // and those two are the arena cursor and end -- restoring them after the call
+  // rewinds the cursor past the block it just handed out.
+  cg.movFromMem(R10, Rdi, 0);
+  cg.movToMem(Rbp, -48, R10);  // needle tag
+  cg.movFromMem(R10, Rdi, 8);
+  cg.movToMem(Rbp, -56, R10);  // needle payload
   emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
-  cg.movFromMem(R13, Rdi, 0);  // needle tag
-  cg.movFromMem(R14, Rdi, 8);  // needle payload
   cg.movFromMem(Rax, Rbx, kTableLengthOffset);
   cg.movToMem(Rbp, -40, Rax);  // len
   cg.xorReg(R12, R12);         // index
@@ -4374,8 +4377,8 @@ void emitArrayContainsMethod(CodeGen& cg, CodeGen::Label label, const Collection
   cg.addReg(R9, R10);                           // &item
   cg.movFromMem(Rdi, R9, 0);
   cg.movFromMem(Rsi, R9, 8);
-  cg.movReg(Rdx, R13);
-  cg.movReg(Rcx, R14);
+  cg.movFromMem(Rdx, Rbp, -48);
+  cg.movFromMem(Rcx, Rbp, -56);
   cg.movImm(R8, static_cast<std::int64_t>(AotCompareOp::Eq));
   cg.callLabel(env.compare);
   cg.testReg(Rdx);
@@ -4390,9 +4393,7 @@ void emitArrayContainsMethod(CodeGen& cg, CodeGen::Label label, const Collection
   cg.movImm(Rax, kTagBool);
   cg.xorReg(Rdx, Rdx);
   cg.bind(done);
-  cg.addImm32(Rsp, 16);
-  cg.pop(R14);
-  cg.pop(R13);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -4415,14 +4416,17 @@ void emitArrayIndexOfMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.push(R13);
-  cg.push(R14);
-  cg.subRegImm32(Rsp, 16);
+  cg.subRegImm32(Rsp, 48);
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
+  // The needle goes to the frame, not to `r13`/`r14`: the converter allocates,
+  // and those two are the arena cursor and end -- restoring them after the call
+  // rewinds the cursor past the block it just handed out.
+  cg.movFromMem(R10, Rdi, 0);
+  cg.movToMem(Rbp, -48, R10);  // needle tag
+  cg.movFromMem(R10, Rdi, 8);
+  cg.movToMem(Rbp, -56, R10);  // needle payload
   emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
-  cg.movFromMem(R13, Rdi, 0);  // needle tag
-  cg.movFromMem(R14, Rdi, 8);  // needle payload
   cg.movFromMem(Rax, Rbx, kTableLengthOffset);
   cg.movToMem(Rbp, -40, Rax);  // len
   cg.xorReg(R12, R12);         // index
@@ -4436,8 +4440,8 @@ void emitArrayIndexOfMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   cg.addReg(R9, R10);
   cg.movFromMem(Rdi, R9, 0);
   cg.movFromMem(Rsi, R9, 8);
-  cg.movReg(Rdx, R13);
-  cg.movReg(Rcx, R14);
+  cg.movFromMem(Rdx, Rbp, -48);
+  cg.movFromMem(Rcx, Rbp, -56);
   cg.movImm(R8, static_cast<std::int64_t>(AotCompareOp::Eq));
   cg.callLabel(env.compare);
   cg.testReg(Rdx);
@@ -4452,9 +4456,7 @@ void emitArrayIndexOfMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   cg.movImm(Rax, kTagInt);
   cg.movImm(Rdx, -1);
   cg.bind(done);
-  cg.addImm32(Rsp, 16);
-  cg.pop(R14);
-  cg.pop(R13);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);

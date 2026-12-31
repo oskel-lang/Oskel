@@ -5594,6 +5594,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         CodeGen::Label haveIndex = cg.newLabel();
         CodeGen::Label exhausted = cg.newLabel();
         CodeGen::Label finish = cg.newLabel();
+        CodeGen::Label intItem = cg.newLabel();
+        CodeGen::Label itemRead = cg.newLabel();
         cg.cmpImm32(X64Reg::Rsi, static_cast<std::int32_t>(AotTag::Array));
         cg.jcc(Jcc::Ne, notArray);
         if (instr.d >= 0) cg.jmp(generic);  // only a map fills the value slot
@@ -5612,11 +5614,26 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.cmpReg(X64Reg::R9, X64Reg::R10);
         cg.jcc(Jcc::Ge, exhausted);
         cg.movFromMem(X64Reg::R11, X64Reg::Rdx, 16);
+        // A specialized `int` array yields bare payloads (PHASE 14.23), so the
+        // stride and the tag come from the header's kind bit, not from a
+        // constant.
+        cg.movFromMem(X64Reg::R10, X64Reg::Rdx,
+                      static_cast<std::int64_t>(kAotArrayCapacityOffset));
+        cg.testReg(X64Reg::R10);
+        cg.jcc(Jcc::S, intItem);
         cg.movReg(X64Reg::R8, X64Reg::R9);
         cg.shlImm8(X64Reg::R8, 4);
         cg.addReg(X64Reg::R11, X64Reg::R8);
         cg.movFromMem(X64Reg::R8, X64Reg::R11, 0);
         cg.movFromMem(X64Reg::R10, X64Reg::R11, 8);
+        cg.jmp(itemRead);
+        cg.bind(intItem);
+        cg.movReg(X64Reg::R8, X64Reg::R9);
+        cg.shlImm8(X64Reg::R8, 3);
+        cg.addReg(X64Reg::R11, X64Reg::R8);
+        cg.movFromMem(X64Reg::R10, X64Reg::R11, 0);
+        cg.movImm(X64Reg::R8, static_cast<std::int64_t>(AotTag::Int));
+        cg.bind(itemRead);
         storeValue(cg, instr.a, X64Reg::R8, X64Reg::R10);
         cg.addImm32(X64Reg::R9, 1);
         cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
