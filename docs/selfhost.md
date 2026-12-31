@@ -381,7 +381,13 @@ its own dump and its own differential gate:
   reading it at the keyword instead lost every documented `@MustUse`/`@Deprecated`
   function in `std`, which is what 42 corpus files were waiting on. The read has
   to happen at the head of the declaration, before the body: a body is a block
-  of statements, and the first of them clears the pending copy.
+  of statements, and the first of them clears the pending copy. The pending copy
+  also *wins* over a comment written on the keyword itself, because the reference
+  reads the comment where the `@` is and never replaces it -- `std/ui.oskl`
+  writes a comment between an attribute and its `fn`, and that one documents
+  nothing. A class *member* carries its comment the same way (`StructField` and
+  `ClassMethodInfo` print `doc`/`docAt`), read at the head of the member so an
+  attributed method and a plain field agree.
   Three checks are diagnostics the slice does not carry yet: the `@Override`
   verification, the `implements` check and the
   `init`-assigns-every-non-nullable-field walk. They reject a program rather

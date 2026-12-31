@@ -34,6 +34,7 @@ benchmarks/fib.oskl
 benchmarks/memory.oskl
 benchmarks/startup.oskl
 benchmarks/strings.oskl
+compiler/src/oskelc/source.oskl
 compiler/src/oskelc/token.oskl
 compiler/tests/lexer.oskl
 examples/animation.oskl
@@ -124,6 +125,7 @@ std/collections/key.oskl
 std/compress.oskl
 std/crypto.oskl
 std/crypto/aes.oskl
+std/csv.oskl
 std/ctype.oskl
 std/date.oskl
 std/difflib.oskl
@@ -134,6 +136,8 @@ std/functools.oskl
 std/glob.oskl
 std/hash.oskl
 std/heapq.oskl
+std/http/Request.oskl
+std/http/Response.oskl
 std/http/cookie.oskl
 std/http/headers.oskl
 std/http/mime.oskl
@@ -142,10 +146,12 @@ std/image.oskl
 std/ini.oskl
 std/internal/unicode_tables.oskl
 std/io.oskl
+std/io/StringReader.oskl
 std/io/reader.oskl
 std/io/text.oskl
 std/io/writer.oskl
 std/itertools.oskl
+std/json.oskl
 std/jwt.oskl
 std/lang/String.oskl
 std/log/file.oskl
@@ -164,9 +170,14 @@ std/tar.oskl
 std/template.oskl
 std/test.oskl
 std/textwrap.oskl
+std/toml.oskl
 std/totp.oskl
+std/ui.oskl
 std/ui/browser.oskl
 std/ui/webview.oskl
+std/ui/widgets/Component.oskl
+std/ui/widgets/Event.oskl
+std/ui/widgets/MenuItem.oskl
 std/ui/widgets/internal.oskl
 std/ui/window.oskl
 std/unicode.oskl
@@ -753,6 +764,7 @@ tools/backlog_dashboard/src/backlog_dashboard/main.oskl
 tools/backlog_numbers/src/backlog_numbers/main.oskl
 tools/bindgen/src/bindgen/cxxbind.oskl
 tools/bindgen/src/bindgen/ffi.oskl
+tools/bindgen/src/bindgen/generator.oskl
 tools/bindgen/src/bindgen/lexer.oskl
 tools/bindgen/src/bindgen/main.oskl
 tools/bindgen/src/bindgen/text.oskl
