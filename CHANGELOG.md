@@ -36,7 +36,6 @@ may change between minor versions.
   SHA-1, SHA-256 and SHA-512 -- and they run byte for byte on the VM, both AOT
   emitters and WebAssembly. `std.hash` gained `hmacSha1`/`hmacSha1Hex` for the
   default algorithm.
->>>>>>> origin/main
 - **`std.jwt`: JSON Web Tokens over HMAC (`HS256`, `HS384`, `HS512`).**
   `sign` writes the compact token and `tryVerify`/`verify` check it. The three
   decisions that make an HMAC JWT safe are the module's, not the caller's: the
