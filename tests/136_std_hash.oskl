@@ -8,6 +8,7 @@ print("sha256 abc    =", sha256Hex("abc"));
 print("sha1 empty    =", sha1Hex(""));
 print("sha1 abc      =", sha1Hex("abc"));
 print("hmac key/fox  =", hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog"));
+print("hmac-sha1 key/fox =", hmacSha1Hex("key", "The quick brown fox jumps over the lazy dog"));
 print("crc32 123456789 =", crc32("123456789"));
 print("sha256 1000a  =", sha256Hex("a".repeat(1000)));
 print("sha1 1000a    =", sha1Hex("a".repeat(1000)));
@@ -55,6 +56,10 @@ assert(len(sha3_224("")) == 28 && len(sha3_256("")) == 32 && len(sha3_384("")) =
 assert(len(shake128("x", 0)) == 0 && len(shake128("x", 1)) == 1 && len(shake128("x", 169)) == 169, "shake lengths");
 
 assert(hmacSha512Hex("key", "The quick brown fox jumps over the lazy dog") == "b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a", "hmac-sha512");
+// RFC 2202 section 3, case 2 (a short key) and case 6's shape: an 80-byte key,
+// longer than the 64-byte block, is hashed before it pads.
+assert(hmacSha1Hex("Jefe", "what do ya want for nothing?") == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79", "hmac-sha1 rfc 2202");
+assert(hmacSha1Hex("k".repeat(80), "Test Using Larger Than Block-Size Key - Hash Key First") == "a08bbef5673f2c2a8bc6faf91fb5fb9b5ef7da35", "hmac-sha1 long key");
 assert(hmacSha512Hex("k".repeat(200), "message") == "a478fecf5c141a239f904428ccefd58b93140691b2111d79148cb120c51a5e169ac7cf8fe0c8da81b16f86fd479e4118b882a04ef1725bf16be494bffd564a54", "hmac-sha512 long key");
 assert(len(sha512("x")) == 64, "sha512 length");
 assert(len(sha384("x")) == 48, "sha384 length");

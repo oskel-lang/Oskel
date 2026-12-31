@@ -154,6 +154,7 @@
 - [std.thread](std.thread.md) — Standard library: OS threads, mutexes and channels (PHASE 15.1).
 - [std.time](std.time.md) — Standard library: durations and clocks.
 - [std.toml](std.toml.md) — Standard library: TOML, the format `oskel.toml` and `oskel.lock` are written in.
+- [std.totp](std.totp.md) — One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238) over the HMAC algorithms of std.hash.
 - [std.ui](std.ui.md) — Standard library: declarative widgets and a headless layout.
 - [std.ui.animation](std.ui.animation.md) — Animation primitives for `std.ui`.
 - [std.ui.browser](std.ui.browser.md) — Browser event bridge for a `std.ui` tree.

@@ -159,6 +159,7 @@ The language surface this reference documents is implemented on the development 
    - [12.46 Security and secret material](#1246-security-and-secret-material)
   - [12.47 Authenticated encryption](#1247-authenticated-encryption)
   - [12.48 JSON Web Tokens](#1248-json-web-tokens)
+  - [12.49 One-time passwords](#1249-one-time-passwords)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -7532,6 +7533,61 @@ so a public key must never be passed here. `sign` reproduces the reference
 implementation's tokens byte for byte -- `tests/native_build_jwt.oskl` fixes
 tokens minted by PyJWT -- and the whole module is plain Oskel, so the VM,
 `oskel build`, WebAssembly and the arm64 lowering agree.
+
+### 12.49 One-time passwords
+
+`import std.totp;` implements HOTP (RFC 4226) and TOTP (RFC 6238) -- the six-
+and eight-digit codes an authenticator app shows -- over the HMAC of
+`std.hash`. HOTP is the counter-based primitive and TOTP is the same primitive
+with the counter read off the clock.
+
+| Function | Description |
+| --- | --- |
+| `hotp(secret, counter[, options])` | The RFC 4226 code of a counter. |
+| `totp(secret[, options])` | The code of an instant (`at`, default now). |
+| `counterAt(seconds[, options])` | The counter an instant falls in. |
+| `verifyHotp(secret, code, counter[, options])` | Constant-time check of one counter. |
+| `verifyTotp(secret, code[, options])` | The same, `window` steps either side of now. |
+| `uri(secret, {"issuer": ..., "account": ...})` | The `otpauth://` URI an app reads. |
+
+```oskl
+import std.totp;
+
+let secret = "JBSWY3DPEHPK3PXP";              // base32, as the QR code carries it
+let code = totp(secret);                       // this 30-second step
+verifyTotp(secret, code);                      // true, and true one step either side
+uri(secret, {"issuer": "ACME", "account": "alice@acme.test"});
+// otpauth://totp/ACME:alice%40acme.test?secret=JBSWY3DPEHPK3PXP&issuer=ACME&...
+```
+
+Options are `digits` (6 to 8, default 6), `algorithm` (`SHA1`, `SHA256` or
+`SHA512`, default `SHA1`), `period` (seconds, default 30), `t0` (the epoch the
+period grid starts at, default 0), `at` (the instant, default `time()`) and, for
+the verifiers, `window` (default 1). An unknown key is an error, so a typo
+cannot silently change the code a verifier expects.
+
+**The secret is a key, not a password.** It arrives as base32 text -- upper or
+lower case, with `=` padding, spaces or hyphens, in any of the spellings an app
+prints -- or as a byte array, and it is never stretched: a one-time-password
+secret is 160 bits the server generated, not a human choice. A string is always
+read as base32, so an ASCII passphrase has to be passed as bytes
+(`std.bytes.fromString(...)`) and is then used exactly as written.
+
+**A code is compared in time that does not depend on the match**
+(`std.hash.constantTimeEqual`), and only inside a window: a phone clock drifts,
+so `verifyTotp` asks for the codes `window` steps before and after the current
+one. The default of `1` accepts the previous, the current and the next step;
+every extra step is another code an attacker may guess, so widen the window only
+as far as the drift requires. A code may arrive with spaces or hyphens
+(`081 804`), which are dropped before the length and digit checks.
+
+The values are the RFCs' own: `tests/193_std_totp.oskl` fixes the ten codes of
+RFC 4226 Appendix D and the eighteen of RFC 6238 Appendix B (SHA-1, SHA-256 and
+SHA-512 at six instants), and the same codes, the window, the URI and the
+refusals run byte for byte on the VM, a compiled image and WebAssembly in
+`tests/native_build_totp.oskl`. The module is plain Oskel over
+`std.encoding.base32Decode`, `std.hash.hmacSha1` and string arithmetic, so all
+three engines agree by construction.
 
 ## 13. Errors and diagnostics
 

@@ -1,0 +1,387 @@
+/**
+ * One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238) over the HMAC
+ * algorithms of {@link std.hash}.
+ *
+ * `hotp` is the counter-based primitive: a code is `HMAC(key, counter)` with
+ * the RFC 4226 dynamic truncation, rendered as `digits` decimal characters.
+ * `totp` is the same primitive with the counter derived from the clock, which
+ * is what an authenticator app shows: `counter = (now - t0) / period`.
+ *
+ * The two rules a verifier gets wrong, and this module does not:
+ *
+ * - **The secret is a key, not a password.** It is decoded from base32 (the
+ *   form an authenticator app is given) or taken as bytes, and it is never
+ *   stretched: a one-time-password secret is 160 bits of entropy from the
+ *   server, not a human choice.
+ * - **A code is compared in constant time and accepted only inside a window.**
+ *   `verifyTotp` compares with {@link std.hash.constantTimeEqual} and asks for
+ *   the codes `window` steps before and after the current one, because a phone
+ *   clock drifts. A window of `1` (the default) accepts the previous, the
+ *   current and the next code; widen it only as far as the drift requires,
+ *   since every extra step is another code an attacker may guess.
+ *
+ * The module is pure Oskel over {@link std.encoding.base32Decode},
+ * {@link std.hash.hmacSha1} and string arithmetic, so the VM, a compiled image
+ * and WebAssembly agree by construction.
+ *
+ * ```
+ * let secret = "JBSWY3DPEHPK3PXP";           // base32, as an app receives it
+ * let code = totp(secret);                    // the code for this instant
+ * verifyTotp(secret, code);                   // true
+ * uri(secret, {"issuer": "ACME", "account": "alice@acme.test"});
+ * // otpauth://totp/ACME:alice%40acme.test?secret=JBSWY3DPEHPK3PXP&...
+ * ```
+ */
+
+import std.encoding as encoding;
+import std.hash as hash;
+import std.url as url;
+
+let _ALGORITHMS = ["SHA1", "SHA256", "SHA512"];
+const _DEFAULT_PERIOD = 30;
+const _DEFAULT_DIGITS = 6;
+const _DEFAULT_WINDOW = 1;
+
+/** The default option map of `what`, or the error text a bad one answers. */
+fn _options(what: string, given: any): any {
+  let options = {"digits": _DEFAULT_DIGITS, "algorithm": "SHA1"};
+  if (what == "totp" || what == "verifyTotp" || what == "uri" || what == "counterAt") {
+    options["period"] = _DEFAULT_PERIOD;
+  }
+  if (what == "totp" || what == "verifyTotp" || what == "counterAt") {
+    options["t0"] = 0;
+  }
+  if (what == "totp" || what == "verifyTotp") {
+    options["at"] = time();
+  }
+  if (what == "verifyTotp") {
+    options["window"] = _DEFAULT_WINDOW;
+  }
+  if (what == "uri") {
+    options["issuer"] = nil;
+    options["account"] = nil;
+  }
+  if (given == nil) {
+    return options;
+  }
+  if (type(given) != "map") {
+    return "std.totp: the options argument must be a map";
+  }
+  var allowed = "digits, algorithm";
+  if (what == "totp" || what == "verifyTotp" || what == "counterAt") {
+    allowed = allowed + ", period, t0";
+  }
+  if (what == "uri") {
+    allowed = allowed + ", period";
+  }
+  if (what == "totp" || what == "verifyTotp") {
+    allowed = allowed + ", at";
+  }
+  if (what == "verifyTotp") {
+    allowed = allowed + ", window";
+  }
+  if (what == "uri") {
+    allowed = allowed + ", issuer, account";
+  }
+  for key in given {
+    if (!(key in options)) {
+      return "std.totp: unknown option '" + key + "' (" + allowed + ")";
+    }
+    options[key] = given[key];
+  }
+  let digits = options["digits"];
+  if (type(digits) != "int" || digits < 6 || digits > 8) {
+    return "std.totp: 'digits' must be an int between 6 and 8";
+  }
+  let algorithm = options["algorithm"];
+  if (type(algorithm) != "string" || !(algorithm.upper() in _ALGORITHMS)) {
+    return "std.totp: 'algorithm' must be one of " + _ALGORITHMS.join(", ");
+  }
+  options["algorithm"] = algorithm.upper();
+  if ("period" in options) {
+    let period = options["period"];
+    if (type(period) != "int" || period < 1) {
+      return "std.totp: 'period' must be a positive int (seconds)";
+    }
+  }
+  if ("t0" in options) {
+    let t0 = options["t0"];
+    if (type(t0) != "int") {
+      return "std.totp: 't0' must be an int (seconds)";
+    }
+  }
+  if ("at" in options) {
+    let at = options["at"];
+    if (type(at) != "int") {
+      return "std.totp: 'at' must be an int (seconds)";
+    }
+  }
+  if ("window" in options) {
+    let window = options["window"];
+    if (type(window) != "int" || window < 0) {
+      return "std.totp: 'window' must be a non-negative int";
+    }
+  }
+  if ("issuer" in options) {
+    let issuer = options["issuer"];
+    if (issuer != nil && (type(issuer) != "string" || issuer.trim() == "")) {
+      return "std.totp: 'issuer' must be a non-empty string";
+    }
+  }
+  if ("account" in options) {
+    let account = options["account"];
+    if (account != nil && (type(account) != "string" || account.trim() == "")) {
+      return "std.totp: 'account' must be a non-empty string";
+    }
+  }
+  return options;
+}
+
+/** The key bytes of `secret`, which is base32 text or a byte array. */
+fn _secretBytes(secret: any): array {
+  var bytes = [];
+  if (type(secret) == "string") {
+    let text = secret.replace("-", "").replace(" ", "").trim();
+    if (text == "") {
+      panic("std.totp: the secret is empty");
+    }
+    bytes = encoding.base32Decode(text);
+  } else if (type(secret) == "array") {
+    for b in secret {
+      if (type(b) != "int" || b < 0 || b > 255) {
+        panic("std.totp: the secret bytes must be ints in 0..255");
+      }
+      bytes.push(b);
+    }
+  } else {
+    panic("std.totp: the secret must be base32 text or a byte array");
+  }
+  if (len(bytes) == 0) {
+    panic("std.totp: the secret is empty");
+  }
+  return bytes;
+}
+
+/** The HMAC tag of `message` under `key` for `algorithm`. */
+fn _tag(key: any, message: array, algorithm: string): array {
+  if (algorithm == "SHA256") {
+    return hash.hmacSha256(key, message);
+  }
+  if (algorithm == "SHA512") {
+    return hash.hmacSha512(key, message);
+  }
+  return hash.hmacSha1(key, message);
+}
+
+/** The 8-byte big-endian encoding of a non-negative counter. */
+fn _counterBytes(counter: int): array {
+  let out = [];
+  var shift = 56;
+  while (shift >= 0) {
+    out.push((counter >> shift) & 0xFF);
+    shift = shift - 8;
+  }
+  return out;
+}
+
+/** The RFC 4226 dynamic truncation of `mac`, as an int. */
+fn _truncate(mac: array): int {
+  let offset = mac[len(mac) - 1] & 0x0F;
+  return ((mac[offset] & 0x7F) << 24) |
+  ((mac[offset + 1] & 0xFF) << 16) |
+  ((mac[offset + 2] & 0xFF) << 8) |
+  (mac[offset + 3] & 0xFF);
+}
+
+/** The `digits`-character code of `counter`, zero-padded on the left. */
+fn _code(secret: any, counter: int, options: map): string {
+  let mac = _tag(secret, _counterBytes(counter), options["algorithm"]);
+  let digits = options["digits"];
+  var modulus = 1;
+  var i = 0;
+  while (i < digits) {
+    modulus = modulus * 10;
+    i = i + 1;
+  }
+  return str(_truncate(mac) % modulus).padStart(digits, "0");
+}
+
+/** `code` as its digits only: surrounding blanks and inner spaces dropped. */
+fn _codeText(code: any, digits: int): string {
+  if (type(code) != "string") {
+    panic("std.totp: the code must be a string");
+  }
+  var text = "";
+  for c in code {
+    if (c == " " || c == "-") {
+      continue;
+    }
+    text = text + c;
+  }
+  if (len(text) != digits) {
+    panic("std.totp: the code must be " + str(digits) + " digits");
+  }
+  for c in text {
+    if (c < "0" || c > "9") {
+      panic("std.totp: the code must be " + str(digits) + " digits");
+    }
+  }
+  return text;
+}
+
+/** The counter `seconds` falls in: `(seconds - t0) / period`, floored at 0. */
+fn _counterOf(seconds: int, options: map): int {
+  let step = seconds - options["t0"];
+  if (step < 0) {
+    return 0;
+  }
+  return step / options["period"];
+}
+
+/** The counter `seconds` falls in: `(seconds - t0) / period`, floored at 0. */
+@MustUse
+fn counterAt(seconds: int, rest: any...): int {
+  var given: any = nil;
+  if (len(rest) > 0) {
+    given = rest[0];
+  }
+  let options = _options("counterAt", given);
+  if (type(options) == "string") {
+    panic(options);
+  }
+  return _counterOf(seconds, options);
+}
+
+/**
+ * The HOTP code of `counter` for `secret` (base32 text or bytes).
+ *
+ * `options` accepts `digits` (6..8, default 6) and `algorithm` (`SHA1`,
+ * `SHA256` or `SHA512`, default `SHA1`).
+ */
+@MustUse
+fn hotp(secret: any, counter: int, rest: any...): string {
+  var given: any = nil;
+  if (len(rest) > 0) {
+    given = rest[0];
+  }
+  let options = _options("hotp", given);
+  if (type(options) == "string") {
+    panic(options);
+  }
+  if (type(counter) != "int" || counter < 0) {
+    panic("std.totp: the counter must be a non-negative int");
+  }
+  return _code(_secretBytes(secret), counter, options);
+}
+
+/**
+ * The TOTP code of the instant `at` (default: now) for `secret`.
+ *
+ * `options` accepts `digits`, `algorithm`, `period` (seconds, default 30),
+ * `t0` (the epoch the period grid starts at, default 0) and `at` (the instant,
+ * default `time()`).
+ */
+@MustUse
+fn totp(secret: any, rest: any...): string {
+  var given: any = nil;
+  if (len(rest) > 0) {
+    given = rest[0];
+  }
+  let options = _options("totp", given);
+  if (type(options) == "string") {
+    panic(options);
+  }
+  return _code(_secretBytes(secret), _counterOf(options["at"], options), options);
+}
+
+/**
+ * True when `code` is the HOTP code of `counter` for `secret`.
+ *
+ * The comparison is constant time, so a wrong code leaks neither its position
+ * nor how many digits matched.
+ */
+@MustUse
+fn verifyHotp(secret: any, code: any, counter: int, rest: any...): bool {
+  var given: any = nil;
+  if (len(rest) > 0) {
+    given = rest[0];
+  }
+  let options = _options("verifyHotp", given);
+  if (type(options) == "string") {
+    panic(options);
+  }
+  if (type(counter) != "int" || counter < 0) {
+    panic("std.totp: the counter must be a non-negative int");
+  }
+  let key = _secretBytes(secret);
+  let text = _codeText(code, options["digits"]);
+  return hash.constantTimeEqual(_code(key, counter, options), text);
+}
+
+/**
+ * True when `code` is the TOTP code of `at` (default: now), `window` steps
+ * either side of it for `secret`.
+ *
+ * A phone clock drifts, so the default window of `1` accepts the code of the
+ * previous, the current and the next period. Each extra step is another code an
+ * attacker may guess, so keep the window as small as the drift requires.
+ */
+@MustUse
+fn verifyTotp(secret: any, code: any, rest: any...): bool {
+  var given: any = nil;
+  if (len(rest) > 0) {
+    given = rest[0];
+  }
+  let options = _options("verifyTotp", given);
+  if (type(options) == "string") {
+    panic(options);
+  }
+  let key = _secretBytes(secret);
+  let text = _codeText(code, options["digits"]);
+  let counter = _counterOf(options["at"], options);
+  let window = options["window"];
+  var step = -window;
+  while (step <= window) {
+    let candidate = counter + step;
+    if (candidate >= 0 && hash.constantTimeEqual(_code(key, candidate, options), text)) {
+      return true;
+    }
+    step = step + 1;
+  }
+  return false;
+}
+
+/**
+ * The `otpauth://totp/...` URI an authenticator app reads, per the Key URI
+ * Format: `issuer` and `account` label the entry, and `secret`, `algorithm`,
+ * `digits` and `period` describe the code.
+ *
+ * `options` must carry `issuer` and `account`; it accepts `digits`,
+ * `algorithm` and `period`. `t0` is refused, because the URI has no field that
+ * carries it and an app would then compute a different code.
+ */
+@MustUse
+fn uri(secret: any, rest: any...): string {
+  var given: any = nil;
+  if (len(rest) > 0) {
+    given = rest[0];
+  }
+  let options = _options("uri", given);
+  if (type(options) == "string") {
+    panic(options);
+  }
+  if (options["issuer"] == nil || options["account"] == nil) {
+    panic("std.totp: uri() needs 'issuer' and 'account'");
+  }
+  let key = _secretBytes(secret);
+  let encoded = encoding.base32Encode(key).replace("=", "");
+  // The `:` between issuer and account is the label's own separator, so the two
+  // halves are encoded one by one and the colon stays literal.
+  let label = url.encodeComponent(options["issuer"]) + ":" + url.encodeComponent(options["account"]);
+  return "otpauth://totp/" + label +
+  "?secret=" + encoded +
+  "&issuer=" + url.encodeComponent(options["issuer"]) +
+  "&algorithm=" + options["algorithm"] +
+  "&digits=" + str(options["digits"]) +
+  "&period=" + str(options["period"]);
+}

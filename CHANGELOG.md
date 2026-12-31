@@ -17,6 +17,18 @@ may change between minor versions.
   vectors and the rate boundary, where the padding suffix and `0x80` share the
   last byte of a block, and the module stays plain Oskel, so the VM, both AOT
   emitters, WebAssembly and arm64 under qemu agree byte for byte.
+- **`std.totp`: HOTP (RFC 4226) and TOTP (RFC 6238).** `hotp` is the
+  counter-based code and `totp` the same primitive with the counter read off
+  the clock; `verifyHotp`/`verifyTotp` compare in constant time inside a drift
+  window (one step either side by default), and `uri` writes the `otpauth://`
+  provisioning URI an authenticator app reads. The secret is base32 text in any
+  spelling an app prints, or bytes, and is never stretched; a code may arrive
+  with spaces or hyphens. The fixtures are the RFCs' own vectors -- the ten
+  codes of RFC 4226 Appendix D and the eighteen of RFC 6238 Appendix B over
+  SHA-1, SHA-256 and SHA-512 -- and they run byte for byte on the VM, both AOT
+  emitters and WebAssembly. `std.hash` gained `hmacSha1`/`hmacSha1Hex` for the
+  default algorithm.
+>>>>>>> origin/main
 - **`std.jwt`: JSON Web Tokens over HMAC (`HS256`, `HS384`, `HS512`).**
   `sign` writes the compact token and `tryVerify`/`verify` check it. The three
   decisions that make an HMAC JWT safe are the module's, not the caller's: the
