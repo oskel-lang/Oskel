@@ -12654,14 +12654,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
                 e, rt, argc,
                 addMessage(e, *plan.blobs, std::string(method) + "() expects " + expected));
           };
-          const auto failType = [&](const char* method, const char* expected, int tagReg,
-                                    int payloadReg) {
-            const Message prefix = addStringMessage(
-                e, *plan.blobs, std::string(method) + "() expects " + expected + ", got '");
-            // The program body keeps the base in x22; `[x29-24]` is frame space
-            // there, not the saved copy a helper's prologue leaves.
-            emitTypeFail(e, rt, tagReg, payloadReg, prefix, kGlobalsBase);
-          };
           Encoder::Label done = e.newLabel();
           if (name == "clone") {
             // `clone` copies the entries and nothing else, so it answers the
