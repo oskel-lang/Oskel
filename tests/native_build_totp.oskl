@@ -1,0 +1,56 @@
+// std.totp across the three engines: the RFC 4226 and RFC 6238 vectors, the
+// counter grid, the drift window and the provisioning URI. Every value is
+// deterministic (the instant is always passed), so the VM is the reference and
+// `tests/build_binary.cmake` / `tests/wasm_case.cmake` compare it byte for byte.
+
+import std.totp.*;
+import std.bytes as bytes;
+
+let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+// RFC 4226 Appendix D.
+var counter = 0;
+while (counter < 10) {
+  print(hotp(seed, counter));
+  counter = counter + 1;
+}
+
+// The secret forms agree: base32, lower case, grouped, and raw bytes.
+print(hotp(seed.lower(), 0), hotp("GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ", 0));
+print(hotp(bytes.fromString("12345678901234567890"), 0));
+
+// RFC 6238 Appendix B for the three hashes at the six instants.
+let seed256 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====";
+let seed512 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA=";
+let times = [59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000];
+for at in times {
+  print(at,
+  totp(seed, {"at": at, "digits": 8}),
+  totp(seed256, {"at": at, "digits": 8, "algorithm": "SHA256"}),
+  totp(seed512, {"at": at, "digits": 8, "algorithm": "SHA512"}));
+}
+
+// The counter grid and the custom period/epoch.
+print(counterAt(0), counterAt(29), counterAt(30), counterAt(59), counterAt(60));
+print(counterAt(59, {"period": 60}), counterAt(130, {"period": 30, "t0": 100}));
+
+// Digits and zero padding.
+print(hotp(seed, 0, {"digits": 7}), hotp(seed, 0, {"digits": 8}));
+
+// The drift window.
+let code = totp(seed, {"at": 1111111109});
+print(code,
+verifyTotp(seed, code, {"at": 1111111109}),
+verifyTotp(seed, code, {"at": 1111111109 + 30}),
+verifyTotp(seed, code, {"at": 1111111109 - 30}),
+verifyTotp(seed, code, {"at": 1111111109 + 60}),
+verifyTotp(seed, code, {"at": 1111111109 + 60, "window": 2}),
+verifyTotp(seed, "071 271", {"at": 1111111109}),
+verifyTotp(seed, "000000", {"at": 1111111109, "window": 5}));
+print(verifyHotp(seed, hotp(seed, 7), 7), verifyHotp(seed, hotp(seed, 7), 8));
+
+// The provisioning URI.
+print(uri(seed, {"issuer": "ACME", "account": "alice@acme.test"}));
+print(uri(bytes.fromString("12345678901234567890"),
+{"issuer": "ACME Co", "account": "a+b@x.test", "digits": 8,
+  "algorithm": "SHA256", "period": 60}));
