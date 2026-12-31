@@ -5617,8 +5617,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // A specialized `int` array yields bare payloads (PHASE 14.23), so the
         // stride and the tag come from the header's kind bit, not from a
         // constant.
-        cg.movFromMem(X64Reg::R10, X64Reg::Rdx,
-                      static_cast<std::int64_t>(kAotArrayCapacityOffset));
+        cg.movFromMem(X64Reg::R10, X64Reg::Rdx, static_cast<std::int64_t>(kAotArrayCapacityOffset));
         cg.testReg(X64Reg::R10);
         cg.jcc(Jcc::S, intItem);
         cg.movReg(X64Reg::R8, X64Reg::R9);

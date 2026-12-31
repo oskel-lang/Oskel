@@ -23497,21 +23497,18 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
 // reaches it through the ordinary `oskel_call` path. The record is addressed by
 // its arena address as the `int` id the VM's `Thread` wrapper carries; the
 // magic word keeps a forged id from being treated as a record.
-void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
-                        CodeGen::Label threadEntry, CodeGen::Label fail, const DataBlob& msgOom,
-                        const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
-                        const DataBlob& msgStartArgs, const DataBlob& msgCreateFail,
-                        const DataBlob& msgJoinArgc, const DataBlob& msgJoinId,
-                        const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined,
-                        const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc,
-                        const DataBlob& msgYieldArgc, const DataBlob& msgSleepArgc,
-                        const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
-                        const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexLockArgc,
-                        const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
-                        const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
-                        const DataBlob& msgMutexTableFull, int mutexTableSlot,
-                        const DataBlob& msgUnsupported, int gcStateSlot,
-                        CodeGen::Label arrayDegeneralize) {
+void emitThreadBuiltins(
+    CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+    CodeGen::Label threadEntry, CodeGen::Label fail, const DataBlob& msgOom,
+    const DataBlob& msgStartArgc, const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
+    const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc, const DataBlob& msgJoinId,
+    const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
+    const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc, const DataBlob& msgSleepArgc,
+    const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
+    const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexLockId,
+    const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexUnlockId,
+    const DataBlob& msgMutexInvalid, const DataBlob& msgMutexTableFull, int mutexTableSlot,
+    const DataBlob& msgUnsupported, int gcStateSlot, CodeGen::Label arrayDegeneralize) {
   // threadStart(fn, args)
   {
     CodeGen::Label arityOk = cg.newLabel();
@@ -24437,37 +24434,33 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
   }
 }
 
-void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
-                       CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgStartArgc,
-                       const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
-                       const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
-                       const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid,
-                       const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
-                       const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
-                       const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
-                       const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
-                       const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexLockId,
-                       const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexUnlockId,
-                       const DataBlob& msgMutexInvalid, const DataBlob& msgMutexTableFull,
-                       int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
-                       const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
-                       const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
-                       const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
-                       const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
-                       const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
-                       const DataBlob& msgChannelIsClosed, int channelTableSlot,
-                       const DataBlob& msgUnsupported, int gcStateSlot,
-                       CodeGen::Label arrayDegeneralize) {
+void emitThreadRuntime(
+    CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry, CodeGen::Label fail,
+    const DataBlob& msgOom, const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
+    const DataBlob& msgStartArgs, const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
+    const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined,
+    const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
+    const DataBlob& msgSleepArgc, const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
+    const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexLockArgc,
+    const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
+    const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
+    const DataBlob& msgMutexTableFull, int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
+    const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
+    const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
+    const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
+    const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
+    const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
+    const DataBlob& msgChannelIsClosed, int channelTableSlot, const DataBlob& msgUnsupported,
+    int gcStateSlot, CodeGen::Label arrayDegeneralize) {
   CodeGen::Label threadEntry = cg.newLabel();
   emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom, handles.gcPrepare,
                   handles.gcRegisterChunk, gcStateSlot);
-  emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
-                     msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid,
-                     msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
-                     msgSleepId, msgCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
-                     msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                     msgMutexTableFull, mutexTableSlot, msgUnsupported, gcStateSlot,
-                     arrayDegeneralize);
+  emitThreadBuiltins(
+      cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc, msgStartArgs,
+      msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid, msgJoinJoined, msgJoinFail,
+      msgIsAliveArgc, msgYieldArgc, msgSleepArgc, msgSleepId, msgCurrentArgc, msgMutexCreateArgc,
+      msgMutexLockArgc, msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
+      msgMutexTableFull, mutexTableSlot, msgUnsupported, gcStateSlot, arrayDegeneralize);
   emitChannelBuiltins(cg, handles, entry, fail, msgOom, msgChannelCreateArgc,
                       msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
                       msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,

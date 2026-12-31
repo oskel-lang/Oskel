@@ -1215,8 +1215,8 @@ static std::vector<std::int64_t> arrIntItems(const AotValue& value) {
   const std::uint64_t length = header[0];
   const bool ints = (header[1] & kAotArrayIntFlag) != 0;
   if (ints) {
-    const auto* block = reinterpret_cast<const std::uint64_t*>(
-        static_cast<std::uintptr_t>(header[2]));
+    const auto* block =
+        reinterpret_cast<const std::uint64_t*>(static_cast<std::uintptr_t>(header[2]));
     for (std::uint64_t i = 0; i < length; ++i) {
       items.push_back(static_cast<std::int64_t>(block[i]));
     }
