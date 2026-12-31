@@ -4313,6 +4313,42 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   parity contract, and the two engines agree on every printed line, which is
   what the fixture asserts.
 
+- **14.24 (done) — a narrow `int` array stores 4-byte payloads.** The 8-byte
+  slot of 14.23 was still twice what the values need: `arrays` pushes `int`s
+  below 200 000, so every one fits an `int32`. The header's `capacity` gained a
+  second kind bit (bit 62, `kAotArrayInt32Flag`, only meaningful under the int
+  bit) and the item size is now 4, 8 or 16 by kind
+  (`kAotArrayInt32ItemSize`, BACKLOG §9 item 14, closed). The ladder is
+  monotone and never narrows: a generic array becomes `int32` when its first
+  value fits and `int64` when it does not, an `int32` array becomes `int64` when
+  a later value does not fit, and either becomes generic when a non-`int`
+  arrives or when an `int32` array takes a wide value -- widening to 8 bytes
+  needs a bigger block, and converting to the generic slots is the path that
+  already existed, so the 4-byte kind adds no allocator case. Promotion of an
+  empty array with a block scales the capacity by 4 (or 2 for `int64`): the
+  same bytes hold four times the slots and the block never moves.
+  `block_ensure` keeps *both* kind bits through every count it compares or
+  sizes (`shr 62`/`shl 62` for the bits, `shl 2`/`shr 2` for the count), and
+  `oskel_array_degeneralize` widens with a second loop that reads 4 bytes at a
+  time and sign-extends. Sign extension is the property the kind needs
+  everywhere: `oskel_table_get`, `pop`, the `for-in` step (the helper *and* the
+  bytecode emitter's inline walk) read a slot with `movsxd`, which is why
+  `CodeGen` gained `movsxFromMem32`/`movsxReg32`. The same instruction is what
+  tests "does this value fit": sign-extend the payload and compare it with
+  itself.
+  The collector again needed no change: `scan_block` walks whole 8-byte words
+  inside the block, so a 4-byte block is read as pairs of items -- words that
+  are integers, never pointers -- and the worst a crafted pair can do is
+  conservatively keep a block alive, exactly as an `int64` array's own payloads
+  already can.
+  Measured on the `arrays` row (`python3 benchmarks/run.py --only arrays`,
+  Release, whole process): peak RSS 3.6 -> 1.9 MiB, against C's 3.0-3.2 on the
+  same row, with the checksum and the printed trace unchanged. The fixture
+  gained the `int32` shapes: both range ends (`-2147483648` and `2147483647`),
+  sign extension through the index, `pop`, `for-in` and the method surface, a
+  value one past each end widening the block, a wide first value starting at
+  8 bytes, an in-range store widening, and `clear()` then reuse in both kinds.
+
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
 `async fn` stays the cooperative layer: one interpreter thread, tasks that

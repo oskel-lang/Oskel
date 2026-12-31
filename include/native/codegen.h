@@ -464,6 +464,11 @@ class CodeGen {
    * mask to clear the upper bits.
    */
   void movzxFromMem(X64Reg dst, X64Reg base, std::int64_t disp);
+  // movsxd: a 32-bit load sign-extended into 64 bits, and the register
+  // form. A specialized `int32` array stores bare 4-byte payloads, so every
+  // reader of one needs the sign.
+  void movsxFromMem32(X64Reg dst, X64Reg base, std::int64_t disp);
+  void movsxReg32(X64Reg dst, X64Reg src);
   void jmp(Label label);
   void jcc(Jcc cc, Label label);
   void callRel(std::int32_t offsetBytes);  // call rel32 (caller resolves the target)

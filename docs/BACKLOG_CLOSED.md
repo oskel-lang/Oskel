@@ -934,6 +934,45 @@ the ones that only ever had a one-line record.
 
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
+14. **[P3]** A narrow `int` array: the 8-byte slots of item 11 were still twice
+    what the values need. `benchmarks/arrays.oskl` pushes `int`s below 200 000,
+    so every one of them fits an `int32`, and the block was `capacity * 8` for
+    values that need 4 bytes. The header's `capacity` gained a second kind bit
+    (bit 62, `kAotArrayInt32Flag`, only meaningful under the int bit) and the
+    slot is now 4, 8 or 16 bytes by kind (`aotArrayItemSizeOf`, PHASE 14.24).
+
+    The ladder is monotone and never narrows: a generic array becomes `int32`
+    when its first value fits and `int64` when it does not, an `int32` array
+    becomes `int64` when a later value does not fit, and either becomes generic
+    when a non-`int` arrives or when an `int32` array takes a wide value.
+    Widening `int32` to `int64` would need a bigger block for the same slot
+    count, and converting to the generic slots is the path that already existed
+    -- so the 4-byte kind adds no allocator case. Promoting an array that is
+    empty but has a block scales the capacity by 4 (2 for `int64`): the same
+    bytes hold four times the slots and the block never moves.
+    `oskel_block_ensure` keeps *both* kind bits through every count it compares
+    or sizes, and `oskel_array_degeneralize` widens with a second loop that
+    reads 4 bytes at a time.
+
+    Sign extension is what the kind needs everywhere: `oskel_table_get`, `pop`
+    and the `for-in` step (the helper *and* the bytecode emitter's inline walk)
+    read a slot with `movsxd`, which is why `CodeGen` gained
+    `movsxFromMem32`/`movsxReg32`. The same instruction tests "does this value
+    fit": sign-extend the payload and compare it with itself, in `push` and in
+    both `table_set` store paths. The collector needed no change: `scan_block`
+    walks whole 8-byte words inside the block, so a 4-byte block is read as
+    pairs of items -- integers, never pointers -- and the worst a crafted pair
+    can do is conservatively keep a block alive, as an `int64` array's own
+    payloads already can.
+
+    Measured on the `arrays` row (`python3 benchmarks/run.py --only arrays`,
+    Release, whole process): peak RSS 3.6 -> 1.9 MiB, against C's 3.0-3.2 on the
+    same row, with the checksum and the printed trace unchanged.
+    `tests/native_build_int_array.oskl` covers both range ends, sign extension
+    through every reader, a value one past each end widening the block, a wide
+    first value starting at 8 bytes, an in-range store widening, and `clear()`
+    then reuse in both kinds.
+
 11. **[P2]** A specialized `int` array: a block of 8-byte elements plus a kind
     word in the header, instead of 16-byte `AotValue` slots. It was the one
     memory item the 16-byte value model left on the table, and the numbers said

@@ -1182,6 +1182,23 @@ void CodeGen::movzx(X64Reg dst, X64Reg src) {
   emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
 }
 
+void CodeGen::movsxFromMem32(X64Reg dst, X64Reg base, std::int64_t disp) {
+  // movsxd r64, r/m32: REX.W 63 /r.
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  rex(true, d, false, 0, b);
+  emitByte(0x63);
+  modRmDisp(d, b, disp);
+}
+
+void CodeGen::movsxReg32(X64Reg dst, X64Reg src) {
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = enc(src);
+  rex(true, d, false, 0, s);
+  emitByte(0x63);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 7) << 3) | (s & 7)));
+}
+
 void CodeGen::movzxFromMem(X64Reg dst, X64Reg base, std::int64_t disp) {
   // movzx r64, r/m8: REX.W 0F B6 /r with a memory operand. Same opcode as the
   // register form; only the ModRM stage differs.

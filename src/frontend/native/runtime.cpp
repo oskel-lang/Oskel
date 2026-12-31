@@ -90,8 +90,22 @@ constexpr std::int64_t kMapHashThreshold = 8;
 constexpr std::int64_t kArrayItemSize = static_cast<std::int64_t>(kAotValueSize);
 // A specialized `int` array's slot (PHASE 14.20): the payload alone, no tag.
 constexpr std::int64_t kArrayIntItemSize = static_cast<std::int64_t>(kAotArrayIntItemSize);
-// The kind bit itself, as a 64-bit immediate (it does not fit an imm32).
+// A specialized `int32` array's slot (PHASE 14.24): the payload alone, 4 bytes.
+constexpr std::int64_t kArrayInt32ItemSize = static_cast<std::int64_t>(kAotArrayInt32ItemSize);
+// The kind bits themselves, as 64-bit immediates (they do not fit an imm32).
 constexpr std::int64_t kArrayIntFlag = static_cast<std::int64_t>(kAotArrayIntFlag);
+constexpr std::int64_t kArrayInt32Flag = static_cast<std::int64_t>(kAotArrayInt32Flag);
+
+// Branches to `int32` when the capacity word in `capacity` names the 4-byte
+// refinement. Clobbers `scratch`; the int32 bit becomes the sign bit of a
+// shifted copy, because it has no imm32 encoding of its own.
+void branchIfInt32(CodeGen& cg, X64Reg capacity, X64Reg scratch, CodeGen::Label int32) {
+  cg.movReg(scratch, capacity);
+  cg.shlImm8(scratch, 1);
+  cg.testReg(scratch);
+  cg.jcc(Jcc::S, int32);
+}
+
 constexpr std::int64_t kMapEntrySize = static_cast<std::int64_t>(kAotMapEntrySize);
 constexpr std::int64_t kMapEntryKeyOffset = static_cast<std::int64_t>(kAotMapEntryKeyOffset);
 constexpr std::int64_t kMapEntryValueOffset = static_cast<std::int64_t>(kAotMapEntryValueOffset);
@@ -3814,6 +3828,10 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   CodeGen::Label done = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label pushInt = cg.newLabel();
+  CodeGen::Label pushInt32 = cg.newLabel();
+  CodeGen::Label pushInt32Check = cg.newLabel();
+  CodeGen::Label pushPromoteInt64 = cg.newLabel();
+  CodeGen::Label pushWiden = cg.newLabel();
   CodeGen::Label pushGeneric = cg.newLabel();
   CodeGen::Label pushMaybePromote = cg.newLabel();
   CodeGen::Label pushBump = cg.newLabel();
@@ -3852,7 +3870,18 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.jcc(Jcc::Ns, pushMaybePromote);
   cg.movFromMem(Rcx, Rbp, -40);
   cg.cmpImm32(Rcx, static_cast<std::int32_t>(kTagInt));
-  cg.jcc(Jcc::Eq, pushInt);
+  cg.jcc(Jcc::Ne, pushWiden);
+  // An `int32` array takes only a value that fits one; anything else goes back
+  // to the generic slots (PHASE 14.24).
+  cg.movFromMem(R11, R9, kTableCapacityOffset);
+  branchIfInt32(cg, R11, Rcx, pushInt32Check);
+  cg.jmp(pushInt);
+  cg.bind(pushInt32Check);
+  cg.movFromMem(Rcx, Rbp, -48);  // payload
+  cg.movsxReg32(R10, Rcx);
+  cg.cmpReg(R10, Rcx);
+  cg.jcc(Jcc::Eq, pushInt32);
+  cg.bind(pushWiden);
   cg.movReg(Rdi, R9);
   cg.callLabel(env.arrayDegeneralize);
   cg.jmp(pushGeneric);
@@ -3863,8 +3892,21 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.movFromMem(Rcx, Rbp, -40);
   cg.cmpImm32(Rcx, static_cast<std::int32_t>(kTagInt));
   cg.jcc(Jcc::Ne, pushGeneric);
-  // Promote: the block's bytes hold twice the 8-byte slots, so the capacity
-  // doubles and the block stays where it is.
+  // Promote an empty array: the block's bytes hold 4 (int32) or 2 (int64) times
+  // as many slots, so the capacity scales and the block stays where it is.
+  cg.movFromMem(Rcx, Rbp, -48);  // payload
+  cg.movsxReg32(R10, Rcx);
+  cg.cmpReg(R10, Rcx);
+  cg.jcc(Jcc::Ne, pushPromoteInt64);
+  cg.movFromMem(R11, R9, kTableCapacityOffset);
+  cg.shlImm8(R11, 2);  // four 4-byte slots per 16-byte one
+  cg.movImm(Rax, kArrayIntFlag);
+  cg.orReg(R11, Rax);
+  cg.movImm(Rax, kArrayInt32Flag);
+  cg.orReg(R11, Rax);
+  cg.movToMem(R9, kTableCapacityOffset, R11);
+  cg.jmp(pushInt32);
+  cg.bind(pushPromoteInt64);
   cg.movFromMem(R11, R9, kTableCapacityOffset);
   cg.addReg(R11, R11);
   cg.movImm(Rax, kArrayIntFlag);
@@ -3887,6 +3929,24 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.addReg(R11, Rax);           // &block[len]
   cg.movFromMem(Rcx, Rbp, -48);  // item payload
   cg.movToMem(R11, 0, Rcx);
+  cg.jmp(pushBump);
+  cg.bind(pushInt32);
+  cg.movFromMem(R9, Rbp, -24);  // array
+  cg.movFromMem(R10, R9, kTableLengthOffset);
+  cg.movReg(Rdi, R9);
+  cg.movReg(Rsi, R10);
+  cg.addImm32(Rsi, 1);
+  cg.movImm(Rdx, kArrayInt32ItemSize);
+  cg.callLabel(env.blockEnsure);  // rax = items block
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movFromMem(R9, Rbp, -24);  // array
+  cg.movFromMem(R10, R9, kTableLengthOffset);
+  cg.movReg(R11, R10);
+  cg.shlImm8(R11, 2);            // len * 4
+  cg.addReg(R11, Rax);           // &block[len]
+  cg.movFromMem(Rcx, Rbp, -48);  // item payload
+  cg.movToMem32(R11, 0, Rcx);
   cg.jmp(pushBump);
   cg.bind(pushGeneric);
   cg.movFromMem(R9, Rbp, -24);  // array
@@ -3935,6 +3995,7 @@ void emitArrayPopMethod(CodeGen& cg, CodeGen::Label label,
                         [[maybe_unused]] const CollectionEnv& env, const DataBlob& msgArgc) {
   CodeGen::Label empty = cg.newLabel();
   CodeGen::Label intSlot = cg.newLabel();
+  CodeGen::Label int32Slot = cg.newLabel();
   CodeGen::Label popReturn = cg.newLabel();
   CodeGen::Label badArgc = cg.newLabel();
 
@@ -3963,11 +4024,20 @@ void emitArrayPopMethod(CodeGen& cg, CodeGen::Label label,
   cg.movFromMem(Rdx, R10, 8);
   cg.jmp(popReturn);
   cg.bind(intSlot);
+  branchIfInt32(cg, R11, R9, int32Slot);
   cg.movReg(Rax, Rbx);
   cg.shlImm8(Rax, 3);  // (len - 1) * 8
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R10, Rax);
   cg.movFromMem(Rdx, R10, 0);
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(popReturn);
+  cg.bind(int32Slot);
+  cg.movReg(Rax, Rbx);
+  cg.shlImm8(Rax, 2);  // (len - 1) * 4
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.addReg(R10, Rax);
+  cg.movsxFromMem32(Rdx, R10, 0);
   cg.movImm(Rax, kTagInt);
   cg.bind(popReturn);
   cg.pop(R12);
@@ -10773,11 +10843,11 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   // goes back on whatever capacity this helper stores.
   cg.movFromMem(R8, Rbx, kTableCapacityOffset);
   cg.movReg(R11, R8);
-  cg.shrImm8(R11, 63);
-  cg.shlImm8(R11, 63);
-  cg.movToMem(Rbp, -40, R11);  // the kind bit, kept for the two store-backs
-  cg.shlImm8(R8, 1);
-  cg.shrImm8(R8, 1);
+  cg.shrImm8(R11, 62);
+  cg.shlImm8(R11, 62);
+  cg.movToMem(Rbp, -40, R11);  // the kind bits, kept for the two store-backs
+  cg.shlImm8(R8, 2);
+  cg.shrImm8(R8, 2);
   cg.cmpReg(R8, R12);
   cg.jcc(Jcc::Ae, haveCapacity);
   // newCap = cap == 0 ? 8 : cap * 2; while (newCap < needed) newCap *= 2.
@@ -10811,8 +10881,8 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   cg.jcc(Jcc::Eq, copyPath);     // no block yet: capacity is zero
   cg.movFromMem(Rcx, Rbp, -24);  // itemSize
   cg.movFromMem(Rax, Rbx, kTableCapacityOffset);
-  cg.shlImm8(Rax, 1);
-  cg.shrImm8(Rax, 1);    // the capacity without the kind bit
+  cg.shlImm8(Rax, 2);
+  cg.shrImm8(Rax, 2);    // the capacity without the kind bits
   cg.imulReg(Rax, Rcx);  // oldBytes, a multiple of 8 for both uses
   cg.movReg(R10, R9);
   cg.addReg(R10, Rax);
@@ -10884,6 +10954,8 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
 void emitArrayDegeneralize(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label generic = cg.newLabel();
   CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label int32Loop = cg.newLabel();
+  CodeGen::Label loop32 = cg.newLabel();
   CodeGen::Label loopDone = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
 
@@ -10906,16 +10978,18 @@ void emitArrayDegeneralize(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.testReg(R8);
   cg.jcc(Jcc::Ns, generic);  // already generic
   cg.movReg(R12, R8);
-  cg.shlImm8(R12, 1);
-  cg.shrImm8(R12, 1);  // capacity without the kind bit
+  cg.shlImm8(R12, 2);
+  cg.shrImm8(R12, 2);  // capacity without the kind bits
   cg.movReg(Rdi, R12);
   cg.shlImm8(Rdi, 4);  // capacity * 16
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
   cg.movReg(R9, Rax);                          // new block
-  cg.movFromMem(R10, Rbx, kTableBlockOffset);  // old block, 8-byte slots
+  cg.movFromMem(R10, Rbx, kTableBlockOffset);  // old block, 4- or 8-byte slots
   cg.movFromMem(R8, Rbx, kTableLengthOffset);
+  cg.movFromMem(R11, Rbx, kTableCapacityOffset);  // the raw kind word
+  branchIfInt32(cg, R11, Rdx, int32Loop);
   cg.xorReg(Rcx, Rcx);
   cg.bind(loop);
   cg.cmpReg(Rcx, R8);
@@ -10931,6 +11005,22 @@ void emitArrayDegeneralize(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.movToMem(Rsi, 8, R11);
   cg.addImm32(Rcx, 1);
   cg.jmp(loop);
+  cg.bind(int32Loop);
+  cg.xorReg(Rcx, Rcx);
+  cg.bind(loop32);
+  cg.cmpReg(Rcx, R8);
+  cg.jcc(Jcc::Ae, loopDone);
+  cg.movReg(Rdx, Rcx);
+  cg.shlImm8(Rdx, 2);
+  cg.addReg(Rdx, R10);
+  cg.movsxFromMem32(R11, Rdx, 0);  // the payload, sign-extended
+  cg.movReg(Rsi, Rcx);
+  cg.shlImm8(Rsi, 4);
+  cg.addReg(Rsi, R9);
+  cg.movImmToMem(Rsi, 0, static_cast<std::int64_t>(kTagInt));
+  cg.movToMem(Rsi, 8, R11);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop32);
   cg.bind(loopDone);
   cg.movToMem(Rbx, kTableBlockOffset, R9);
   cg.movToMem(Rbx, kTableCapacityOffset, R12);
@@ -11361,6 +11451,7 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label map = cg.newLabel();
   CodeGen::Label arrNonNeg = cg.newLabel();
   CodeGen::Label arrInt = cg.newLabel();
+  CodeGen::Label arrInt32 = cg.newLabel();
   CodeGen::Label mapMiss = cg.newLabel();
   CodeGen::Label strNonNeg = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -11416,10 +11507,18 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(Rdx, R10, 8);
   cg.jmp(done);
   cg.bind(arrInt);
+  branchIfInt32(cg, R11, R9, arrInt32);
   cg.shlImm8(R8, 3);  // i * 8
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R10, R8);
   cg.movFromMem(Rdx, R10, 0);
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(done);
+  cg.bind(arrInt32);
+  cg.shlImm8(R8, 2);  // i * 4
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.addReg(R10, R8);
+  cg.movsxFromMem32(Rdx, R10, 0);
   cg.movImm(Rax, kTagInt);
   cg.jmp(done);
 
@@ -11532,6 +11631,10 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label arrAppend = cg.newLabel();
   CodeGen::Label arrAppendTag = cg.newLabel();
   CodeGen::Label arrAppendInt = cg.newLabel();
+  CodeGen::Label arrAppendInt32 = cg.newLabel();
+  CodeGen::Label arrAppendInt32Check = cg.newLabel();
+  CodeGen::Label arrAppendPromoteInt64 = cg.newLabel();
+  CodeGen::Label arrStoreInt32Check = cg.newLabel();
   CodeGen::Label arrAppendGeneric = cg.newLabel();
   CodeGen::Label arrAppendGrow = cg.newLabel();
   CodeGen::Label arrStore = cg.newLabel();
@@ -11600,8 +11703,21 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R10, Rbp, -40);  // the value's tag
   cg.cmpImm32(R10, static_cast<std::int32_t>(kTagInt));
   cg.jcc(Jcc::Ne, arrAppendGeneric);
-  // Promote: the block's bytes hold twice the 8-byte slots, so the capacity
-  // doubles and the block stays where it is.
+  // Promote an empty array: the block's bytes hold 4 (int32) or 2 (int64) times
+  // as many slots, so the capacity scales and the block stays where it is.
+  cg.movFromMem(R10, Rbp, -48);  // payload
+  cg.movsxReg32(R9, R10);
+  cg.cmpReg(R9, R10);
+  cg.jcc(Jcc::Ne, arrAppendPromoteInt64);
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.shlImm8(R11, 2);
+  cg.movImm(Rax, kArrayIntFlag);
+  cg.orReg(R11, Rax);
+  cg.movImm(Rax, kArrayInt32Flag);
+  cg.orReg(R11, Rax);
+  cg.movToMem(R12, kTableCapacityOffset, R11);
+  cg.jmp(arrAppendInt32);
+  cg.bind(arrAppendPromoteInt64);
   cg.movFromMem(R11, R12, kTableCapacityOffset);
   cg.addReg(R11, R11);
   cg.movImm(Rax, kArrayIntFlag);
@@ -11613,6 +11729,16 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R10, Rbp, -40);  // the value's tag
   cg.cmpImm32(R10, static_cast<std::int32_t>(kTagInt));
   cg.jcc(Jcc::Ne, arrAppendGeneric);
+  // An `int32` array takes only a value that fits one (PHASE 14.24).
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  branchIfInt32(cg, R11, R10, arrAppendInt32Check);
+  cg.jmp(arrAppendInt);
+  cg.bind(arrAppendInt32Check);
+  cg.movFromMem(R10, Rbp, -48);  // payload
+  cg.movsxReg32(R9, R10);
+  cg.cmpReg(R9, R10);
+  cg.jcc(Jcc::Eq, arrAppendInt32);
+  cg.jmp(arrAppendGeneric);
   cg.bind(arrAppendInt);
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.movReg(Rdi, R12);
@@ -11628,6 +11754,24 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.shlImm8(R11, 3);
   cg.addReg(R11, Rax);
   cg.movToMem(R11, 0, R10);
+  cg.addImm32(R8, 1);
+  cg.movToMem(R12, kTableLengthOffset, R8);
+  cg.jmp(done);
+  cg.bind(arrAppendInt32);
+  cg.movFromMem(R9, R12, kTableLengthOffset);
+  cg.movReg(Rdi, R12);
+  cg.movReg(Rsi, R9);
+  cg.addImm32(Rsi, 1);
+  cg.movImm(Rdx, kArrayInt32ItemSize);
+  cg.callLabel(env.blockEnsure);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R10, Rbp, -48);  // the payload
+  cg.movReg(R11, R8);
+  cg.shlImm8(R11, 2);
+  cg.addReg(R11, Rax);
+  cg.movToMem32(R11, 0, R10);
   cg.addImm32(R8, 1);
   cg.movToMem(R12, kTableLengthOffset, R8);
   cg.jmp(done);
@@ -11678,11 +11822,26 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R9, Rbp, -40);
   cg.cmpImm32(R9, static_cast<std::int32_t>(kTagInt));
   cg.jcc(Jcc::Ne, arrStoreWiden);
+  // An `int32` array takes only a value that fits one (PHASE 14.24); a wider
+  // value widens the block back to the generic slots.
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  branchIfInt32(cg, R11, R10, arrStoreInt32Check);
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.shlImm8(R8, 3);
   cg.addReg(R10, R8);
   cg.movFromMem(R11, Rbp, -48);
   cg.movToMem(R10, 0, R11);
+  cg.jmp(done);
+  cg.bind(arrStoreInt32Check);
+  cg.movFromMem(R11, Rbp, -48);
+  cg.movsxReg32(R10, R11);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ne, arrStoreWiden);
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.shlImm8(R8, 2);
+  cg.addReg(R10, R8);
+  cg.movFromMem(R11, Rbp, -48);
+  cg.movToMem32(R10, 0, R11);
   cg.jmp(done);
   cg.bind(arrStoreWiden);
   cg.movReg(Rdi, R12);
@@ -12161,6 +12320,7 @@ void emitIterNext(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label zero = cg.newLabel();
   CodeGen::Label arr = cg.newLabel();
   CodeGen::Label arrInt = cg.newLabel();
+  CodeGen::Label arrInt32 = cg.newLabel();
   CodeGen::Label map = cg.newLabel();
   CodeGen::Label mapNoValue = cg.newLabel();
   CodeGen::Label str = cg.newLabel();
@@ -12259,11 +12419,20 @@ void emitIterNext(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(Rdx, R11, 8);
   cg.jmp(storeCursor);
   cg.bind(arrInt);
+  branchIfInt32(cg, R11, R8, arrInt32);
   cg.movReg(R11, R9);
   cg.shlImm8(R11, 3);
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R11, R10);
   cg.movFromMem(Rdx, R11, 0);
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(storeCursor);
+  cg.bind(arrInt32);
+  cg.movReg(R11, R9);
+  cg.shlImm8(R11, 2);
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.addReg(R11, R10);
+  cg.movsxFromMem32(Rdx, R11, 0);
   cg.movImm(Rax, kTagInt);
   cg.jmp(storeCursor);
 

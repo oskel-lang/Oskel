@@ -1205,18 +1205,26 @@ static void checkStr(const Bytecode& proto, const std::string& expected, const c
 // Reads back the int payloads of the `AotArray` an Array result points at. The
 // chunk's image is mapped in this process, so the header and its items block
 // are directly dereferenceable (see `AotArray` in `native/value.h`). A
-// specialized array holds the bare payloads and says so in the top bit of its
-// capacity (PHASE 14.23).
+// specialized array holds the bare payloads -- 8 bytes, or 4 when it is refined
+// to `int32` -- and says so in the kind bits of its capacity (PHASE 14.23).
 static std::vector<std::int64_t> arrIntItems(const AotValue& value) {
   std::vector<std::int64_t> items;
   if (value.tag != static_cast<std::uint64_t>(AotTag::Array)) return items;
   const auto* header = reinterpret_cast<const std::uint64_t*>(
       static_cast<std::uintptr_t>(value.payload));
   const std::uint64_t length = header[0];
-  const bool ints = (header[1] & kAotArrayIntFlag) != 0;
-  if (ints) {
+  const AotArrayKind kind = aotArrayKindOf(header[1]);
+  if (kind == AotArrayKind::Int64) {
     const auto* block =
         reinterpret_cast<const std::uint64_t*>(static_cast<std::uintptr_t>(header[2]));
+    for (std::uint64_t i = 0; i < length; ++i) {
+      items.push_back(static_cast<std::int64_t>(block[i]));
+    }
+    return items;
+  }
+  if (kind == AotArrayKind::Int32) {
+    const auto* block =
+        reinterpret_cast<const std::int32_t*>(static_cast<std::uintptr_t>(header[2]));
     for (std::uint64_t i = 0; i < length; ++i) {
       items.push_back(static_cast<std::int64_t>(block[i]));
     }
