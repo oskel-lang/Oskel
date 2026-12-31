@@ -369,11 +369,17 @@ its own dump and its own differential gate:
   stamped on the constructor's `classInfo`, and the method builder's lambda
   body is a *copy* of the method block re-stamped at the method name, because
   the dump prints a lambda's body at the lambda.
-  A `super` call, the `@Override`/`implements` verification and the
-  `init`-assigns-every-non-nullable-field check are diagnostics the slice does
-  not carry yet: they reject a program rather than shape its tree, so every
-  program that compiles matches, and one that the reference rejects is reported
-  later (BACKLOG §20 item 77 tracks the set). `struct`/`enum`/`interface`,
+  `super` is an expression the grammar now has: it resolves to
+  `self.$super$<parent>` at the keyword's position, and a bare `super(...)`
+  is that table's `init` -- which is also what stamps `callsSuperInit` on the
+  `init` it appears in, a flag the dump shows. The parent's spelling is the one
+  the method builder keys the clone under, so a chain keeps each `super`
+  lexical, and `super` outside such a class is refused by name.
+  Three checks are diagnostics the slice does not carry yet: the `@Override`
+  verification, the `implements` check and the
+  `init`-assigns-every-non-nullable-field walk. They reject a program rather
+  than shape its tree, so every program that compiles matches, and one that the
+  reference rejects is reported later (BACKLOG §20 item 77 tracks the set). `struct`/`enum`/`interface`,
   `@interface` with the user annotations that need one, `async`/`export`/
   `native`/`extern` modifiers and `defer` are still refused by name. Next comes
   the declaration keyword set, then the checker's diagnostics against
