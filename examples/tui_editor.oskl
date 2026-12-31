@@ -28,22 +28,22 @@
 // them with `extern "C"` binds each name to the host symbol and checks the
 // signature at the call site.
 extern "C" {
-  fn system(cmd: string): int;
-  fn isatty(fd: int): int;
-  fn read(fd: int, buf: ptr, count: int): int;
+    fn system(cmd: string): int;
+    fn isatty(fd: int): int;
+    fn read(fd: int, buf: ptr, count: int): int;
 }
 
 // Put the terminal in raw mode so every keystroke arrives immediately, with no
 // line buffering and no echo. `stty` is the portable way to do it without
 // ioctl; the trade-off is a process spawn, which is fine for an editor.
 fn enableRawMode(): void {
-  system("stty raw -echo");
+    system("stty raw -echo");
 }
 
 // Restore the terminal. `stty sane` resets every flag the raw mode changed, so
 // a crash cannot leave the shell in raw mode.
 fn restoreTerminal(): void {
-  system("stty sane");
+    system("stty sane");
 }
 
 // Reads one keystroke and returns it as a string. Control characters come back
@@ -53,33 +53,33 @@ fn restoreTerminal(): void {
 // This editor is byte-oriented; multi-byte UTF-8 input (accented characters)
 // is not handled.
 fn readKey(): string {
-  let buf = buffer(1);
-  let n = read(0, buf, 1);
-  if (n <= 0) {
-    return "EOF";
-  }
-  let code = byteLoad(buf, 0);
-  if (code == 27) {
-    // An escape sequence: read the '[' and the final letter. A lone ESC is
-    // reported as "ESC".
-    let b2 = buffer(1);
-    if (read(0, b2, 1) <= 0) { return "ESC"; }
-    if (byteLoad(b2, 0) != 91) { return "ESC"; } // 91 is '['
-    let b3 = buffer(1);
-    if (read(0, b3, 1) <= 0) { return "ESC"; }
-    switch (chr(byteLoad(b3, 0))) {
-      case "A": { return "UP"; }
-      case "B": { return "DOWN"; }
-      case "C": { return "RIGHT"; }
-      case "D": { return "LEFT"; }
-      default: { return "ESC"; }
+    let buf = buffer(1);
+    let n = read(0, buf, 1);
+    if (n <= 0) {
+        return "EOF";
     }
-  }
-  if (code == 13) { return "ENTER"; }
-  if (code == 127) { return "BACKSPACE"; }
-  if (code == 3) { return "CTRL_C"; }
-  if (code == 19) { return "CTRL_S"; }
-  return chr(code);
+    let code = byteLoad(buf, 0);
+    if (code == 27) {
+        // An escape sequence: read the '[' and the final letter. A lone ESC is
+        // reported as "ESC".
+        let b2 = buffer(1);
+        if (read(0, b2, 1) <= 0) { return "ESC"; }
+        if (byteLoad(b2, 0) != 91) { return "ESC"; } // 91 is '['
+        let b3 = buffer(1);
+        if (read(0, b3, 1) <= 0) { return "ESC"; }
+        switch (chr(byteLoad(b3, 0))) {
+            case "A": { return "UP"; }
+            case "B": { return "DOWN"; }
+            case "C": { return "RIGHT"; }
+            case "D": { return "LEFT"; }
+            default: { return "ESC"; }
+        }
+    }
+    if (code == 13) { return "ENTER"; }
+    if (code == 127) { return "BACKSPACE"; }
+    if (code == 3) { return "CTRL_C"; }
+    if (code == 19) { return "CTRL_S"; }
+    return chr(code);
 }
 
 // ---------------------------------------------------------------- model
@@ -87,28 +87,28 @@ fn readKey(): string {
 // Editor configuration. `theme` is optional (a `?` type accepts nil), which is
 // the optional-type feature in a place an application actually uses.
 struct Config {
-  tab_size: int;
-  show_line_numbers: bool;
-  theme: string?;
+    tab_size: int;
+    show_line_numbers: bool;
+    theme: string?;
 }
 
 // The cursor position.
 struct Cursor {
-  row: int;
-  col: int;
+    row: int;
+    col: int;
 }
 
 // The in-memory document. `lines` is the buffer; `path` and `dirty` track the
 // file. It is a plain map so it is easy to snapshot for undo.
 fn newBuffer(): map {
-  return {"lines": [""], "path": "", "dirty": false};
+    return {"lines": [""], "path": "", "dirty": false};
 }
 
 // A deep-enough copy of the document: the line array is copied so a snapshot
 // is independent of later edits. (The line strings themselves are immutable,
 // so a shallow copy of each is enough.)
 fn snapshot(buffer: map): map {
-  return {"lines": buffer.lines.slice(0), "path": buffer.path, "dirty": buffer.dirty};
+    return {"lines": buffer.lines.slice(0), "path": buffer.path, "dirty": buffer.dirty};
 }
 
 // ---------------------------------------------------------------- undo/redo
@@ -117,102 +117,102 @@ fn snapshot(buffer: map): map {
 // outside can touch the stacks: the returned map is the whole interface. This
 // is the closure-with-state pattern the language is built around.
 fn makeHistory(buffer: map): map {
-  let past = [];
-  let future = [];
+    let past = [];
+    let future = [];
 
-  let record = (snap: any) => {
-    past[past.length] = snap;
-    // A new edit invalidates the redo stack.
-    while (future.length > 0) {
-      future.removeAt(future.length - 1);
-    }
-  };
+    let record = (snap: any) => {
+        past[past.length] = snap;
+        // A new edit invalidates the redo stack.
+        while (future.length > 0) {
+            future.removeAt(future.length - 1);
+        }
+    };
 
-  let undo = () => {
-    if (past.length == 0) { return buffer; }
-    future[future.length] = snapshot(buffer);
-    return past.removeAt(past.length - 1);
-  };
+    let undo = () => {
+        if (past.length == 0) { return buffer; }
+        future[future.length] = snapshot(buffer);
+        return past.removeAt(past.length - 1);
+    };
 
-  let redo = () => {
-    if (future.length == 0) { return buffer; }
-    past[past.length] = snapshot(buffer);
-    return future.removeAt(future.length - 1);
-  };
+    let redo = () => {
+        if (future.length == 0) { return buffer; }
+        past[past.length] = snapshot(buffer);
+        return future.removeAt(future.length - 1);
+    };
 
-  return {
-    "record": record,
-    "undo": undo,
-    "redo": redo,
-    "canUndo": () => past.length > 0,
-    "canRedo": () => future.length > 0,
-  };
+    return {
+        "record": record,
+        "undo": undo,
+        "redo": redo,
+        "canUndo": () => past.length > 0,
+        "canRedo": () => future.length > 0,
+    };
 }
 
 // ---------------------------------------------------------------- editing
 
 // Inserts one character at the cursor, splitting the line in two around it.
 fn insertChar(buffer: map, cursor: Cursor, ch: string): void {
-  if (cursor.col > buffer.lines[cursor.row].length) {
-    cursor.col = buffer.lines[cursor.row].length;
-  }
-  let line = buffer.lines[cursor.row];
-  buffer.lines[cursor.row] = line[0: cursor.col] + ch + line[cursor.col:];
-  cursor.col = cursor.col + 1;
-  buffer.dirty = true;
+    if (cursor.col > buffer.lines[cursor.row].length) {
+        cursor.col = buffer.lines[cursor.row].length;
+    }
+    let line = buffer.lines[cursor.row];
+    buffer.lines[cursor.row] = line[0: cursor.col] + ch + line[cursor.col:];
+    cursor.col = cursor.col + 1;
+    buffer.dirty = true;
 }
 
 // Splits the current line at the cursor: a newline pushes the tail onto a new
 // line and moves the cursor to column 0 of it.
 fn insertNewline(buffer: map, cursor: Cursor): void {
-  let line = buffer.lines[cursor.row];
-  let head = line[0: cursor.col];
-  let tail = line[cursor.col:];
-  buffer.lines[cursor.row] = head;
-  buffer.lines.insert(cursor.row + 1, tail);
-  cursor.row = cursor.row + 1;
-  cursor.col = 0;
-  buffer.dirty = true;
+    let line = buffer.lines[cursor.row];
+    let head = line[0: cursor.col];
+    let tail = line[cursor.col:];
+    buffer.lines[cursor.row] = head;
+    buffer.lines.insert(cursor.row + 1, tail);
+    cursor.row = cursor.row + 1;
+    cursor.col = 0;
+    buffer.dirty = true;
 }
 
 // Deletes the character before the cursor. At the start of a line it joins the
 // line with the previous one.
 fn backspace(buffer: map, cursor: Cursor): void {
-  if (cursor.col > 0) {
-    let line = buffer.lines[cursor.row];
-    buffer.lines[cursor.row] = line[0: cursor.col - 1] + line[cursor.col:];
-    cursor.col = cursor.col - 1;
-    buffer.dirty = true;
-  } else if (cursor.row > 0) {
-    let previous = buffer.lines[cursor.row - 1];
-    let joined = previous + buffer.lines[cursor.row];
-    buffer.lines.removeAt(cursor.row);
-    cursor.row = cursor.row - 1;
-    cursor.col = previous.length;
-    buffer.lines[cursor.row] = joined;
-    buffer.dirty = true;
-  }
+    if (cursor.col > 0) {
+        let line = buffer.lines[cursor.row];
+        buffer.lines[cursor.row] = line[0: cursor.col - 1] + line[cursor.col:];
+        cursor.col = cursor.col - 1;
+        buffer.dirty = true;
+    } else if (cursor.row > 0) {
+        let previous = buffer.lines[cursor.row - 1];
+        let joined = previous + buffer.lines[cursor.row];
+        buffer.lines.removeAt(cursor.row);
+        cursor.row = cursor.row - 1;
+        cursor.col = previous.length;
+        buffer.lines[cursor.row] = joined;
+        buffer.dirty = true;
+    }
 }
 
 // Moves the cursor, clamping to the document bounds.
 fn moveCursor(buffer: map, cursor: Cursor, key: string): void {
-  let lastRow = buffer.lines.length - 1;
-  switch (key) {
-    case "UP": { if (cursor.row > 0) { cursor.row = cursor.row - 1; } }
-    case "DOWN": { if (cursor.row < lastRow) { cursor.row = cursor.row + 1; } }
-    case "LEFT": {
-      if (cursor.col > 0) { cursor.col = cursor.col - 1; }
-      else if (cursor.row > 0) { cursor.row = cursor.row - 1; cursor.col = buffer.lines[cursor.row].length; }
+    let lastRow = buffer.lines.length - 1;
+    switch (key) {
+        case "UP": { if (cursor.row > 0) { cursor.row = cursor.row - 1; } }
+        case "DOWN": { if (cursor.row < lastRow) { cursor.row = cursor.row + 1; } }
+        case "LEFT": {
+            if (cursor.col > 0) { cursor.col = cursor.col - 1; }
+            else if (cursor.row > 0) { cursor.row = cursor.row - 1; cursor.col = buffer.lines[cursor.row].length; }
+        }
+        case "RIGHT": {
+            if (cursor.col < buffer.lines[cursor.row].length) { cursor.col = cursor.col + 1; }
+            else if (cursor.row < lastRow) { cursor.row = cursor.row + 1; cursor.col = 0; }
+        }
+        default: { return; }
     }
-    case "RIGHT": {
-      if (cursor.col < buffer.lines[cursor.row].length) { cursor.col = cursor.col + 1; }
-      else if (cursor.row < lastRow) { cursor.row = cursor.row + 1; cursor.col = 0; }
-    }
-    default: { return; }
-  }
-  // Keep the column inside the (possibly shorter) new line.
-  let width = buffer.lines[cursor.row].length;
-  if (cursor.col > width) { cursor.col = width; }
+    // Keep the column inside the (possibly shorter) new line.
+    let width = buffer.lines[cursor.row].length;
+    if (cursor.col > width) { cursor.col = width; }
 }
 
 // ---------------------------------------------------------------- file I/O
@@ -226,14 +226,14 @@ fn moveCursor(buffer: map, cursor: Cursor, key: string): void {
 //   * this function then returns an Oskel *error value*, which callers catch with
 //     `try`/`catch`.
 fn readText(path: string): any {
-  if (!fileExists(path)) {
-    return error("no such file: ${path}");
-  }
-  let result = pcall(() => readFile(path));
-  if (!result.ok) {
-    return error(result.error);
-  }
-  return result.value;
+    if (!fileExists(path)) {
+        return error("no such file: ${path}");
+    }
+    let result = pcall(() => readFile(path));
+    if (!result.ok) {
+        return error(result.error);
+    }
+    return result.value;
 }
 
 // Reads a file into the buffer. A missing file is not an error: it starts an
@@ -241,17 +241,17 @@ fn readText(path: string): any {
 // (`e catch d`), so `readText(path) catch ""` yields "" when `readText`
 // returns an error value.
 fn loadFile(buffer: map, path: string): void {
-  let text = readText(path) catch "";
-  if (text == "") {
-    buffer.lines = [""];
-  } else {
-    // A trailing newline would otherwise show as an empty last line.
-    var body = text;
-    if (body.endsWith("\n")) { body = body[0: body.length - 1]; }
-    buffer.lines = body.split("\n");
-  }
-  buffer.path = path;
-  buffer.dirty = false;
+    let text = readText(path) catch "";
+    if (text == "") {
+        buffer.lines = [""];
+    } else {
+        // A trailing newline would otherwise show as an empty last line.
+        var body = text;
+        if (body.endsWith("\n")) { body = body[0: body.length - 1]; }
+        buffer.lines = body.split("\n");
+    }
+    buffer.path = path;
+    buffer.dirty = false;
 }
 
 // A strict variant: `try` *propagates*, so a failed read makes `mustRead`
@@ -259,23 +259,23 @@ fn loadFile(buffer: map, path: string): void {
 // buffer. `readText` returns an error value (not a host error), which is
 // exactly what `try` propagates.
 fn mustRead(path: string): any {
-  return try readText(path);
+    return try readText(path);
 }
 
 // Writes the buffer back to disk. `@MustUse` makes the compiler warn when the
 // result is discarded: a save that silently failed is a bug worth flagging.
 @MustUse fn save(buffer: map): any {
-  if (buffer.path == "") {
-    return error("no file name");
-  }
-  let text = buffer.lines.join("\n") + "\n";
-  // `writeFile` raises a host error on failure, so `pcall` guards it.
-  let result = pcall(() => writeFile(buffer.path, text));
-  if (!result.ok) {
-    return error("cannot write ${buffer.path}");
-  }
-  buffer.dirty = false;
-  return true;
+    if (buffer.path == "") {
+        return error("no file name");
+    }
+    let text = buffer.lines.join("\n") + "\n";
+    // `writeFile` raises a host error on failure, so `pcall` guards it.
+    let result = pcall(() => writeFile(buffer.path, text));
+    if (!result.ok) {
+        return error("cannot write ${buffer.path}");
+    }
+    buffer.dirty = false;
+    return true;
 }
 
 // ---------------------------------------------------------------- render
@@ -284,17 +284,17 @@ fn mustRead(path: string): any {
 // the point is the `switch`, not a complete grammar. Each keyword is wrapped
 // in an ANSI colour and reset at the end of the line.
 fn highlight(line: string, keywordColor: string, reset: string): string {
-  let keywords = ["fn", "var", "let", "if", "else", "while", "for", "return", "struct", "import"];
-  let words = line.split(" ");
-  let out = [];
-  for word in words {
-    if (word in keywords) {
-      out[out.length] = keywordColor + word + reset;
-    } else {
-      out[out.length] = word;
+    let keywords = ["fn", "var", "let", "if", "else", "while", "for", "return", "struct", "import"];
+    let words = line.split(" ");
+    let out = [];
+    for word in words {
+        if (word in keywords) {
+            out[out.length] = keywordColor + word + reset;
+        } else {
+            out[out.length] = word;
+        }
     }
-  }
-  return out.join(" ");
+    return out.join(" ");
 }
 
 // Draws the whole screen: clears it, prints the lines (optionally numbered),
@@ -306,30 +306,30 @@ fn highlight(line: string, keywordColor: string, reset: string): string {
 // erase-to-end-of-line escape (`\x1b[K`) so a line that got shorter does not
 // leave the tail of the previous frame behind.
 fn render(buffer: map, cursor: Cursor, config: Config, status: string): void {
-  let reset = "\x1b[0m";
-  let keywordColor = "\x1b[36m"; // cyan
-  let statusColor = "\x1b[7m"; // inverse
+    let reset = "\x1b[0m";
+    let keywordColor = "\x1b[36m"; // cyan
+    let statusColor = "\x1b[7m"; // inverse
 
-  // Home + clear, then hide the cursor while drawing.
-  write("\x1b[H\x1b[2J\x1b[?25l");
+    // Home + clear, then hide the cursor while drawing.
+    write("\x1b[H\x1b[2J\x1b[?25l");
 
-  var lineNo = 0;
-  while (lineNo < buffer.lines.length) {
-    let text = highlight(buffer.lines[lineNo], keywordColor, reset);
-    if (config.show_line_numbers) {
-      let number = str(lineNo + 1).padStart(4, " ");
-      write("${number} ${text}\x1b[K\r\n");
-    } else {
-      write("${text}\x1b[K\r\n");
+    var lineNo = 0;
+    while (lineNo < buffer.lines.length) {
+        let text = highlight(buffer.lines[lineNo], keywordColor, reset);
+        if (config.show_line_numbers) {
+            let number = str(lineNo + 1).padStart(4, " ");
+            write("${number} ${text}\x1b[K\r\n");
+        } else {
+            write("${text}\x1b[K\r\n");
+        }
+        lineNo = lineNo + 1;
     }
-    lineNo = lineNo + 1;
-  }
 
-  // Status bar at the bottom: the path, the dirty marker and the position.
-  let mark = buffer.dirty ? " [modified]" : "";
-  let name = buffer.path == "" ? "[no name]" : buffer.path;
-  let theme = config.theme ?? "default";
-  write("\x1b[999;1H${statusColor} ${name}${mark}  ${status}  Ln ${cursor.row + 1}, Col ${cursor.col + 1}  (${theme})${reset}\x1b[?25h");
+    // Status bar at the bottom: the path, the dirty marker and the position.
+    let mark = buffer.dirty ? " [modified]" : "";
+    let name = buffer.path == "" ? "[no name]" : buffer.path;
+    let theme = config.theme ?? "default";
+    write("\x1b[999;1H${statusColor} ${name}${mark}  ${status}  Ln ${cursor.row + 1}, Col ${cursor.col + 1}  (${theme})${reset}\x1b[?25h");
 }
 
 // ---------------------------------------------------------------- commands
@@ -337,44 +337,44 @@ fn render(buffer: map, cursor: Cursor, config: Config, status: string): void {
 // Runs a `:` command. Returns true when the editor should quit. The result of
 // `save` is used, never discarded, which is what `@MustUse` enforces.
 fn runCommand(command: string, buffer: map): bool {
-  switch (command) {
-    // `:q` quits without prompting; a real editor would ask "save before
-    // quit?" when the buffer is dirty.
-    case "q": { return true; }
-    case "wq": {
-      let saved = save(buffer);
-      if (isError(saved)) {
-        print("\r\nsave failed: ${saved.message}\r\n");
-        return false;
-      }
-      return true;
+    switch (command) {
+        // `:q` quits without prompting; a real editor would ask "save before
+        // quit?" when the buffer is dirty.
+        case "q": { return true; }
+        case "wq": {
+            let saved = save(buffer);
+            if (isError(saved)) {
+                print("\r\nsave failed: ${saved.message}\r\n");
+                return false;
+            }
+            return true;
+        }
+        case "w": {
+            let saved = save(buffer);
+            if (isError(saved)) {
+                print("\r\nsave failed: ${saved.message}\r\n");
+            }
+            return false;
+        }
+        case "h": {
+            print("\r\ncommands: :w save  :q quit  :wq save and quit  :h help\r\n");
+            return false;
+        }
+        default: {
+            print("\r\nunknown command ':${command}'\r\n");
+            return false;
+        }
     }
-    case "w": {
-      let saved = save(buffer);
-      if (isError(saved)) {
-        print("\r\nsave failed: ${saved.message}\r\n");
-      }
-      return false;
-    }
-    case "h": {
-      print("\r\ncommands: :w save  :q quit  :wq save and quit  :h help\r\n");
-      return false;
-    }
-    default: {
-      print("\r\nunknown command ':${command}'\r\n");
-      return false;
-    }
-  }
 }
 
 // A variadic logger, used by the self-test to show the feature: the first
 // argument is a level and the rest are joined into one line.
 fn log(level: string, rest: any...): void {
-  let parts = [];
-  for item in rest {
-    parts[parts.length] = str(item);
-  }
-  print("[${level}] ${parts.join(" ")}");
+    let parts = [];
+    for item in rest {
+        parts[parts.length] = str(item);
+    }
+    print("[${level}] ${parts.join(" ")}");
 }
 
 // Looks up a configuration value by name. The return type is a *union*
@@ -382,18 +382,18 @@ fn log(level: string, rest: any...): void {
 // (theme), and an unknown key yields nil. The caller must handle every
 // alternative, which is what makes the union useful.
 fn configValue(config: Config, key: string): int | string | nil {
-  switch (key) {
-    case "tab_size": { return config.tab_size; }
-    case "theme": { return config.theme; }
-    default: { return nil; }
-  }
+    switch (key) {
+        case "tab_size": { return config.tab_size; }
+        case "theme": { return config.theme; }
+        default: { return nil; }
+    }
 }
 
 // Pointer and buffer builtins, in a function of their own because the
 // self-test's local `buffer` shadows the global `buffer(...)` builtin.
 fn pointerChecks(): void {
-  assert(byteLen(buffer(1)) == 1, "a one-byte buffer has length 1");
-  assert(byteLen(cstring("hi")) == 2, "a cstring 'hi' has length 2");
+    assert(byteLen(buffer(1)) == 1, "a one-byte buffer has length 1");
+    assert(byteLen(cstring("hi")) == 2, "a cstring 'hi' has length 2");
 }
 
 // ---------------------------------------------------------------- self-test
@@ -407,186 +407,186 @@ fn pointerChecks(): void {
 // loop is exercised by hand; the self-test covers the pure functions (buffer,
 // editing, undo, file I/O, commands, config).
 fn selfTest(): void {
-  let config = Config { tab_size: 4, show_line_numbers: true, theme: "mono" };
-  var buffer = newBuffer();
-  let cursor = Cursor { row: 0, col: 0 };
-  let history = makeHistory(buffer);
+    let config = Config { tab_size: 4, show_line_numbers: true, theme: "mono" };
+    var buffer = newBuffer();
+    let cursor = Cursor { row: 0, col: 0 };
+    let history = makeHistory(buffer);
 
-  log("test", "editing", "the", "buffer");
+    log("test", "editing", "the", "buffer");
 
-  // Type "hello" then a newline and "world".
-  history.record(snapshot(buffer));
-  for ch in ["h", "e", "l", "l", "o"] {
-    insertChar(buffer, cursor, ch);
-  }
-  insertNewline(buffer, cursor);
-  for ch in ["w", "o", "r", "l", "d"] {
-    insertChar(buffer, cursor, ch);
-  }
+    // Type "hello" then a newline and "world".
+    history.record(snapshot(buffer));
+    for ch in ["h", "e", "l", "l", "o"] {
+        insertChar(buffer, cursor, ch);
+    }
+    insertNewline(buffer, cursor);
+    for ch in ["w", "o", "r", "l", "d"] {
+        insertChar(buffer, cursor, ch);
+    }
 
-  assert(buffer.lines.length == 2, "there are two lines");
-  assert(buffer.lines[0] == "hello", "the first line is 'hello'");
-  assert(buffer.lines[1] == "world", "the second line is 'world'");
-  assert(buffer.dirty, "the buffer is dirty after editing");
+    assert(buffer.lines.length == 2, "there are two lines");
+    assert(buffer.lines[0] == "hello", "the first line is 'hello'");
+    assert(buffer.lines[1] == "world", "the second line is 'world'");
+    assert(buffer.dirty, "the buffer is dirty after editing");
 
-  // Undo restores the state before the edit; redo brings it back.
-  buffer = history.undo();
-  assert(buffer.lines[0] == "", "undo cleared the first line");
-  buffer = history.redo();
-  assert(buffer.lines[1] == "world", "redo restored the second line");
+    // Undo restores the state before the edit; redo brings it back.
+    buffer = history.undo();
+    assert(buffer.lines[0] == "", "undo cleared the first line");
+    buffer = history.redo();
+    assert(buffer.lines[1] == "world", "redo restored the second line");
 
-  // Backspace joins the two lines.
-  cursor.row = 1;
-  cursor.col = 0;
-  backspace(buffer, cursor);
-  assert(buffer.lines.length == 1, "backspace joined the lines");
-  assert(buffer.lines[0] == "helloworld", "the joined line reads 'helloworld'");
+    // Backspace joins the two lines.
+    cursor.row = 1;
+    cursor.col = 0;
+    backspace(buffer, cursor);
+    assert(buffer.lines.length == 1, "backspace joined the lines");
+    assert(buffer.lines[0] == "helloworld", "the joined line reads 'helloworld'");
 
-  // Save to a temporary file and read it back.
-  buffer.path = "/tmp/oskel_tui_editor_selftest.txt";
-  let saved = save(buffer);
-  assert(saved == true, "save succeeded");
-  assert(!buffer.dirty, "the buffer is clean after saving");
-  let reloaded = readFile(buffer.path);
-  assert(reloaded == "helloworld\n", "the file round-trips");
+    // Save to a temporary file and read it back.
+    buffer.path = "/tmp/oskel_tui_editor_selftest.txt";
+    let saved = save(buffer);
+    assert(saved == true, "save succeeded");
+    assert(!buffer.dirty, "the buffer is clean after saving");
+    let reloaded = readFile(buffer.path);
+    assert(reloaded == "helloworld\n", "the file round-trips");
 
-  // The error paths. A missing file is an Oskel error value, recovered with the
-  // postfix `catch`; `try` would propagate it out of the function instead.
-  assert(isError(readText("/tmp/oskel_no_such_file")), "a missing file is an error value");
-  assert((readText("/tmp/oskel_no_such_file") catch "fallback") == "fallback", "catch recovers");
-  assert(isError(mustRead("/tmp/oskel_no_such_file")), "try propagates the error");
-  let empty = newBuffer();
-  loadFile(empty, "/tmp/oskel_no_such_file");
-  assert(empty.lines == [""], "a missing file opens an empty buffer");
+    // The error paths. A missing file is an Oskel error value, recovered with the
+    // postfix `catch`; `try` would propagate it out of the function instead.
+    assert(isError(readText("/tmp/oskel_no_such_file")), "a missing file is an error value");
+    assert((readText("/tmp/oskel_no_such_file") catch "fallback") == "fallback", "catch recovers");
+    assert(isError(mustRead("/tmp/oskel_no_such_file")), "try propagates the error");
+    let empty = newBuffer();
+    loadFile(empty, "/tmp/oskel_no_such_file");
+    assert(empty.lines == [""], "a missing file opens an empty buffer");
 
-  // Command dispatch.
-  assert(runCommand("w", buffer) == false, ":w does not quit");
-  assert(runCommand("q", buffer) == true, ":q quits");
+    // Command dispatch.
+    assert(runCommand("w", buffer) == false, ":w does not quit");
+    assert(runCommand("q", buffer) == true, ":q quits");
 
-  // Config and optional types.
-  assert(config.tab_size == 4, "tab size is 4");
-  assert((config.theme ?? "none") == "mono", "theme is mono");
+    // Config and optional types.
+    assert(config.tab_size == 4, "tab size is 4");
+    assert((config.theme ?? "none") == "mono", "theme is mono");
 
-  // A union return value: the tab size comes back as `int | string | nil`.
-  let tabSize: int | string | nil = configValue(config, "tab_size");
-  assert(tabSize == 4, "configValue returns the tab size");
-  assert(configValue(config, "missing") == nil, "an unknown key yields nil");
+    // A union return value: the tab size comes back as `int | string | nil`.
+    let tabSize: int | string | nil = configValue(config, "tab_size");
+    assert(tabSize == 4, "configValue returns the tab size");
+    assert(configValue(config, "missing") == nil, "an unknown key yields nil");
 
-  // Safe access (`?.`) and null coalescing (`??`): a config with no theme falls
-  // back to "default" instead of dereferencing nil.
-  let noTheme = Config { tab_size: 2, show_line_numbers: false, theme: nil };
-  let themeName = noTheme?.theme ?? "default";
-  assert(themeName == "default", "a nil theme falls back to the default");
+    // Safe access (`?.`) and null coalescing (`??`): a config with no theme falls
+    // back to "default" instead of dereferencing nil.
+    let noTheme = Config { tab_size: 2, show_line_numbers: false, theme: nil };
+    let themeName = noTheme?.theme ?? "default";
+    assert(themeName == "default", "a nil theme falls back to the default");
 
-  // The non-null assertion (`!!`): the buffer has a path here, so `!!` unwraps
-  // it safely.
-  assert(buffer.path!! == buffer.path, "!! unwraps a non-nil value");
+    // The non-null assertion (`!!`): the buffer has a path here, so `!!` unwraps
+    // it safely.
+    assert(buffer.path!! == buffer.path, "!! unwraps a non-nil value");
 
-  // Pointer and buffer builtins (in their own function: see `pointerChecks`).
-  pointerChecks();
+    // Pointer and buffer builtins (in their own function: see `pointerChecks`).
+    pointerChecks();
 
-  // Ranges: sum 1..=5.
-  var total = 0;
-  for n in 1..=5 {
-    total = total + n;
-  }
-  assert(total == 15, "a range sums 1..=5");
+    // Ranges: sum 1..=5.
+    var total = 0;
+    for n in 1..=5 {
+        total = total + n;
+    }
+    assert(total == 15, "a range sums 1..=5");
 
-  // Syntax highlighting wraps a keyword.
-  let highlighted = highlight("var x = 1", "\x1b[36m", "\x1b[0m");
-  assert("\x1b[36mvar\x1b[0m" in highlighted, "the keyword is coloured");
+    // Syntax highlighting wraps a keyword.
+    let highlighted = highlight("var x = 1", "\x1b[36m", "\x1b[0m");
+    assert("\x1b[36mvar\x1b[0m" in highlighted, "the keyword is coloured");
 
-  // The cursor helper clamps to the line.
-  cursor.row = 0;
-  cursor.col = 99;
-  moveCursor(buffer, cursor, "LEFT");
-  assert(cursor.col == buffer.lines[0].length, "the cursor clamps to the line end");
+    // The cursor helper clamps to the line.
+    cursor.row = 0;
+    cursor.col = 99;
+    moveCursor(buffer, cursor, "LEFT");
+    assert(cursor.col == buffer.lines[0].length, "the cursor clamps to the line end");
 
-  // Clean up the temporary file the self-test wrote.
-  writeFile(buffer.path, "");
+    // Clean up the temporary file the self-test wrote.
+    writeFile(buffer.path, "");
 
-  print("tui_editor: self-test passed");
+    print("tui_editor: self-test passed");
 }
 
 // ---------------------------------------------------------------- main
 
 fn main(args: array): void {
-  // No terminal (a pipe or CTest): run the deterministic self-test.
-  if (isatty(0) == 0) {
-    selfTest();
-    return;
-  }
-
-  let config = Config { tab_size: 4, show_line_numbers: true, theme: nil };
-  let buffer = newBuffer();
-  let cursor = Cursor { row: 0, col: 0 };
-  let history = makeHistory(buffer);
-
-  // Safe access (`?.`) and null coalescing (`??`): the config's theme is
-  // optional, so a nil theme falls back to a name.
-  let themeName = config?.theme ?? "default";
-  var status = "ready (${themeName})";
-
-  // Open the file named on the command line, if any. The `!!` asserts the
-  // argument is non-nil, which is safe here because `args.length > 0`.
-  if (args.length > 0) {
-    let path = args[0]!!;
-    loadFile(buffer, path);
-    status = "opened ${buffer.path}";
-  }
-
-  enableRawMode();
-  // `defer` restores the terminal on every exit path, including a return from
-  // deep in the loop. Without it a crash would leave the shell unusable.
-  defer {
-    restoreTerminal();
-  }
-
-  var running = true;
-  while (running) {
-    render(buffer, cursor, config, status);
-    let key = readKey();
-
-    if (key == "CTRL_C") {
-      running = false;
-    } else if (key == "CTRL_S") {
-      if (buffer.path == "") {
-        status = "no file name";
-      } else {
-        let saved = save(buffer);
-        status = isError(saved) ? "save failed" : "saved";
-      }
-    } else if (key == "UP" || key == "DOWN" || key == "LEFT" || key == "RIGHT") {
-      moveCursor(buffer, cursor, key);
-    } else if (key == "ENTER") {
-      history.record(snapshot(buffer));
-      insertNewline(buffer, cursor);
-    } else if (key == "BACKSPACE") {
-      history.record(snapshot(buffer));
-      backspace(buffer, cursor);
-    } else if (key == ":") {
-      // A command: read until ENTER, then dispatch.
-      var command = "";
-      var typing = true;
-      while (typing) {
-        render(buffer, cursor, config, ":${command}");
-        let next = readKey();
-        if (next == "ENTER") { typing = false; }
-        else if (next == "BACKSPACE") { command = command[0: command.length - 1]; }
-        else if (next == "CTRL_C") { typing = false; command = ""; }
-        else if (next.length == 1) { command = command + next; }
-      }
-      if (command != "") {
-        if (runCommand(command, buffer)) { running = false; }
-      }
-    } else if (key.length == 1) {
-      history.record(snapshot(buffer));
-      insertChar(buffer, cursor, key);
+    // No terminal (a pipe or CTest): run the deterministic self-test.
+    if (isatty(0) == 0) {
+        selfTest();
+        return;
     }
-  }
 
-  restoreTerminal();
-  print("\r\nbye\r\n");
+    let config = Config { tab_size: 4, show_line_numbers: true, theme: nil };
+    let buffer = newBuffer();
+    let cursor = Cursor { row: 0, col: 0 };
+    let history = makeHistory(buffer);
+
+    // Safe access (`?.`) and null coalescing (`??`): the config's theme is
+    // optional, so a nil theme falls back to a name.
+    let themeName = config?.theme ?? "default";
+    var status = "ready (${themeName})";
+
+    // Open the file named on the command line, if any. The `!!` asserts the
+    // argument is non-nil, which is safe here because `args.length > 0`.
+    if (args.length > 0) {
+        let path = args[0]!!;
+        loadFile(buffer, path);
+        status = "opened ${buffer.path}";
+    }
+
+    enableRawMode();
+    // `defer` restores the terminal on every exit path, including a return from
+    // deep in the loop. Without it a crash would leave the shell unusable.
+    defer {
+        restoreTerminal();
+    }
+
+    var running = true;
+    while (running) {
+        render(buffer, cursor, config, status);
+        let key = readKey();
+
+        if (key == "CTRL_C") {
+            running = false;
+        } else if (key == "CTRL_S") {
+            if (buffer.path == "") {
+                status = "no file name";
+            } else {
+                let saved = save(buffer);
+                status = isError(saved) ? "save failed" : "saved";
+            }
+        } else if (key == "UP" || key == "DOWN" || key == "LEFT" || key == "RIGHT") {
+            moveCursor(buffer, cursor, key);
+        } else if (key == "ENTER") {
+            history.record(snapshot(buffer));
+            insertNewline(buffer, cursor);
+        } else if (key == "BACKSPACE") {
+            history.record(snapshot(buffer));
+            backspace(buffer, cursor);
+        } else if (key == ":") {
+            // A command: read until ENTER, then dispatch.
+            var command = "";
+            var typing = true;
+            while (typing) {
+                render(buffer, cursor, config, ":${command}");
+                let next = readKey();
+                if (next == "ENTER") { typing = false; }
+                else if (next == "BACKSPACE") { command = command[0: command.length - 1]; }
+                else if (next == "CTRL_C") { typing = false; command = ""; }
+                else if (next.length == 1) { command = command + next; }
+            }
+            if (command != "") {
+                if (runCommand(command, buffer)) { running = false; }
+            }
+        } else if (key.length == 1) {
+            history.record(snapshot(buffer));
+            insertChar(buffer, cursor, key);
+        }
+    }
+
+    restoreTerminal();
+    print("\r\nbye\r\n");
 }
 
 main(args());

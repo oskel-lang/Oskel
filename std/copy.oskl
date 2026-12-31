@@ -31,57 +31,57 @@
  */
 
 fn _shallow(value: any): any {
-  let kind = type(value);
-  if (kind == "array") {
-    return value[0: len(value)];
-  }
-  if (kind == "map") {
-    return value.clone();
-  }
-  if (kind == "error") {
-    return error(value.message, value.code);
-  }
-  return value;
+    let kind = type(value);
+    if (kind == "array") {
+        return value[0: len(value)];
+    }
+    if (kind == "map") {
+        return value.clone();
+    }
+    if (kind == "error") {
+        return error(value.message, value.code);
+    }
+    return value;
 }
 
 /** A shallow copy of `value`; arrays and maps are new, their contents are shared. */
 fn copy(value: any): any {
-  return _shallow(value);
+    return _shallow(value);
 }
 
 fn _deep(value: any, ancestors: array): any {
-  let kind = type(value);
-  if (kind != "array" && kind != "map") {
-    return _shallow(value);
-  }
-  // Cycle check: an ancestor currently on the recursion path is returned as
-  // its already-built copy. Comparing only ancestors (not all prior copies)
-  // keeps two structurally equal siblings independent.
-  for pair in ancestors {
-    if (pair[0] == value) {
-      return pair[1];
+    let kind = type(value);
+    if (kind != "array" && kind != "map") {
+        return _shallow(value);
     }
-  }
-  var out: any = nil;
-  if (kind == "array") {
-    out = [];
+    // Cycle check: an ancestor currently on the recursion path is returned as
+    // its already-built copy. Comparing only ancestors (not all prior copies)
+    // keeps two structurally equal siblings independent.
+    for pair in ancestors {
+        if (pair[0] == value) {
+            return pair[1];
+        }
+    }
+    var out: any = nil;
+    if (kind == "array") {
+        out = [];
+        ancestors.push([value, out]);
+        defer { ancestors.pop(); }
+        for item in value {
+            out.push(_deep(item, ancestors));
+        }
+        return out;
+    }
+    out = {};
     ancestors.push([value, out]);
     defer { ancestors.pop(); }
-    for item in value {
-      out.push(_deep(item, ancestors));
+    for entry in value.entries() {
+        out[entry[0]] = _deep(entry[1], ancestors);
     }
     return out;
-  }
-  out = {};
-  ancestors.push([value, out]);
-  defer { ancestors.pop(); }
-  for entry in value.entries() {
-    out[entry[0]] = _deep(entry[1], ancestors);
-  }
-  return out;
 }
 
 /** A recursive copy of `value`, preserving cycles inside arrays and maps. */
 fn deepcopy(value: any): any {
-  return _deep(value, []);
+    return _deep(value, []);
 }

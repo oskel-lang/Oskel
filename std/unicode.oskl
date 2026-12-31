@@ -56,114 +56,114 @@ import std.internal.unicode_tables as t;
 // The code points of `text`, so a boundary test reads neighbours without
 // re-indexing a UTF-8 string.
 fn _codePoints(text: string): array {
-  let out = [];
-  for c in text {
-    out.push(ord(c));
-  }
-  return out;
+    let out = [];
+    for c in text {
+        out.push(ord(c));
+    }
+    return out;
 }
 
 // The string a code-point range spells.
 fn _text(codePoints: array, start: int, end: int): string {
-  let parts = [];
-  var i = start;
-  while (i < end) {
-    parts.push(chr(codePoints[i]));
-    i = i + 1;
-  }
-  return parts.join("");
+    let parts = [];
+    var i = start;
+    while (i < end) {
+        parts.push(chr(codePoints[i]));
+        i = i + 1;
+    }
+    return parts.join("");
 }
 
 fn _isClass(value: int, cls: int): bool {
-  return (value & 0xFF) == cls;
+    return (value & 0xFF) == cls;
 }
 
 fn _isCased(codePoint: int): bool {
-  return (t.propertyFlags(codePoint) & t.PROPERTY_CASED) != 0;
+    return (t.propertyFlags(codePoint) & t.PROPERTY_CASED) != 0;
 }
 
 fn _isCaseIgnorable(codePoint: int): bool {
-  return (t.propertyFlags(codePoint) & t.PROPERTY_CASE_IGNORABLE) != 0;
+    return (t.propertyFlags(codePoint) & t.PROPERTY_CASE_IGNORABLE) != 0;
 }
 
 fn _isSoftDotted(codePoint: int): bool {
-  return (t.propertyFlags(codePoint) & t.PROPERTY_SOFT_DOTTED) != 0;
+    return (t.propertyFlags(codePoint) & t.PROPERTY_SOFT_DOTTED) != 0;
 }
 
 // UAX #29 default extended grapheme cluster boundaries. `i` is the position of
 // the second code point of the pair under test, so the first is `i - 1`.
 fn _breaks(codePoints: array, i: int): bool {
-  let before = t.graphemeValue(codePoints[i - 1]);
-  let after = t.graphemeValue(codePoints[i]);
-  let beforeClass = before & 0xFF;
-  let afterClass = after & 0xFF;
-  if (beforeClass == t.GCB_CR && afterClass == t.GCB_LF) {
-    return false;
-  }
-  if (beforeClass == t.GCB_CONTROL || beforeClass == t.GCB_CR || beforeClass == t.GCB_LF) {
+    let before = t.graphemeValue(codePoints[i - 1]);
+    let after = t.graphemeValue(codePoints[i]);
+    let beforeClass = before & 0xFF;
+    let afterClass = after & 0xFF;
+    if (beforeClass == t.GCB_CR && afterClass == t.GCB_LF) {
+        return false;
+    }
+    if (beforeClass == t.GCB_CONTROL || beforeClass == t.GCB_CR || beforeClass == t.GCB_LF) {
+        return true;
+    }
+    if (afterClass == t.GCB_CONTROL || afterClass == t.GCB_CR || afterClass == t.GCB_LF) {
+        return true;
+    }
+    if (beforeClass == t.GCB_L
+    && (afterClass == t.GCB_L || afterClass == t.GCB_V || afterClass == t.GCB_LV || afterClass == t.GCB_LVT)) {
+        return false;
+    }
+    if ((beforeClass == t.GCB_LV || beforeClass == t.GCB_V)
+    && (afterClass == t.GCB_V || afterClass == t.GCB_T)) {
+        return false;
+    }
+    if ((beforeClass == t.GCB_LVT || beforeClass == t.GCB_T) && afterClass == t.GCB_T) {
+        return false;
+    }
+    if (afterClass == t.GCB_EXTEND || afterClass == t.GCB_ZWJ) {
+        return false;
+    }
+    if (afterClass == t.GCB_SPACING_MARK) {
+        return false;
+    }
+    if (beforeClass == t.GCB_PREPEND) {
+        return false;
+    }
+    if ((after & t.GRAPHEME_INCB_CONSONANT) != 0) {
+        var j = i - 1;
+        var seenLinker = false;
+        while (j >= 0) {
+            let value = t.graphemeValue(codePoints[j]);
+            if ((value & (t.GRAPHEME_INCB_EXTEND | t.GRAPHEME_INCB_LINKER)) == 0) {
+                break;
+            }
+            if ((value & t.GRAPHEME_INCB_LINKER) != 0) {
+                seenLinker = true;
+            }
+            j = j - 1;
+        }
+        if (j >= 0 && (t.graphemeValue(codePoints[j]) & t.GRAPHEME_INCB_CONSONANT) != 0 && seenLinker) {
+            return false;
+        }
+    }
+    if ((after & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0 && beforeClass == t.GCB_ZWJ) {
+        var j = i - 2;
+        while (j >= 0 && _isClass(t.graphemeValue(codePoints[j]), t.GCB_EXTEND)) {
+            j = j - 1;
+        }
+        if (j >= 0 && (t.graphemeValue(codePoints[j]) & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0) {
+            return false;
+        }
+    }
+    if (beforeClass == t.GCB_REGIONAL_INDICATOR && afterClass == t.GCB_REGIONAL_INDICATOR) {
+        var count = 0;
+        var j = i - 1;
+        while (j >= 0 && _isClass(t.graphemeValue(codePoints[j]), t.GCB_REGIONAL_INDICATOR)) {
+            count = count + 1;
+            j = j - 1;
+        }
+        if (count % 2 == 1) {
+            return false;
+        }
+    }
     return true;
-  }
-  if (afterClass == t.GCB_CONTROL || afterClass == t.GCB_CR || afterClass == t.GCB_LF) {
-    return true;
-  }
-  if (beforeClass == t.GCB_L
-  && (afterClass == t.GCB_L || afterClass == t.GCB_V || afterClass == t.GCB_LV || afterClass == t.GCB_LVT)) {
-    return false;
-  }
-  if ((beforeClass == t.GCB_LV || beforeClass == t.GCB_V)
-  && (afterClass == t.GCB_V || afterClass == t.GCB_T)) {
-    return false;
-  }
-  if ((beforeClass == t.GCB_LVT || beforeClass == t.GCB_T) && afterClass == t.GCB_T) {
-    return false;
-  }
-  if (afterClass == t.GCB_EXTEND || afterClass == t.GCB_ZWJ) {
-    return false;
-  }
-  if (afterClass == t.GCB_SPACING_MARK) {
-    return false;
-  }
-  if (beforeClass == t.GCB_PREPEND) {
-    return false;
-  }
-  if ((after & t.GRAPHEME_INCB_CONSONANT) != 0) {
-    var j = i - 1;
-    var seenLinker = false;
-    while (j >= 0) {
-      let value = t.graphemeValue(codePoints[j]);
-      if ((value & (t.GRAPHEME_INCB_EXTEND | t.GRAPHEME_INCB_LINKER)) == 0) {
-        break;
-      }
-      if ((value & t.GRAPHEME_INCB_LINKER) != 0) {
-        seenLinker = true;
-      }
-      j = j - 1;
-    }
-    if (j >= 0 && (t.graphemeValue(codePoints[j]) & t.GRAPHEME_INCB_CONSONANT) != 0 && seenLinker) {
-      return false;
-    }
-  }
-  if ((after & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0 && beforeClass == t.GCB_ZWJ) {
-    var j = i - 2;
-    while (j >= 0 && _isClass(t.graphemeValue(codePoints[j]), t.GCB_EXTEND)) {
-      j = j - 1;
-    }
-    if (j >= 0 && (t.graphemeValue(codePoints[j]) & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0) {
-      return false;
-    }
-  }
-  if (beforeClass == t.GCB_REGIONAL_INDICATOR && afterClass == t.GCB_REGIONAL_INDICATOR) {
-    var count = 0;
-    var j = i - 1;
-    while (j >= 0 && _isClass(t.graphemeValue(codePoints[j]), t.GCB_REGIONAL_INDICATOR)) {
-      count = count + 1;
-      j = j - 1;
-    }
-    if (count % 2 == 1) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**
@@ -178,22 +178,22 @@ fn _breaks(codePoints: array, i: int): bool {
  */
 @MustUse
 fn graphemes(text: string): array {
-  let codePoints = _codePoints(text);
-  let out = [];
-  if (len(codePoints) == 0) {
-    return out;
-  }
-  var start = 0;
-  var i = 1;
-  while (i < len(codePoints)) {
-    if (_breaks(codePoints, i)) {
-      out.push(_text(codePoints, start, i));
-      start = i;
+    let codePoints = _codePoints(text);
+    let out = [];
+    if (len(codePoints) == 0) {
+        return out;
     }
-    i = i + 1;
-  }
-  out.push(_text(codePoints, start, len(codePoints)));
-  return out;
+    var start = 0;
+    var i = 1;
+    while (i < len(codePoints)) {
+        if (_breaks(codePoints, i)) {
+            out.push(_text(codePoints, start, i));
+            start = i;
+        }
+        i = i + 1;
+    }
+    out.push(_text(codePoints, start, len(codePoints)));
+    return out;
 }
 
 /**
@@ -207,19 +207,19 @@ fn graphemes(text: string): array {
  */
 @MustUse
 fn graphemeCount(text: string): int {
-  let codePoints = _codePoints(text);
-  if (len(codePoints) == 0) {
-    return 0;
-  }
-  var count = 1;
-  var i = 1;
-  while (i < len(codePoints)) {
-    if (_breaks(codePoints, i)) {
-      count = count + 1;
+    let codePoints = _codePoints(text);
+    if (len(codePoints) == 0) {
+        return 0;
     }
-    i = i + 1;
-  }
-  return count;
+    var count = 1;
+    var i = 1;
+    while (i < len(codePoints)) {
+        if (_breaks(codePoints, i)) {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
 }
 
 /**
@@ -233,11 +233,11 @@ fn graphemeCount(text: string): int {
  */
 @MustUse
 fn graphemeAt(text: string, index: int): string {
-  let clusters = graphemes(text);
-  if (index < 0 || index >= len(clusters)) {
-    panic("std.unicode: grapheme index " + str(index) + " out of range (length " + str(len(clusters)) + ")");
-  }
-  return clusters[index];
+    let clusters = graphemes(text);
+    if (index < 0 || index >= len(clusters)) {
+        panic("std.unicode: grapheme index " + str(index) + " out of range (length " + str(len(clusters)) + ")");
+    }
+    return clusters[index];
 }
 
 /**
@@ -254,14 +254,14 @@ fn graphemeAt(text: string, index: int): string {
  */
 @MustUse
 fn reverse(text: string): string {
-  let clusters = graphemes(text);
-  let out = [];
-  var i = len(clusters) - 1;
-  while (i >= 0) {
-    out.push(clusters[i]);
-    i = i - 1;
-  }
-  return out.join("");
+    let clusters = graphemes(text);
+    let out = [];
+    var i = len(clusters) - 1;
+    while (i >= 0) {
+        out.push(clusters[i]);
+        i = i - 1;
+    }
+    return out.join("");
 }
 
 // UAX #29 default word boundaries. `i` is the position of the second code
@@ -269,159 +269,159 @@ fn reverse(text: string): string {
 // significant code point may be further back when Extend/Format/ZWJ is between
 // them.
 fn _wordBreaks(codePoints: array, i: int): bool {
-  let beforeClass = t.wordValue(codePoints[i - 1]);
-  let afterClass = t.wordValue(codePoints[i]);
-  if (beforeClass == t.WORD_CR && afterClass == t.WORD_LF) {
-    return false;
-  }
-  if (beforeClass == t.WORD_CR || beforeClass == t.WORD_LF || beforeClass == t.WORD_NEWLINE) {
+    let beforeClass = t.wordValue(codePoints[i - 1]);
+    let afterClass = t.wordValue(codePoints[i]);
+    if (beforeClass == t.WORD_CR && afterClass == t.WORD_LF) {
+        return false;
+    }
+    if (beforeClass == t.WORD_CR || beforeClass == t.WORD_LF || beforeClass == t.WORD_NEWLINE) {
+        return true;
+    }
+    if (afterClass == t.WORD_CR || afterClass == t.WORD_LF || afterClass == t.WORD_NEWLINE) {
+        return true;
+    }
+    if (beforeClass == t.WORD_ZWJ && (t.graphemeValue(codePoints[i]) & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0) {
+        return false;
+    }
+    if (beforeClass == t.WORD_WSEGSPACE && afterClass == t.WORD_WSEGSPACE) {
+        return false;
+    }
+    // WB4: Extend, Format and ZWJ attach to the preceding character, unless that
+    // character is sot or a newline (WB3a already returned true there).
+    if (_isWordIgnorable(afterClass)) {
+        return false;
+    }
+    let p = _wordPrevious(codePoints, i - 1);
+    let n = _wordNext(codePoints, i + 1);
+    let previous = p < 0 ? t.WORD_OTHER : t.wordValue(codePoints[p]);
+    let next = n >= len(codePoints) ? t.WORD_OTHER : t.wordValue(codePoints[n]);
+    if (_isAHLetter(previous) && _isAHLetter(afterClass)) {
+        return false;
+    }
+    if (_isAHLetter(previous) && _isMidLetter(afterClass) && _isAHLetter(next)) {
+        return false;
+    }
+    if (_isMidLetter(previous) && _isAHLetter(afterClass)) {
+        let earlier = _wordPrevious(codePoints, p - 1);
+        if (earlier >= 0 && _isAHLetter(t.wordValue(codePoints[earlier]))) {
+            return false;
+        }
+    }
+    if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_SINGLE_QUOTE) {
+        return false;
+    }
+    if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_DOUBLE_QUOTE && next == t.WORD_HEBREW_LETTER) {
+        return false;
+    }
+    if (previous == t.WORD_DOUBLE_QUOTE && afterClass == t.WORD_HEBREW_LETTER) {
+        let earlier = _wordPrevious(codePoints, p - 1);
+        if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_HEBREW_LETTER) {
+            return false;
+        }
+    }
+    if (previous == t.WORD_NUMERIC && afterClass == t.WORD_NUMERIC) {
+        return false;
+    }
+    if (_isAHLetter(previous) && afterClass == t.WORD_NUMERIC) {
+        return false;
+    }
+    if (previous == t.WORD_NUMERIC && _isAHLetter(afterClass)) {
+        return false;
+    }
+    if (_isMidNumber(previous) && afterClass == t.WORD_NUMERIC) {
+        let earlier = _wordPrevious(codePoints, p - 1);
+        if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_NUMERIC) {
+            return false;
+        }
+    }
+    if (previous == t.WORD_NUMERIC && _isMidNumber(afterClass) && next == t.WORD_NUMERIC) {
+        return false;
+    }
+    if (previous == t.WORD_KATAKANA && afterClass == t.WORD_KATAKANA) {
+        return false;
+    }
+    if ((_isAHLetter(previous) || previous == t.WORD_NUMERIC || previous == t.WORD_KATAKANA
+    || previous == t.WORD_EXTENDNUMLET) && afterClass == t.WORD_EXTENDNUMLET) {
+        return false;
+    }
+    if (previous == t.WORD_EXTENDNUMLET && (_isAHLetter(afterClass) || afterClass == t.WORD_NUMERIC
+    || afterClass == t.WORD_KATAKANA)) {
+        return false;
+    }
+    if (previous == t.WORD_REGIONAL_INDICATOR && afterClass == t.WORD_REGIONAL_INDICATOR) {
+        var count = 0;
+        var j = p;
+        while (j >= 0) {
+            let cls = t.wordValue(codePoints[j]);
+            if (cls == t.WORD_REGIONAL_INDICATOR) {
+                count = count + 1;
+            } else if (!_isWordIgnorable(cls)) {
+                break;
+            }
+            j = j - 1;
+        }
+        if (count % 2 == 1) {
+            return false;
+        }
+    }
     return true;
-  }
-  if (afterClass == t.WORD_CR || afterClass == t.WORD_LF || afterClass == t.WORD_NEWLINE) {
-    return true;
-  }
-  if (beforeClass == t.WORD_ZWJ && (t.graphemeValue(codePoints[i]) & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0) {
-    return false;
-  }
-  if (beforeClass == t.WORD_WSEGSPACE && afterClass == t.WORD_WSEGSPACE) {
-    return false;
-  }
-  // WB4: Extend, Format and ZWJ attach to the preceding character, unless that
-  // character is sot or a newline (WB3a already returned true there).
-  if (_isWordIgnorable(afterClass)) {
-    return false;
-  }
-  let p = _wordPrevious(codePoints, i - 1);
-  let n = _wordNext(codePoints, i + 1);
-  let previous = p < 0 ? t.WORD_OTHER : t.wordValue(codePoints[p]);
-  let next = n >= len(codePoints) ? t.WORD_OTHER : t.wordValue(codePoints[n]);
-  if (_isAHLetter(previous) && _isAHLetter(afterClass)) {
-    return false;
-  }
-  if (_isAHLetter(previous) && _isMidLetter(afterClass) && _isAHLetter(next)) {
-    return false;
-  }
-  if (_isMidLetter(previous) && _isAHLetter(afterClass)) {
-    let earlier = _wordPrevious(codePoints, p - 1);
-    if (earlier >= 0 && _isAHLetter(t.wordValue(codePoints[earlier]))) {
-      return false;
-    }
-  }
-  if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_SINGLE_QUOTE) {
-    return false;
-  }
-  if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_DOUBLE_QUOTE && next == t.WORD_HEBREW_LETTER) {
-    return false;
-  }
-  if (previous == t.WORD_DOUBLE_QUOTE && afterClass == t.WORD_HEBREW_LETTER) {
-    let earlier = _wordPrevious(codePoints, p - 1);
-    if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_HEBREW_LETTER) {
-      return false;
-    }
-  }
-  if (previous == t.WORD_NUMERIC && afterClass == t.WORD_NUMERIC) {
-    return false;
-  }
-  if (_isAHLetter(previous) && afterClass == t.WORD_NUMERIC) {
-    return false;
-  }
-  if (previous == t.WORD_NUMERIC && _isAHLetter(afterClass)) {
-    return false;
-  }
-  if (_isMidNumber(previous) && afterClass == t.WORD_NUMERIC) {
-    let earlier = _wordPrevious(codePoints, p - 1);
-    if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_NUMERIC) {
-      return false;
-    }
-  }
-  if (previous == t.WORD_NUMERIC && _isMidNumber(afterClass) && next == t.WORD_NUMERIC) {
-    return false;
-  }
-  if (previous == t.WORD_KATAKANA && afterClass == t.WORD_KATAKANA) {
-    return false;
-  }
-  if ((_isAHLetter(previous) || previous == t.WORD_NUMERIC || previous == t.WORD_KATAKANA
-  || previous == t.WORD_EXTENDNUMLET) && afterClass == t.WORD_EXTENDNUMLET) {
-    return false;
-  }
-  if (previous == t.WORD_EXTENDNUMLET && (_isAHLetter(afterClass) || afterClass == t.WORD_NUMERIC
-  || afterClass == t.WORD_KATAKANA)) {
-    return false;
-  }
-  if (previous == t.WORD_REGIONAL_INDICATOR && afterClass == t.WORD_REGIONAL_INDICATOR) {
-    var count = 0;
-    var j = p;
-    while (j >= 0) {
-      let cls = t.wordValue(codePoints[j]);
-      if (cls == t.WORD_REGIONAL_INDICATOR) {
-        count = count + 1;
-      } else if (!_isWordIgnorable(cls)) {
-        break;
-      }
-      j = j - 1;
-    }
-    if (count % 2 == 1) {
-      return false;
-    }
-  }
-  return true;
 }
 
 fn _isWordIgnorable(cls: int): bool {
-  return cls == t.WORD_EXTEND || cls == t.WORD_FORMAT || cls == t.WORD_ZWJ;
+    return cls == t.WORD_EXTEND || cls == t.WORD_FORMAT || cls == t.WORD_ZWJ;
 }
 
 fn _isAHLetter(cls: int): bool {
-  return cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER;
+    return cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER;
 }
 
 fn _isMidLetter(cls: int): bool {
-  return cls == t.WORD_MIDLETTER || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
+    return cls == t.WORD_MIDLETTER || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
 }
 
 fn _isMidNumber(cls: int): bool {
-  return cls == t.WORD_MIDNUM || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
+    return cls == t.WORD_MIDNUM || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
 }
 
 // The previous significant code point at or before `from`, skipping
 // Extend/Format/ZWJ but never crossing sot or a newline (WB4's exception).
 fn _wordPrevious(codePoints: array, from: int): int {
-  var i = from;
-  while (i >= 0 && _isWordIgnorable(t.wordValue(codePoints[i]))) {
-    if (i == 0 || _isWordNewline(t.wordValue(codePoints[i - 1]))) {
-      break;
+    var i = from;
+    while (i >= 0 && _isWordIgnorable(t.wordValue(codePoints[i]))) {
+        if (i == 0 || _isWordNewline(t.wordValue(codePoints[i - 1]))) {
+            break;
+        }
+        i = i - 1;
     }
-    i = i - 1;
-  }
-  return i;
+    return i;
 }
 
 fn _wordNext(codePoints: array, from: int): int {
-  var i = from;
-  while (i < len(codePoints) && _isWordIgnorable(t.wordValue(codePoints[i]))) {
-    if (_isWordNewline(t.wordValue(codePoints[i - 1]))) {
-      break;
+    var i = from;
+    while (i < len(codePoints) && _isWordIgnorable(t.wordValue(codePoints[i]))) {
+        if (_isWordNewline(t.wordValue(codePoints[i - 1]))) {
+            break;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return i;
+    return i;
 }
 
 fn _isWordNewline(cls: int): bool {
-  return cls == t.WORD_CR || cls == t.WORD_LF || cls == t.WORD_NEWLINE;
+    return cls == t.WORD_CR || cls == t.WORD_LF || cls == t.WORD_NEWLINE;
 }
 
 fn _isWordLike(codePoints: array, start: int, end: int): bool {
-  var i = start;
-  while (i < end) {
-    let cls = t.wordValue(codePoints[i]);
-    if (cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER || cls == t.WORD_NUMERIC
-    || cls == t.WORD_KATAKANA || cls == t.WORD_EXTENDNUMLET) {
-      return true;
+    var i = start;
+    while (i < end) {
+        let cls = t.wordValue(codePoints[i]);
+        if (cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER || cls == t.WORD_NUMERIC
+        || cls == t.WORD_KATAKANA || cls == t.WORD_EXTENDNUMLET) {
+            return true;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return false;
+    return false;
 }
 
 /**
@@ -436,22 +436,22 @@ fn _isWordLike(codePoints: array, start: int, end: int): bool {
  */
 @MustUse
 fn wordSegments(text: string): array {
-  let codePoints = _codePoints(text);
-  let out = [];
-  if (len(codePoints) == 0) {
-    return out;
-  }
-  var start = 0;
-  var i = 1;
-  while (i < len(codePoints)) {
-    if (_wordBreaks(codePoints, i)) {
-      out.push(_text(codePoints, start, i));
-      start = i;
+    let codePoints = _codePoints(text);
+    let out = [];
+    if (len(codePoints) == 0) {
+        return out;
     }
-    i = i + 1;
-  }
-  out.push(_text(codePoints, start, len(codePoints)));
-  return out;
+    var start = 0;
+    var i = 1;
+    while (i < len(codePoints)) {
+        if (_wordBreaks(codePoints, i)) {
+            out.push(_text(codePoints, start, i));
+            start = i;
+        }
+        i = i + 1;
+    }
+    out.push(_text(codePoints, start, len(codePoints)));
+    return out;
 }
 
 /**
@@ -467,26 +467,26 @@ fn wordSegments(text: string): array {
  */
 @MustUse
 fn words(text: string): array {
-  let codePoints = _codePoints(text);
-  let out = [];
-  if (len(codePoints) == 0) {
-    return out;
-  }
-  var start = 0;
-  var i = 1;
-  while (i < len(codePoints)) {
-    if (_wordBreaks(codePoints, i)) {
-      if (_isWordLike(codePoints, start, i)) {
-        out.push(_text(codePoints, start, i));
-      }
-      start = i;
+    let codePoints = _codePoints(text);
+    let out = [];
+    if (len(codePoints) == 0) {
+        return out;
     }
-    i = i + 1;
-  }
-  if (_isWordLike(codePoints, start, len(codePoints))) {
-    out.push(_text(codePoints, start, len(codePoints)));
-  }
-  return out;
+    var start = 0;
+    var i = 1;
+    while (i < len(codePoints)) {
+        if (_wordBreaks(codePoints, i)) {
+            if (_isWordLike(codePoints, start, i)) {
+                out.push(_text(codePoints, start, i));
+            }
+            start = i;
+        }
+        i = i + 1;
+    }
+    if (_isWordLike(codePoints, start, len(codePoints))) {
+        out.push(_text(codePoints, start, len(codePoints)));
+    }
+    return out;
 }
 
 /**
@@ -499,143 +499,143 @@ fn words(text: string): array {
  */
 @MustUse
 fn wordCount(text: string): int {
-  let codePoints = _codePoints(text);
-  if (len(codePoints) == 0) {
-    return 0;
-  }
-  var count = 0;
-  var start = 0;
-  var i = 1;
-  while (i < len(codePoints)) {
-    if (_wordBreaks(codePoints, i)) {
-      if (_isWordLike(codePoints, start, i)) {
-        count = count + 1;
-      }
-      start = i;
+    let codePoints = _codePoints(text);
+    if (len(codePoints) == 0) {
+        return 0;
     }
-    i = i + 1;
-  }
-  if (_isWordLike(codePoints, start, len(codePoints))) {
-    count = count + 1;
-  }
-  return count;
+    var count = 0;
+    var start = 0;
+    var i = 1;
+    while (i < len(codePoints)) {
+        if (_wordBreaks(codePoints, i)) {
+            if (_isWordLike(codePoints, start, i)) {
+                count = count + 1;
+            }
+            start = i;
+        }
+        i = i + 1;
+    }
+    if (_isWordLike(codePoints, start, len(codePoints))) {
+        count = count + 1;
+    }
+    return count;
 }
 
 // The primary subtag of a BCP 47 tag, lowercased, when it is one of the
 // languages Unicode publishes case rules for; otherwise the root rules.
 fn _localeId(locale: string): string {
-  let lower = locale.lower();
-  var i = 0;
-  while (i < len(lower) && lower[i] != "-" && lower[i] != "_") {
-    i = i + 1;
-  }
-  let primary = lower[0: i];
-  if (primary == "tr" || primary == "az" || primary == "lt") {
-    return primary;
-  }
-  return "";
+    let lower = locale.lower();
+    var i = 0;
+    while (i < len(lower) && lower[i] != "-" && lower[i] != "_") {
+        i = i + 1;
+    }
+    let primary = lower[0: i];
+    if (primary == "tr" || primary == "az" || primary == "lt") {
+        return primary;
+    }
+    return "";
 }
 
 // The mapping a locale rule gives code point `i`, or nil for no rule.
 fn _localeMapping(codePoints: array, i: int, upper: bool, locale: string): array? {
-  if (locale == "") {
-    return nil;
-  }
-  let rules = upper ? t.LOCALE_UPPER : t.LOCALE_LOWER;
-  for rule in rules {
-    if (rule[0] == locale && rule[2] == codePoints[i] && _condition(rule[1], codePoints, i)) {
-      return rule[3];
+    if (locale == "") {
+        return nil;
     }
-  }
-  return nil;
+    let rules = upper ? t.LOCALE_UPPER : t.LOCALE_LOWER;
+    for rule in rules {
+        if (rule[0] == locale && rule[2] == codePoints[i] && _condition(rule[1], codePoints, i)) {
+            return rule[3];
+        }
+    }
+    return nil;
 }
 
 // Unicode Standard Table 3-17, evaluated on the original string. The scans walk
 // over characters of combining class neither 0 nor 230 where the definition
 // says so.
 fn _condition(name: string, codePoints: array, i: int): bool {
-  if (name == "") {
-    return true;
-  }
-  if (name == "Final_Sigma") {
-    return _finalSigma(codePoints, i);
-  }
-  if (name == "After_Soft_Dotted") {
-    var j = i - 1;
-    while (j >= 0 && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
-      j = j - 1;
+    if (name == "") {
+        return true;
     }
-    return j >= 0 && _isSoftDotted(codePoints[j]);
-  }
-  if (name == "After_I") {
-    var j = i - 1;
-    while (j >= 0 && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
-      j = j - 1;
+    if (name == "Final_Sigma") {
+        return _finalSigma(codePoints, i);
     }
-    return j >= 0 && codePoints[j] == 0x49;
-  }
-  if (name == "More_Above") {
-    var j = i + 1;
-    while (j < len(codePoints) && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
-      j = j + 1;
+    if (name == "After_Soft_Dotted") {
+        var j = i - 1;
+        while (j >= 0 && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+            j = j - 1;
+        }
+        return j >= 0 && _isSoftDotted(codePoints[j]);
     }
-    return j < len(codePoints) && t.combiningClass(codePoints[j]) == 230;
-  }
-  if (name == "Not_Before_Dot") {
-    var j = i + 1;
-    while (j < len(codePoints) && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
-      j = j + 1;
+    if (name == "After_I") {
+        var j = i - 1;
+        while (j >= 0 && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+            j = j - 1;
+        }
+        return j >= 0 && codePoints[j] == 0x49;
     }
-    return !(j < len(codePoints) && codePoints[j] == 0x307);
-  }
-  panic("std.unicode: unknown casing condition '" + name + "'");
+    if (name == "More_Above") {
+        var j = i + 1;
+        while (j < len(codePoints) && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+            j = j + 1;
+        }
+        return j < len(codePoints) && t.combiningClass(codePoints[j]) == 230;
+    }
+    if (name == "Not_Before_Dot") {
+        var j = i + 1;
+        while (j < len(codePoints) && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+            j = j + 1;
+        }
+        return !(j < len(codePoints) && codePoints[j] == 0x307);
+    }
+    panic("std.unicode: unknown casing condition '" + name + "'");
 }
 
 // Final_Sigma: a cased character precedes (ignoring case-ignorable ones) and
 // no cased character follows (ignoring the same).
 fn _finalSigma(codePoints: array, i: int): bool {
-  var j = i - 1;
-  while (j >= 0 && _isCaseIgnorable(codePoints[j])) {
-    j = j - 1;
-  }
-  if (j < 0 || !_isCased(codePoints[j])) {
-    return false;
-  }
-  j = i + 1;
-  while (j < len(codePoints) && _isCaseIgnorable(codePoints[j])) {
-    j = j + 1;
-  }
-  return j >= len(codePoints) || !_isCased(codePoints[j]);
+    var j = i - 1;
+    while (j >= 0 && _isCaseIgnorable(codePoints[j])) {
+        j = j - 1;
+    }
+    if (j < 0 || !_isCased(codePoints[j])) {
+        return false;
+    }
+    j = i + 1;
+    while (j < len(codePoints) && _isCaseIgnorable(codePoints[j])) {
+        j = j + 1;
+    }
+    return j >= len(codePoints) || !_isCased(codePoints[j]);
 }
 
 fn _mapCodePoint(codePoints: array, i: int, upper: bool, locale: string): string {
-  let mapping = _localeMapping(codePoints, i, upper, locale);
-  if (mapping != nil) {
-    return _text(mapping, 0, len(mapping));
-  }
-  if (!upper && codePoints[i] == 0x3A3 && _finalSigma(codePoints, i)) {
-    return "\u03C2";
-  }
-  let full = upper ? t.fullUpper(codePoints[i]) : t.fullLower(codePoints[i]);
-  if (full != nil) {
-    return _text(full, 0, len(full));
-  }
-  let character = chr(codePoints[i]);
-  if (upper) {
-    return character.upper();
-  }
-  return character.lower();
+    let mapping = _localeMapping(codePoints, i, upper, locale);
+    if (mapping != nil) {
+        return _text(mapping, 0, len(mapping));
+    }
+    if (!upper && codePoints[i] == 0x3A3 && _finalSigma(codePoints, i)) {
+        return "\u03C2";
+    }
+    let full = upper ? t.fullUpper(codePoints[i]) : t.fullLower(codePoints[i]);
+    if (full != nil) {
+        return _text(full, 0, len(full));
+    }
+    let character = chr(codePoints[i]);
+    if (upper) {
+        return character.upper();
+    }
+    return character.lower();
 }
 
 fn _mapCase(text: string, upper: bool, locale: string): string {
-  let codePoints = _codePoints(text);
-  let parts = [];
-  var i = 0;
-  while (i < len(codePoints)) {
-    parts.push(_mapCodePoint(codePoints, i, upper, locale));
-    i = i + 1;
-  }
-  return parts.join("");
+    let codePoints = _codePoints(text);
+    let parts = [];
+    var i = 0;
+    while (i < len(codePoints)) {
+        parts.push(_mapCodePoint(codePoints, i, upper, locale));
+        i = i + 1;
+    }
+    return parts.join("");
 }
 
 /**
@@ -650,7 +650,7 @@ fn _mapCase(text: string, upper: bool, locale: string): string {
  */
 @MustUse
 fn toUpper(text: string): string {
-  return _mapCase(text, true, "");
+    return _mapCase(text, true, "");
 }
 
 /**
@@ -664,7 +664,7 @@ fn toUpper(text: string): string {
  */
 @MustUse
 fn toLower(text: string): string {
-  return _mapCase(text, false, "");
+    return _mapCase(text, false, "");
 }
 
 /**
@@ -679,7 +679,7 @@ fn toLower(text: string): string {
  */
 @MustUse
 fn toUpperLocale(text: string, locale: string): string {
-  return _mapCase(text, true, _localeId(locale));
+    return _mapCase(text, true, _localeId(locale));
 }
 
 /**
@@ -694,36 +694,36 @@ fn toUpperLocale(text: string, locale: string): string {
  */
 @MustUse
 fn toLowerLocale(text: string, locale: string): string {
-  return _mapCase(text, false, _localeId(locale));
+    return _mapCase(text, false, _localeId(locale));
 }
 
 // The first cased code point gets its full title mapping (or its full uppercase
 // one, which is the same for every ordinary letter); the rest is lowercased.
 fn _titleSegment(codePoints: array, start: int, end: int): string {
-  let parts = [];
-  var seenCased = false;
-  var i = start;
-  while (i < end) {
-    let codePoint = codePoints[i];
-    if (!seenCased && _isCased(codePoint)) {
-      let title = t.fullTitle(codePoint);
-      if (title != nil) {
-        parts.push(_text(title, 0, len(title)));
-      } else {
-        let upper = t.fullUpper(codePoint);
-        if (upper != nil) {
-          parts.push(_text(upper, 0, len(upper)));
+    let parts = [];
+    var seenCased = false;
+    var i = start;
+    while (i < end) {
+        let codePoint = codePoints[i];
+        if (!seenCased && _isCased(codePoint)) {
+            let title = t.fullTitle(codePoint);
+            if (title != nil) {
+                parts.push(_text(title, 0, len(title)));
+            } else {
+                let upper = t.fullUpper(codePoint);
+                if (upper != nil) {
+                    parts.push(_text(upper, 0, len(upper)));
+                } else {
+                    parts.push(chr(codePoint).upper());
+                }
+            }
+            seenCased = true;
         } else {
-          parts.push(chr(codePoint).upper());
+            parts.push(_mapCodePoint(codePoints, i, false, ""));
         }
-      }
-      seenCased = true;
-    } else {
-      parts.push(_mapCodePoint(codePoints, i, false, ""));
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return parts.join("");
+    return parts.join("");
 }
 
 /**
@@ -744,28 +744,28 @@ fn _titleSegment(codePoints: array, start: int, end: int): string {
  */
 @MustUse
 fn toTitle(text: string): string {
-  let codePoints = _codePoints(text);
-  let out = [];
-  if (len(codePoints) == 0) {
-    return "";
-  }
-  var start = 0;
-  var i = 1;
-  while (i < len(codePoints)) {
-    if (_wordBreaks(codePoints, i)) {
-      if (_isWordLike(codePoints, start, i)) {
-        out.push(_titleSegment(codePoints, start, i));
-      } else {
-        out.push(_text(codePoints, start, i));
-      }
-      start = i;
+    let codePoints = _codePoints(text);
+    let out = [];
+    if (len(codePoints) == 0) {
+        return "";
     }
-    i = i + 1;
-  }
-  if (_isWordLike(codePoints, start, len(codePoints))) {
-    out.push(_titleSegment(codePoints, start, len(codePoints)));
-  } else {
-    out.push(_text(codePoints, start, len(codePoints)));
-  }
-  return out.join("");
+    var start = 0;
+    var i = 1;
+    while (i < len(codePoints)) {
+        if (_wordBreaks(codePoints, i)) {
+            if (_isWordLike(codePoints, start, i)) {
+                out.push(_titleSegment(codePoints, start, i));
+            } else {
+                out.push(_text(codePoints, start, i));
+            }
+            start = i;
+        }
+        i = i + 1;
+    }
+    if (_isWordLike(codePoints, start, len(codePoints))) {
+        out.push(_titleSegment(codePoints, start, len(codePoints)));
+    } else {
+        out.push(_text(codePoints, start, len(codePoints)));
+    }
+    return out.join("");
 }

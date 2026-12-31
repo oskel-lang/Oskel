@@ -11,11 +11,11 @@ const WIDTH = 900;
 const HEIGHT = 600;
 
 fn slide(theme: any, number: string, title: string, body: string): any {
-  return ui.Panel(theme.surfaceAlt, 20, ui.Column(12, [
-  ui.Text(number, 12).withColor(theme.muted),
-  ui.Text(title, theme.fontHeading),
-  ui.Text(body, theme.fontBody).withColor(theme.muted),
-  ])).withSize(560, 210);
+    return ui.Panel(theme.surfaceAlt, 20, ui.Column(12, [
+    ui.Text(number, 12).withColor(theme.muted),
+    ui.Text(title, theme.fontHeading),
+    ui.Text(body, theme.fontBody).withColor(theme.muted),
+    ])).withSize(560, 210);
 }
 
 let theme = ui.darkTheme();
@@ -36,13 +36,13 @@ ui.layout(root, WIDTH, HEIGHT);
 
 let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel carousel", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel carousel", root, WIDTH, HEIGHT, 0);
 }

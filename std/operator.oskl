@@ -45,20 +45,20 @@ fn ge(a: any, b: any): bool { return a >= b; }
 fn not_(a: any): bool { return !a; }
 /** Python's `bool(a)`: false for nil, false, 0, 0.0, "" and empty containers. */
 fn truth(a: any): bool {
-  let t = type(a);
-  if (t == "nil" || t == "bool") {
-    return bool(a);
-  }
-  if (t == "int" || t == "float" || t == "double") {
-    return a != 0;
-  }
-  if (t == "string") {
-    return len(a) > 0;
-  }
-  if (t == "array" || t == "map" || t == "range") {
-    return len(a) > 0;
-  }
-  return true;
+    let t = type(a);
+    if (t == "nil" || t == "bool") {
+        return bool(a);
+    }
+    if (t == "int" || t == "float" || t == "double") {
+        return a != 0;
+    }
+    if (t == "string") {
+        return len(a) > 0;
+    }
+    if (t == "array" || t == "map" || t == "range") {
+        return len(a) > 0;
+    }
+    return true;
 }
 /** `a + b`. */
 fn add(a: any, b: any): any { return a + b; }
@@ -70,18 +70,18 @@ fn mul(a: any, b: any): any { return a * b; }
 fn truediv(a: any, b: any): double { return double(a) / double(b); }
 /** Python-style floor division: `a // b`, rounding toward negative infinity. */
 fn floordiv(a: int, b: int): int {
-  var q = a / b;
-  if (a % b != 0 && (a < 0) != (b < 0)) {
-    q = q - 1;
-  }
-  return q;
+    var q = a / b;
+    if (a % b != 0 && (a < 0) != (b < 0)) {
+        q = q - 1;
+    }
+    return q;
 }
 /** Python-style `a % b`: the result takes the sign of `b`, so `mod(-7, 2)` is `1`. */
 fn mod(a: any, b: any): any {
-  if (type(a) == "int" && type(b) == "int") {
-    return a - floordiv(a, b) * b;
-  }
-  return a % b;
+    if (type(a) == "int" && type(b) == "int") {
+        return a - floordiv(a, b) * b;
+    }
+    return a % b;
 }
 /** `a ** b`. */
 fn pow(a: any, b: any): any { return a ** b; }
@@ -108,417 +108,417 @@ fn contains(container: any, item: any): bool { return item in container; }
 
 /** A callable answering `target[i]` (or an array of items when given several indices). */
 fn itemgetter(i: any, rest: any...): function {
-  if (len(rest) == 0) {
-    return (target: any) => target[i];
-  }
-  let indices = [i];
-  for index in rest {
-    indices.push(index);
-  }
-  return (target: any) => {
-    let out = [];
-    for index in indices {
-      out.push(target[index]);
+    if (len(rest) == 0) {
+        return (target: any) => target[i];
     }
-    return out;
-  };
+    let indices = [i];
+    for index in rest {
+        indices.push(index);
+    }
+    return (target: any) => {
+        let out = [];
+        for index in indices {
+            out.push(target[index]);
+        }
+        return out;
+    };
 }
 
 /** A callable answering `target.name`, with dotted paths such as `"address.city"`. */
 fn attrgetter(name: string): function {
-  let parts = name.split(".");
-  return (target: any) => {
-    var value = target;
-    for part in parts {
-      value = value[part];
-    }
-    return value;
-  };
+    let parts = name.split(".");
+    return (target: any) => {
+        var value = target;
+        for part in parts {
+            value = value[part];
+        }
+        return value;
+    };
 }
 
 fn _mc_push(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.push(); }
-  if (count == 1) { return target.push(a); }
-  if (count == 2) { return target.push(a, b); }
-  return target.push(a, b, c);
+    if (count == 0) { return target.push(); }
+    if (count == 1) { return target.push(a); }
+    if (count == 2) { return target.push(a, b); }
+    return target.push(a, b, c);
 }
 
 fn _mc_pop(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.pop(); }
-  if (count == 1) { return target.pop(a); }
-  if (count == 2) { return target.pop(a, b); }
-  return target.pop(a, b, c);
+    if (count == 0) { return target.pop(); }
+    if (count == 1) { return target.pop(a); }
+    if (count == 2) { return target.pop(a, b); }
+    return target.pop(a, b, c);
 }
 
 fn _mc_shift(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.shift(); }
-  if (count == 1) { return target.shift(a); }
-  if (count == 2) { return target.shift(a, b); }
-  return target.shift(a, b, c);
+    if (count == 0) { return target.shift(); }
+    if (count == 1) { return target.shift(a); }
+    if (count == 2) { return target.shift(a, b); }
+    return target.shift(a, b, c);
 }
 
 fn _mc_unshift(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.unshift(); }
-  if (count == 1) { return target.unshift(a); }
-  if (count == 2) { return target.unshift(a, b); }
-  return target.unshift(a, b, c);
+    if (count == 0) { return target.unshift(); }
+    if (count == 1) { return target.unshift(a); }
+    if (count == 2) { return target.unshift(a, b); }
+    return target.unshift(a, b, c);
 }
 
 fn _mc_insert(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.insert(); }
-  if (count == 1) { return target.insert(a); }
-  if (count == 2) { return target.insert(a, b); }
-  return target.insert(a, b, c);
+    if (count == 0) { return target.insert(); }
+    if (count == 1) { return target.insert(a); }
+    if (count == 2) { return target.insert(a, b); }
+    return target.insert(a, b, c);
 }
 
 fn _mc_removeAt(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.removeAt(); }
-  if (count == 1) { return target.removeAt(a); }
-  if (count == 2) { return target.removeAt(a, b); }
-  return target.removeAt(a, b, c);
+    if (count == 0) { return target.removeAt(); }
+    if (count == 1) { return target.removeAt(a); }
+    if (count == 2) { return target.removeAt(a, b); }
+    return target.removeAt(a, b, c);
 }
 
 fn _mc_contains(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.contains(); }
-  if (count == 1) { return target.contains(a); }
-  if (count == 2) { return target.contains(a, b); }
-  return target.contains(a, b, c);
+    if (count == 0) { return target.contains(); }
+    if (count == 1) { return target.contains(a); }
+    if (count == 2) { return target.contains(a, b); }
+    return target.contains(a, b, c);
 }
 
 fn _mc_indexOf(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.indexOf(); }
-  if (count == 1) { return target.indexOf(a); }
-  if (count == 2) { return target.indexOf(a, b); }
-  return target.indexOf(a, b, c);
+    if (count == 0) { return target.indexOf(); }
+    if (count == 1) { return target.indexOf(a); }
+    if (count == 2) { return target.indexOf(a, b); }
+    return target.indexOf(a, b, c);
 }
 
 fn _mc_clear(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.clear(); }
-  if (count == 1) { return target.clear(a); }
-  if (count == 2) { return target.clear(a, b); }
-  return target.clear(a, b, c);
+    if (count == 0) { return target.clear(); }
+    if (count == 1) { return target.clear(a); }
+    if (count == 2) { return target.clear(a, b); }
+    return target.clear(a, b, c);
 }
 
 fn _mc_slice(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.slice(); }
-  if (count == 1) { return target.slice(a); }
-  if (count == 2) { return target.slice(a, b); }
-  return target.slice(a, b, c);
+    if (count == 0) { return target.slice(); }
+    if (count == 1) { return target.slice(a); }
+    if (count == 2) { return target.slice(a, b); }
+    return target.slice(a, b, c);
 }
 
 fn _mc_concat(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.concat(); }
-  if (count == 1) { return target.concat(a); }
-  if (count == 2) { return target.concat(a, b); }
-  return target.concat(a, b, c);
+    if (count == 0) { return target.concat(); }
+    if (count == 1) { return target.concat(a); }
+    if (count == 2) { return target.concat(a, b); }
+    return target.concat(a, b, c);
 }
 
 fn _mc_reversed(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.reversed(); }
-  if (count == 1) { return target.reversed(a); }
-  if (count == 2) { return target.reversed(a, b); }
-  return target.reversed(a, b, c);
+    if (count == 0) { return target.reversed(); }
+    if (count == 1) { return target.reversed(a); }
+    if (count == 2) { return target.reversed(a, b); }
+    return target.reversed(a, b, c);
 }
 
 fn _mc_clone(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.clone(); }
-  if (count == 1) { return target.clone(a); }
-  if (count == 2) { return target.clone(a, b); }
-  return target.clone(a, b, c);
+    if (count == 0) { return target.clone(); }
+    if (count == 1) { return target.clone(a); }
+    if (count == 2) { return target.clone(a, b); }
+    return target.clone(a, b, c);
 }
 
 fn _mc_map(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.map(); }
-  if (count == 1) { return target.map(a); }
-  if (count == 2) { return target.map(a, b); }
-  return target.map(a, b, c);
+    if (count == 0) { return target.map(); }
+    if (count == 1) { return target.map(a); }
+    if (count == 2) { return target.map(a, b); }
+    return target.map(a, b, c);
 }
 
 fn _mc_filter(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.filter(); }
-  if (count == 1) { return target.filter(a); }
-  if (count == 2) { return target.filter(a, b); }
-  return target.filter(a, b, c);
+    if (count == 0) { return target.filter(); }
+    if (count == 1) { return target.filter(a); }
+    if (count == 2) { return target.filter(a, b); }
+    return target.filter(a, b, c);
 }
 
 fn _mc_each(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.each(); }
-  if (count == 1) { return target.each(a); }
-  if (count == 2) { return target.each(a, b); }
-  return target.each(a, b, c);
+    if (count == 0) { return target.each(); }
+    if (count == 1) { return target.each(a); }
+    if (count == 2) { return target.each(a, b); }
+    return target.each(a, b, c);
 }
 
 fn _mc_find(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.find(); }
-  if (count == 1) { return target.find(a); }
-  if (count == 2) { return target.find(a, b); }
-  return target.find(a, b, c);
+    if (count == 0) { return target.find(); }
+    if (count == 1) { return target.find(a); }
+    if (count == 2) { return target.find(a, b); }
+    return target.find(a, b, c);
 }
 
 fn _mc_any(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.any(); }
-  if (count == 1) { return target.any(a); }
-  if (count == 2) { return target.any(a, b); }
-  return target.any(a, b, c);
+    if (count == 0) { return target.any(); }
+    if (count == 1) { return target.any(a); }
+    if (count == 2) { return target.any(a, b); }
+    return target.any(a, b, c);
 }
 
 fn _mc_all(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.all(); }
-  if (count == 1) { return target.all(a); }
-  if (count == 2) { return target.all(a, b); }
-  return target.all(a, b, c);
+    if (count == 0) { return target.all(); }
+    if (count == 1) { return target.all(a); }
+    if (count == 2) { return target.all(a, b); }
+    return target.all(a, b, c);
 }
 
 fn _mc_reduce(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.reduce(); }
-  if (count == 1) { return target.reduce(a); }
-  if (count == 2) { return target.reduce(a, b); }
-  return target.reduce(a, b, c);
+    if (count == 0) { return target.reduce(); }
+    if (count == 1) { return target.reduce(a); }
+    if (count == 2) { return target.reduce(a, b); }
+    return target.reduce(a, b, c);
 }
 
 fn _mc_sum(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.sum(); }
-  if (count == 1) { return target.sum(a); }
-  if (count == 2) { return target.sum(a, b); }
-  return target.sum(a, b, c);
+    if (count == 0) { return target.sum(); }
+    if (count == 1) { return target.sum(a); }
+    if (count == 2) { return target.sum(a, b); }
+    return target.sum(a, b, c);
 }
 
 fn _mc_join(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.join(); }
-  if (count == 1) { return target.join(a); }
-  if (count == 2) { return target.join(a, b); }
-  return target.join(a, b, c);
+    if (count == 0) { return target.join(); }
+    if (count == 1) { return target.join(a); }
+    if (count == 2) { return target.join(a, b); }
+    return target.join(a, b, c);
 }
 
 fn _mc_sort(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.sort(); }
-  if (count == 1) { return target.sort(a); }
-  if (count == 2) { return target.sort(a, b); }
-  return target.sort(a, b, c);
+    if (count == 0) { return target.sort(); }
+    if (count == 1) { return target.sort(a); }
+    if (count == 2) { return target.sort(a, b); }
+    return target.sort(a, b, c);
 }
 
 fn _mc_sorted(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.sorted(); }
-  if (count == 1) { return target.sorted(a); }
-  if (count == 2) { return target.sorted(a, b); }
-  return target.sorted(a, b, c);
+    if (count == 0) { return target.sorted(); }
+    if (count == 1) { return target.sorted(a); }
+    if (count == 2) { return target.sorted(a, b); }
+    return target.sorted(a, b, c);
 }
 
 fn _mc_reverse(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.reverse(); }
-  if (count == 1) { return target.reverse(a); }
-  if (count == 2) { return target.reverse(a, b); }
-  return target.reverse(a, b, c);
+    if (count == 0) { return target.reverse(); }
+    if (count == 1) { return target.reverse(a); }
+    if (count == 2) { return target.reverse(a, b); }
+    return target.reverse(a, b, c);
 }
 
 fn _mc_keys(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.keys(); }
-  if (count == 1) { return target.keys(a); }
-  if (count == 2) { return target.keys(a, b); }
-  return target.keys(a, b, c);
+    if (count == 0) { return target.keys(); }
+    if (count == 1) { return target.keys(a); }
+    if (count == 2) { return target.keys(a, b); }
+    return target.keys(a, b, c);
 }
 
 fn _mc_values(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.values(); }
-  if (count == 1) { return target.values(a); }
-  if (count == 2) { return target.values(a, b); }
-  return target.values(a, b, c);
+    if (count == 0) { return target.values(); }
+    if (count == 1) { return target.values(a); }
+    if (count == 2) { return target.values(a, b); }
+    return target.values(a, b, c);
 }
 
 fn _mc_entries(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.entries(); }
-  if (count == 1) { return target.entries(a); }
-  if (count == 2) { return target.entries(a, b); }
-  return target.entries(a, b, c);
+    if (count == 0) { return target.entries(); }
+    if (count == 1) { return target.entries(a); }
+    if (count == 2) { return target.entries(a, b); }
+    return target.entries(a, b, c);
 }
 
 fn _mc_has(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.has(); }
-  if (count == 1) { return target.has(a); }
-  if (count == 2) { return target.has(a, b); }
-  return target.has(a, b, c);
+    if (count == 0) { return target.has(); }
+    if (count == 1) { return target.has(a); }
+    if (count == 2) { return target.has(a, b); }
+    return target.has(a, b, c);
 }
 
 fn _mc_get(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.get(); }
-  if (count == 1) { return target.get(a); }
-  if (count == 2) { return target.get(a, b); }
-  return target.get(a, b, c);
+    if (count == 0) { return target.get(); }
+    if (count == 1) { return target.get(a); }
+    if (count == 2) { return target.get(a, b); }
+    return target.get(a, b, c);
 }
 
 fn _mc_set(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.set(); }
-  if (count == 1) { return target.set(a); }
-  if (count == 2) { return target.set(a, b); }
-  return target.set(a, b, c);
+    if (count == 0) { return target.set(); }
+    if (count == 1) { return target.set(a); }
+    if (count == 2) { return target.set(a, b); }
+    return target.set(a, b, c);
 }
 
 fn _mc_delete(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.delete(); }
-  if (count == 1) { return target.delete(a); }
-  if (count == 2) { return target.delete(a, b); }
-  return target.delete(a, b, c);
+    if (count == 0) { return target.delete(); }
+    if (count == 1) { return target.delete(a); }
+    if (count == 2) { return target.delete(a, b); }
+    return target.delete(a, b, c);
 }
 
 fn _mc_merge(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.merge(); }
-  if (count == 1) { return target.merge(a); }
-  if (count == 2) { return target.merge(a, b); }
-  return target.merge(a, b, c);
+    if (count == 0) { return target.merge(); }
+    if (count == 1) { return target.merge(a); }
+    if (count == 2) { return target.merge(a, b); }
+    return target.merge(a, b, c);
 }
 
 fn _mc_upper(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.upper(); }
-  if (count == 1) { return target.upper(a); }
-  if (count == 2) { return target.upper(a, b); }
-  return target.upper(a, b, c);
+    if (count == 0) { return target.upper(); }
+    if (count == 1) { return target.upper(a); }
+    if (count == 2) { return target.upper(a, b); }
+    return target.upper(a, b, c);
 }
 
 fn _mc_lower(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.lower(); }
-  if (count == 1) { return target.lower(a); }
-  if (count == 2) { return target.lower(a, b); }
-  return target.lower(a, b, c);
+    if (count == 0) { return target.lower(); }
+    if (count == 1) { return target.lower(a); }
+    if (count == 2) { return target.lower(a, b); }
+    return target.lower(a, b, c);
 }
 
 fn _mc_trim(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.trim(); }
-  if (count == 1) { return target.trim(a); }
-  if (count == 2) { return target.trim(a, b); }
-  return target.trim(a, b, c);
+    if (count == 0) { return target.trim(); }
+    if (count == 1) { return target.trim(a); }
+    if (count == 2) { return target.trim(a, b); }
+    return target.trim(a, b, c);
 }
 
 fn _mc_trimStart(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.trimStart(); }
-  if (count == 1) { return target.trimStart(a); }
-  if (count == 2) { return target.trimStart(a, b); }
-  return target.trimStart(a, b, c);
+    if (count == 0) { return target.trimStart(); }
+    if (count == 1) { return target.trimStart(a); }
+    if (count == 2) { return target.trimStart(a, b); }
+    return target.trimStart(a, b, c);
 }
 
 fn _mc_trimEnd(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.trimEnd(); }
-  if (count == 1) { return target.trimEnd(a); }
-  if (count == 2) { return target.trimEnd(a, b); }
-  return target.trimEnd(a, b, c);
+    if (count == 0) { return target.trimEnd(); }
+    if (count == 1) { return target.trimEnd(a); }
+    if (count == 2) { return target.trimEnd(a, b); }
+    return target.trimEnd(a, b, c);
 }
 
 fn _mc_startsWith(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.startsWith(); }
-  if (count == 1) { return target.startsWith(a); }
-  if (count == 2) { return target.startsWith(a, b); }
-  return target.startsWith(a, b, c);
+    if (count == 0) { return target.startsWith(); }
+    if (count == 1) { return target.startsWith(a); }
+    if (count == 2) { return target.startsWith(a, b); }
+    return target.startsWith(a, b, c);
 }
 
 fn _mc_endsWith(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.endsWith(); }
-  if (count == 1) { return target.endsWith(a); }
-  if (count == 2) { return target.endsWith(a, b); }
-  return target.endsWith(a, b, c);
+    if (count == 0) { return target.endsWith(); }
+    if (count == 1) { return target.endsWith(a); }
+    if (count == 2) { return target.endsWith(a, b); }
+    return target.endsWith(a, b, c);
 }
 
 fn _mc_substr(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.substr(); }
-  if (count == 1) { return target.substr(a); }
-  if (count == 2) { return target.substr(a, b); }
-  return target.substr(a, b, c);
+    if (count == 0) { return target.substr(); }
+    if (count == 1) { return target.substr(a); }
+    if (count == 2) { return target.substr(a, b); }
+    return target.substr(a, b, c);
 }
 
 fn _mc_repeat(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.repeat(); }
-  if (count == 1) { return target.repeat(a); }
-  if (count == 2) { return target.repeat(a, b); }
-  return target.repeat(a, b, c);
+    if (count == 0) { return target.repeat(); }
+    if (count == 1) { return target.repeat(a); }
+    if (count == 2) { return target.repeat(a, b); }
+    return target.repeat(a, b, c);
 }
 
 fn _mc_split(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.split(); }
-  if (count == 1) { return target.split(a); }
-  if (count == 2) { return target.split(a, b); }
-  return target.split(a, b, c);
+    if (count == 0) { return target.split(); }
+    if (count == 1) { return target.split(a); }
+    if (count == 2) { return target.split(a, b); }
+    return target.split(a, b, c);
 }
 
 fn _mc_lines(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.lines(); }
-  if (count == 1) { return target.lines(a); }
-  if (count == 2) { return target.lines(a, b); }
-  return target.lines(a, b, c);
+    if (count == 0) { return target.lines(); }
+    if (count == 1) { return target.lines(a); }
+    if (count == 2) { return target.lines(a, b); }
+    return target.lines(a, b, c);
 }
 
 fn _mc_chars(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.chars(); }
-  if (count == 1) { return target.chars(a); }
-  if (count == 2) { return target.chars(a, b); }
-  return target.chars(a, b, c);
+    if (count == 0) { return target.chars(); }
+    if (count == 1) { return target.chars(a); }
+    if (count == 2) { return target.chars(a, b); }
+    return target.chars(a, b, c);
 }
 
 fn _mc_replace(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.replace(); }
-  if (count == 1) { return target.replace(a); }
-  if (count == 2) { return target.replace(a, b); }
-  return target.replace(a, b, c);
+    if (count == 0) { return target.replace(); }
+    if (count == 1) { return target.replace(a); }
+    if (count == 2) { return target.replace(a, b); }
+    return target.replace(a, b, c);
 }
 
 fn _mc_replaceFirst(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.replaceFirst(); }
-  if (count == 1) { return target.replaceFirst(a); }
-  if (count == 2) { return target.replaceFirst(a, b); }
-  return target.replaceFirst(a, b, c);
+    if (count == 0) { return target.replaceFirst(); }
+    if (count == 1) { return target.replaceFirst(a); }
+    if (count == 2) { return target.replaceFirst(a, b); }
+    return target.replaceFirst(a, b, c);
 }
 
 fn _mc_padStart(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.padStart(); }
-  if (count == 1) { return target.padStart(a); }
-  if (count == 2) { return target.padStart(a, b); }
-  return target.padStart(a, b, c);
+    if (count == 0) { return target.padStart(); }
+    if (count == 1) { return target.padStart(a); }
+    if (count == 2) { return target.padStart(a, b); }
+    return target.padStart(a, b, c);
 }
 
 fn _mc_padEnd(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.padEnd(); }
-  if (count == 1) { return target.padEnd(a); }
-  if (count == 2) { return target.padEnd(a, b); }
-  return target.padEnd(a, b, c);
+    if (count == 0) { return target.padEnd(); }
+    if (count == 1) { return target.padEnd(a); }
+    if (count == 2) { return target.padEnd(a, b); }
+    return target.padEnd(a, b, c);
 }
 
 fn _mc_byteAt(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.byteAt(); }
-  if (count == 1) { return target.byteAt(a); }
-  if (count == 2) { return target.byteAt(a, b); }
-  return target.byteAt(a, b, c);
+    if (count == 0) { return target.byteAt(); }
+    if (count == 1) { return target.byteAt(a); }
+    if (count == 2) { return target.byteAt(a, b); }
+    return target.byteAt(a, b, c);
 }
 
 fn _mc_byteIndexOf(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.byteIndexOf(); }
-  if (count == 1) { return target.byteIndexOf(a); }
-  if (count == 2) { return target.byteIndexOf(a, b); }
-  return target.byteIndexOf(a, b, c);
+    if (count == 0) { return target.byteIndexOf(); }
+    if (count == 1) { return target.byteIndexOf(a); }
+    if (count == 2) { return target.byteIndexOf(a, b); }
+    return target.byteIndexOf(a, b, c);
 }
 
 fn _mc_byteSlice(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.byteSlice(); }
-  if (count == 1) { return target.byteSlice(a); }
-  if (count == 2) { return target.byteSlice(a, b); }
-  return target.byteSlice(a, b, c);
+    if (count == 0) { return target.byteSlice(); }
+    if (count == 1) { return target.byteSlice(a); }
+    if (count == 2) { return target.byteSlice(a, b); }
+    return target.byteSlice(a, b, c);
 }
 
 fn _mc_parseIntAtByte(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.parseIntAtByte(); }
-  if (count == 1) { return target.parseIntAtByte(a); }
-  if (count == 2) { return target.parseIntAtByte(a, b); }
-  return target.parseIntAtByte(a, b, c);
+    if (count == 0) { return target.parseIntAtByte(); }
+    if (count == 1) { return target.parseIntAtByte(a); }
+    if (count == 2) { return target.parseIntAtByte(a, b); }
+    return target.parseIntAtByte(a, b, c);
 }
 
 fn _mc_parseDoubleAtByte(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.parseDoubleAtByte(); }
-  if (count == 1) { return target.parseDoubleAtByte(a); }
-  if (count == 2) { return target.parseDoubleAtByte(a, b); }
-  return target.parseDoubleAtByte(a, b, c);
+    if (count == 0) { return target.parseDoubleAtByte(); }
+    if (count == 1) { return target.parseDoubleAtByte(a); }
+    if (count == 2) { return target.parseDoubleAtByte(a, b); }
+    return target.parseDoubleAtByte(a, b, c);
 }
 
 fn _mc_toArray(target: any, count: int, a: any, b: any, c: any): any {
-  if (count == 0) { return target.toArray(); }
-  if (count == 1) { return target.toArray(a); }
-  if (count == 2) { return target.toArray(a, b); }
-  return target.toArray(a, b, c);
+    if (count == 0) { return target.toArray(); }
+    if (count == 1) { return target.toArray(a); }
+    if (count == 2) { return target.toArray(a, b); }
+    return target.toArray(a, b, c);
 }
 
 /**
@@ -529,76 +529,76 @@ fn _mc_toArray(target: any, count: int, a: any, b: any, c: any): any {
  * under that name works too.
  */
 fn methodcaller(name: string, rest: any...): function {
-  var a = nil;
-  var b = nil;
-  var c = nil;
-  let count = len(rest);
-  if (count > 3) {
-    panic("methodcaller() accepts at most 3 bound arguments");
-  }
-  if (count >= 1) { a = rest[0]; }
-  if (count >= 2) { b = rest[1]; }
-  if (count >= 3) { c = rest[2]; }
-  if (name == "push") { return (target: any) => _mc_push(target, count, a, b, c); }
-  if (name == "pop") { return (target: any) => _mc_pop(target, count, a, b, c); }
-  if (name == "shift") { return (target: any) => _mc_shift(target, count, a, b, c); }
-  if (name == "unshift") { return (target: any) => _mc_unshift(target, count, a, b, c); }
-  if (name == "insert") { return (target: any) => _mc_insert(target, count, a, b, c); }
-  if (name == "removeAt") { return (target: any) => _mc_removeAt(target, count, a, b, c); }
-  if (name == "contains") { return (target: any) => _mc_contains(target, count, a, b, c); }
-  if (name == "indexOf") { return (target: any) => _mc_indexOf(target, count, a, b, c); }
-  if (name == "clear") { return (target: any) => _mc_clear(target, count, a, b, c); }
-  if (name == "slice") { return (target: any) => _mc_slice(target, count, a, b, c); }
-  if (name == "concat") { return (target: any) => _mc_concat(target, count, a, b, c); }
-  if (name == "reversed") { return (target: any) => _mc_reversed(target, count, a, b, c); }
-  if (name == "clone") { return (target: any) => _mc_clone(target, count, a, b, c); }
-  if (name == "map") { return (target: any) => _mc_map(target, count, a, b, c); }
-  if (name == "filter") { return (target: any) => _mc_filter(target, count, a, b, c); }
-  if (name == "each") { return (target: any) => _mc_each(target, count, a, b, c); }
-  if (name == "find") { return (target: any) => _mc_find(target, count, a, b, c); }
-  if (name == "any") { return (target: any) => _mc_any(target, count, a, b, c); }
-  if (name == "all") { return (target: any) => _mc_all(target, count, a, b, c); }
-  if (name == "reduce") { return (target: any) => _mc_reduce(target, count, a, b, c); }
-  if (name == "sum") { return (target: any) => _mc_sum(target, count, a, b, c); }
-  if (name == "join") { return (target: any) => _mc_join(target, count, a, b, c); }
-  if (name == "sort") { return (target: any) => _mc_sort(target, count, a, b, c); }
-  if (name == "sorted") { return (target: any) => _mc_sorted(target, count, a, b, c); }
-  if (name == "reverse") { return (target: any) => _mc_reverse(target, count, a, b, c); }
-  if (name == "keys") { return (target: any) => _mc_keys(target, count, a, b, c); }
-  if (name == "values") { return (target: any) => _mc_values(target, count, a, b, c); }
-  if (name == "entries") { return (target: any) => _mc_entries(target, count, a, b, c); }
-  if (name == "has") { return (target: any) => _mc_has(target, count, a, b, c); }
-  if (name == "get") { return (target: any) => _mc_get(target, count, a, b, c); }
-  if (name == "set") { return (target: any) => _mc_set(target, count, a, b, c); }
-  if (name == "delete") { return (target: any) => _mc_delete(target, count, a, b, c); }
-  if (name == "merge") { return (target: any) => _mc_merge(target, count, a, b, c); }
-  if (name == "upper") { return (target: any) => _mc_upper(target, count, a, b, c); }
-  if (name == "lower") { return (target: any) => _mc_lower(target, count, a, b, c); }
-  if (name == "trim") { return (target: any) => _mc_trim(target, count, a, b, c); }
-  if (name == "trimStart") { return (target: any) => _mc_trimStart(target, count, a, b, c); }
-  if (name == "trimEnd") { return (target: any) => _mc_trimEnd(target, count, a, b, c); }
-  if (name == "startsWith") { return (target: any) => _mc_startsWith(target, count, a, b, c); }
-  if (name == "endsWith") { return (target: any) => _mc_endsWith(target, count, a, b, c); }
-  if (name == "substr") { return (target: any) => _mc_substr(target, count, a, b, c); }
-  if (name == "repeat") { return (target: any) => _mc_repeat(target, count, a, b, c); }
-  if (name == "split") { return (target: any) => _mc_split(target, count, a, b, c); }
-  if (name == "lines") { return (target: any) => _mc_lines(target, count, a, b, c); }
-  if (name == "chars") { return (target: any) => _mc_chars(target, count, a, b, c); }
-  if (name == "replace") { return (target: any) => _mc_replace(target, count, a, b, c); }
-  if (name == "replaceFirst") { return (target: any) => _mc_replaceFirst(target, count, a, b, c); }
-  if (name == "padStart") { return (target: any) => _mc_padStart(target, count, a, b, c); }
-  if (name == "padEnd") { return (target: any) => _mc_padEnd(target, count, a, b, c); }
-  if (name == "byteAt") { return (target: any) => _mc_byteAt(target, count, a, b, c); }
-  if (name == "byteIndexOf") { return (target: any) => _mc_byteIndexOf(target, count, a, b, c); }
-  if (name == "byteSlice") { return (target: any) => _mc_byteSlice(target, count, a, b, c); }
-  if (name == "parseIntAtByte") { return (target: any) => _mc_parseIntAtByte(target, count, a, b, c); }
-  if (name == "parseDoubleAtByte") { return (target: any) => _mc_parseDoubleAtByte(target, count, a, b, c); }
-  if (name == "toArray") { return (target: any) => _mc_toArray(target, count, a, b, c); }
-  return (target: any) => {
-    let fnValue = target[name];
-    if (count == 0) { return fnValue(); }
-    if (count == 1) { return fnValue(a); }
-    if (count == 2) { return fnValue(a, b); }
-    return fnValue(a, b, c);
-  };
+    var a = nil;
+    var b = nil;
+    var c = nil;
+    let count = len(rest);
+    if (count > 3) {
+        panic("methodcaller() accepts at most 3 bound arguments");
+    }
+    if (count >= 1) { a = rest[0]; }
+    if (count >= 2) { b = rest[1]; }
+    if (count >= 3) { c = rest[2]; }
+    if (name == "push") { return (target: any) => _mc_push(target, count, a, b, c); }
+    if (name == "pop") { return (target: any) => _mc_pop(target, count, a, b, c); }
+    if (name == "shift") { return (target: any) => _mc_shift(target, count, a, b, c); }
+    if (name == "unshift") { return (target: any) => _mc_unshift(target, count, a, b, c); }
+    if (name == "insert") { return (target: any) => _mc_insert(target, count, a, b, c); }
+    if (name == "removeAt") { return (target: any) => _mc_removeAt(target, count, a, b, c); }
+    if (name == "contains") { return (target: any) => _mc_contains(target, count, a, b, c); }
+    if (name == "indexOf") { return (target: any) => _mc_indexOf(target, count, a, b, c); }
+    if (name == "clear") { return (target: any) => _mc_clear(target, count, a, b, c); }
+    if (name == "slice") { return (target: any) => _mc_slice(target, count, a, b, c); }
+    if (name == "concat") { return (target: any) => _mc_concat(target, count, a, b, c); }
+    if (name == "reversed") { return (target: any) => _mc_reversed(target, count, a, b, c); }
+    if (name == "clone") { return (target: any) => _mc_clone(target, count, a, b, c); }
+    if (name == "map") { return (target: any) => _mc_map(target, count, a, b, c); }
+    if (name == "filter") { return (target: any) => _mc_filter(target, count, a, b, c); }
+    if (name == "each") { return (target: any) => _mc_each(target, count, a, b, c); }
+    if (name == "find") { return (target: any) => _mc_find(target, count, a, b, c); }
+    if (name == "any") { return (target: any) => _mc_any(target, count, a, b, c); }
+    if (name == "all") { return (target: any) => _mc_all(target, count, a, b, c); }
+    if (name == "reduce") { return (target: any) => _mc_reduce(target, count, a, b, c); }
+    if (name == "sum") { return (target: any) => _mc_sum(target, count, a, b, c); }
+    if (name == "join") { return (target: any) => _mc_join(target, count, a, b, c); }
+    if (name == "sort") { return (target: any) => _mc_sort(target, count, a, b, c); }
+    if (name == "sorted") { return (target: any) => _mc_sorted(target, count, a, b, c); }
+    if (name == "reverse") { return (target: any) => _mc_reverse(target, count, a, b, c); }
+    if (name == "keys") { return (target: any) => _mc_keys(target, count, a, b, c); }
+    if (name == "values") { return (target: any) => _mc_values(target, count, a, b, c); }
+    if (name == "entries") { return (target: any) => _mc_entries(target, count, a, b, c); }
+    if (name == "has") { return (target: any) => _mc_has(target, count, a, b, c); }
+    if (name == "get") { return (target: any) => _mc_get(target, count, a, b, c); }
+    if (name == "set") { return (target: any) => _mc_set(target, count, a, b, c); }
+    if (name == "delete") { return (target: any) => _mc_delete(target, count, a, b, c); }
+    if (name == "merge") { return (target: any) => _mc_merge(target, count, a, b, c); }
+    if (name == "upper") { return (target: any) => _mc_upper(target, count, a, b, c); }
+    if (name == "lower") { return (target: any) => _mc_lower(target, count, a, b, c); }
+    if (name == "trim") { return (target: any) => _mc_trim(target, count, a, b, c); }
+    if (name == "trimStart") { return (target: any) => _mc_trimStart(target, count, a, b, c); }
+    if (name == "trimEnd") { return (target: any) => _mc_trimEnd(target, count, a, b, c); }
+    if (name == "startsWith") { return (target: any) => _mc_startsWith(target, count, a, b, c); }
+    if (name == "endsWith") { return (target: any) => _mc_endsWith(target, count, a, b, c); }
+    if (name == "substr") { return (target: any) => _mc_substr(target, count, a, b, c); }
+    if (name == "repeat") { return (target: any) => _mc_repeat(target, count, a, b, c); }
+    if (name == "split") { return (target: any) => _mc_split(target, count, a, b, c); }
+    if (name == "lines") { return (target: any) => _mc_lines(target, count, a, b, c); }
+    if (name == "chars") { return (target: any) => _mc_chars(target, count, a, b, c); }
+    if (name == "replace") { return (target: any) => _mc_replace(target, count, a, b, c); }
+    if (name == "replaceFirst") { return (target: any) => _mc_replaceFirst(target, count, a, b, c); }
+    if (name == "padStart") { return (target: any) => _mc_padStart(target, count, a, b, c); }
+    if (name == "padEnd") { return (target: any) => _mc_padEnd(target, count, a, b, c); }
+    if (name == "byteAt") { return (target: any) => _mc_byteAt(target, count, a, b, c); }
+    if (name == "byteIndexOf") { return (target: any) => _mc_byteIndexOf(target, count, a, b, c); }
+    if (name == "byteSlice") { return (target: any) => _mc_byteSlice(target, count, a, b, c); }
+    if (name == "parseIntAtByte") { return (target: any) => _mc_parseIntAtByte(target, count, a, b, c); }
+    if (name == "parseDoubleAtByte") { return (target: any) => _mc_parseDoubleAtByte(target, count, a, b, c); }
+    if (name == "toArray") { return (target: any) => _mc_toArray(target, count, a, b, c); }
+    return (target: any) => {
+        let fnValue = target[name];
+        if (count == 0) { return fnValue(); }
+        if (count == 1) { return fnValue(a); }
+        if (count == 2) { return fnValue(a, b); }
+        return fnValue(a, b, c);
+    };
 }

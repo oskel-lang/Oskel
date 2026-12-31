@@ -20,138 +20,138 @@
 
 /** A fixed-capacity circular buffer that overwrites the oldest element. */
 class RingBuffer {
-  /** The fixed storage. */
-  _data: array = [];
-  /** The maximum number of live elements. */
-  _capacity: int;
-  /** The index of the oldest element. */
-  _head: int = 0;
-  /** How many slots are live. */
-  _count: int = 0;
+    /** The fixed storage. */
+    _data: array = [];
+    /** The maximum number of live elements. */
+    _capacity: int;
+    /** The index of the oldest element. */
+    _head: int = 0;
+    /** How many slots are live. */
+    _count: int = 0;
 
-  /** Creates a buffer that holds at most `capacity` elements. */
-  fn init(capacity: int): void {
-    if (capacity < 1) {
-      panic("RingBuffer: capacity must be at least 1");
+    /** Creates a buffer that holds at most `capacity` elements. */
+    fn init(capacity: int): void {
+        if (capacity < 1) {
+            panic("RingBuffer: capacity must be at least 1");
+        }
+        self._capacity = capacity;
+        self._data = [];
+        var i = 0;
+        while (i < capacity) {
+            self._data[i] = nil;
+            i = i + 1;
+        }
+        self._head = 0;
+        self._count = 0;
     }
-    self._capacity = capacity;
-    self._data = [];
-    var i = 0;
-    while (i < capacity) {
-      self._data[i] = nil;
-      i = i + 1;
+
+    /** Writes `value`, overwriting the oldest element when full, and returns the buffer. */
+    fn write(value: any): RingBuffer {
+        if (self._count < self._capacity) {
+            self._data[(self._head + self._count) % self._capacity] = value;
+            self._count = self._count + 1;
+        } else {
+            self._data[self._head] = value;
+            self._head = (self._head + 1) % self._capacity;
+        }
+        return self;
     }
-    self._head = 0;
-    self._count = 0;
-  }
 
-  /** Writes `value`, overwriting the oldest element when full, and returns the buffer. */
-  fn write(value: any): RingBuffer {
-    if (self._count < self._capacity) {
-      self._data[(self._head + self._count) % self._capacity] = value;
-      self._count = self._count + 1;
-    } else {
-      self._data[self._head] = value;
-      self._head = (self._head + 1) % self._capacity;
+    // Removes and returns the oldest element. An empty buffer is a runtime
+    // error; `readOr` and `isEmpty()` cover the expected-empty case.
+    /** Removes and returns the oldest element; panics when empty. */
+    fn read(): any {
+        if (self._count == 0) {
+            panic("RingBuffer.read: the buffer is empty");
+        }
+        let value = self._data[self._head];
+        self._data[self._head] = nil;
+        self._head = (self._head + 1) % self._capacity;
+        self._count = self._count - 1;
+        return value;
     }
-    return self;
-  }
 
-  // Removes and returns the oldest element. An empty buffer is a runtime
-  // error; `readOr` and `isEmpty()` cover the expected-empty case.
-  /** Removes and returns the oldest element; panics when empty. */
-  fn read(): any {
-    if (self._count == 0) {
-      panic("RingBuffer.read: the buffer is empty");
+    /** Removes and returns the oldest element, or `fallback` when empty. */
+    fn readOr(fallback: any): any {
+        if (self._count == 0) {
+            return fallback;
+        }
+        return self.read();
     }
-    let value = self._data[self._head];
-    self._data[self._head] = nil;
-    self._head = (self._head + 1) % self._capacity;
-    self._count = self._count - 1;
-    return value;
-  }
 
-  /** Removes and returns the oldest element, or `fallback` when empty. */
-  fn readOr(fallback: any): any {
-    if (self._count == 0) {
-      return fallback;
+    /** Returns the oldest element without removing it; panics when empty. */
+    fn peek(): any {
+        if (self._count == 0) {
+            panic("RingBuffer.peek: the buffer is empty");
+        }
+        return self._data[self._head];
     }
-    return self.read();
-  }
 
-  /** Returns the oldest element without removing it; panics when empty. */
-  fn peek(): any {
-    if (self._count == 0) {
-      panic("RingBuffer.peek: the buffer is empty");
+    /** Returns the oldest element, or `fallback` when empty. */
+    fn peekOr(fallback: any): any {
+        if (self._count == 0) {
+            return fallback;
+        }
+        return self._data[self._head];
     }
-    return self._data[self._head];
-  }
 
-  /** Returns the oldest element, or `fallback` when empty. */
-  fn peekOr(fallback: any): any {
-    if (self._count == 0) {
-      return fallback;
+    /** Returns how many elements the buffer holds. */
+    fn size(): int {
+        return self._count;
     }
-    return self._data[self._head];
-  }
 
-  /** Returns how many elements the buffer holds. */
-  fn size(): int {
-    return self._count;
-  }
-
-  /** The maximum number of elements. */
-  fn capacity(): int {
-    return self._capacity;
-  }
-
-  /** True when the buffer holds no elements. */
-  fn isEmpty(): bool {
-    return self._count == 0;
-  }
-
-  /** True when the buffer holds `capacity` elements. */
-  fn isFull(): bool {
-    return self._count == self._capacity;
-  }
-
-  /** True when `value` is in the buffer (structural equality). */
-  fn contains(value: any): bool {
-    var i = 0;
-    while (i < self._count) {
-      if (self._data[(self._head + i) % self._capacity] == value) {
-        return true;
-      }
-      i = i + 1;
+    /** The maximum number of elements. */
+    fn capacity(): int {
+        return self._capacity;
     }
-    return false;
-  }
 
-  /** Empties the buffer and returns it. */
-  fn clear(): RingBuffer {
-    self._head = 0;
-    self._count = 0;
-    return self;
-  }
-
-  /** Returns a copy of the elements, oldest first. */
-  fn toArray(): array {
-    let out = [];
-    var i = 0;
-    while (i < self._count) {
-      out[len(out)] = self._data[(self._head + i) % self._capacity];
-      i = i + 1;
+    /** True when the buffer holds no elements. */
+    fn isEmpty(): bool {
+        return self._count == 0;
     }
-    return out;
-  }
 
-  /** Calls `f(element)` for every element, oldest first. */
-  fn each(f: function): RingBuffer {
-    var i = 0;
-    while (i < self._count) {
-      f(self._data[(self._head + i) % self._capacity]);
-      i = i + 1;
+    /** True when the buffer holds `capacity` elements. */
+    fn isFull(): bool {
+        return self._count == self._capacity;
     }
-    return self;
-  }
+
+    /** True when `value` is in the buffer (structural equality). */
+    fn contains(value: any): bool {
+        var i = 0;
+        while (i < self._count) {
+            if (self._data[(self._head + i) % self._capacity] == value) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    /** Empties the buffer and returns it. */
+    fn clear(): RingBuffer {
+        self._head = 0;
+        self._count = 0;
+        return self;
+    }
+
+    /** Returns a copy of the elements, oldest first. */
+    fn toArray(): array {
+        let out = [];
+        var i = 0;
+        while (i < self._count) {
+            out[len(out)] = self._data[(self._head + i) % self._capacity];
+            i = i + 1;
+        }
+        return out;
+    }
+
+    /** Calls `f(element)` for every element, oldest first. */
+    fn each(f: function): RingBuffer {
+        var i = 0;
+        while (i < self._count) {
+            f(self._data[(self._head + i) % self._capacity]);
+            i = i + 1;
+        }
+        return self;
+    }
 }

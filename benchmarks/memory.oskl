@@ -10,13 +10,13 @@ var n = 200000;
 var xs = [];
 var i = 0;
 while (i < n) {
-  xs.push("item-" + str(i) + "-padpadpad");
-  i = i + 1;
+    xs.push("item-" + str(i) + "-padpadpad");
+    i = i + 1;
 }
 var total = 0;
 var j = 0;
 while (j < n) {
-  total = total + len(xs[j]);
-  j = j + 1;
+    total = total + len(xs[j]);
+    j = j + 1;
 }
 print(total);

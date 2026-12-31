@@ -26,20 +26,20 @@ import std.path as _path;
 // Removes a file or an empty directory.
 /** Deletes the file at `path`. */
 fn remove(path: string): void {
-  fsRemove(path);
+    fsRemove(path);
 }
 
 // Renames or moves a file or directory.
 /** Renames `from` to `to`. */
 fn rename(from: string, to: string): void {
-  fsRename(from, to);
+    fsRename(from, to);
 }
 
 // Creates one directory. The parent must already exist, and an existing
 // directory is an error: `makePath` is the idempotent form.
 /** Creates the directory `path`; the parent must exist and it must not. */
 fn makeDir(path: string): void {
-  fsMkdir(path);
+    fsMkdir(path);
 }
 
 // Creates `path` and every missing parent, like `mkdir -p`. Idempotent: an
@@ -47,27 +47,27 @@ fn makeDir(path: string): void {
 // between the check and the call is not one either.
 /** Creates `path` and any missing parents. */
 fn makePath(path: string): void {
-  let target = _path.normalize(path);
-  if (target == "." || target == "/" || (_path.isAbsolute(target) && len(target) <= 3)) {
-    return;
-  }
-  if (exists(target) && isDir(target)) {
-    return;
-  }
-  let parent = _path.dirname(target);
-  if (parent != target && parent != ".") {
-    makePath(parent);
-  }
-  let result = pcall(() => makeDir(target));
-  if (!result.ok && !(exists(target) && isDir(target))) {
-    panic("makePath: cannot create '" + target + "'");
-  }
+    let target = _path.normalize(path);
+    if (target == "." || target == "/" || (_path.isAbsolute(target) && len(target) <= 3)) {
+        return;
+    }
+    if (exists(target) && isDir(target)) {
+        return;
+    }
+    let parent = _path.dirname(target);
+    if (parent != target && parent != ".") {
+        makePath(parent);
+    }
+    let result = pcall(() => makeDir(target));
+    if (!result.ok && !(exists(target) && isDir(target))) {
+        panic("makePath: cannot create '" + target + "'");
+    }
 }
 
 // Removes an empty directory.
 /** Removes the empty directory `path`. */
 fn removeDir(path: string): void {
-  fsRmdir(path);
+    fsRmdir(path);
 }
 
 // Removes `path` and everything below it. A missing path is not an error. A
@@ -75,32 +75,32 @@ fn removeDir(path: string): void {
 // the file, and only a real non-empty directory is walked.
 /** Removes `path` and everything below it. */
 fn removeTree(path: string): void {
-  if (pcall(() => removeDir(path)).ok) {
-    return;
-  }
-  if (pcall(() => remove(path)).ok) {
-    return;
-  }
-  let entries = pcall(() => listDir(path));
-  if (!entries.ok) {
-    if (!exists(path)) {
-      return;
+    if (pcall(() => removeDir(path)).ok) {
+        return;
     }
-    panic("removeTree: cannot remove '" + path + "'");
-  }
-  for name in entries.value {
-    removeTree(_join(path, name));
-  }
-  removeDir(path);
+    if (pcall(() => remove(path)).ok) {
+        return;
+    }
+    let entries = pcall(() => listDir(path));
+    if (!entries.ok) {
+        if (!exists(path)) {
+            return;
+        }
+        panic("removeTree: cannot remove '" + path + "'");
+    }
+    for name in entries.value {
+        removeTree(_join(path, name));
+    }
+    removeDir(path);
 }
 
 // The entry names in `path`, sorted. The names are basenames, not paths.
 /** Returns the entry names of `path`, sorted. */
 @MustUse
 fn listDir(path: string): array {
-  let names = fsList(path);
-  names.sort();
-  return names;
+    let names = fsList(path);
+    names.sort();
+    return names;
 }
 
 // Every entry below `path`, recursively, as paths joined to `path`. The
@@ -108,31 +108,31 @@ fn listDir(path: string): array {
 /** Returns every path below `path`, recursively, sorted. */
 @MustUse
 fn walk(path: string): array {
-  let entries = [];
-  _walkInto(path, entries);
-  entries.sort();
-  return entries;
+    let entries = [];
+    _walkInto(path, entries);
+    entries.sort();
+    return entries;
 }
 
 fn _walkInto(path: string, entries: array): void {
-  for name in listDir(path) {
-    let child = _join(path, name);
-    entries.push(child);
-    if (isDir(child)) {
-      _walkInto(child, entries);
+    for name in listDir(path) {
+        let child = _join(path, name);
+        entries.push(child);
+        if (isDir(child)) {
+            _walkInto(child, entries);
+        }
     }
-  }
 }
 
 fn _join(path: string, name: string): string {
-  if (path == "" || path == ".") {
-    return name;
-  }
-  let last = path[len(path) - 1];
-  if (last == "/" || last == "\\") {
-    return path + name;
-  }
-  return path + "/" + name;
+    if (path == "" || path == ".") {
+        return name;
+    }
+    let last = path[len(path) - 1];
+    if (last == "/" || last == "\\") {
+        return path + name;
+    }
+    return path + "/" + name;
 }
 
 // Every regular file below `path`, recursively, as paths joined to `path`.
@@ -140,13 +140,13 @@ fn _join(path: string, name: string): string {
 /** Returns the `.oskl` files below `path`, recursively, sorted. */
 @MustUse
 fn files(path: string): array {
-  let out = [];
-  for entry in walk(path) {
-    if (!isDir(entry)) {
-      out.push(entry);
+    let out = [];
+    for entry in walk(path) {
+        if (!isDir(entry)) {
+            out.push(entry);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // The regular files below `path` whose basename matches `pattern`, with the
@@ -155,14 +155,14 @@ fn files(path: string): array {
 /** Returns the entries below `path` whose name matches the glob `pattern`. */
 @MustUse
 fn find(path: string, pattern: string): array {
-  let glob = _glob.compile(pattern);
-  let out = [];
-  for entry in files(path) {
-    if (_glob.matches(glob, _path.basename(entry))) {
-      out.push(entry);
+    let glob = _glob.compile(pattern);
+    let out = [];
+    for entry in files(path) {
+        if (_glob.matches(glob, _path.basename(entry))) {
+            out.push(entry);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // Copies the directory `from` to `to`, recursively. `to` is created and an
@@ -171,43 +171,43 @@ fn find(path: string, pattern: string): array {
 // than 64 levels is reported instead of looping forever.
 /** Copies the directory `from` to `to`, recursively. */
 fn copyTree(from: string, to: string): void {
-  if (!isDir(from)) {
-    panic("copyTree: '" + from + "' is not a directory");
-  }
-  if (_path.normalize(from) == _path.normalize(to)) {
-    panic("copyTree: source and destination are the same directory");
-  }
-  _copyTree(from, to, 0);
+    if (!isDir(from)) {
+        panic("copyTree: '" + from + "' is not a directory");
+    }
+    if (_path.normalize(from) == _path.normalize(to)) {
+        panic("copyTree: source and destination are the same directory");
+    }
+    _copyTree(from, to, 0);
 }
 
 fn _copyTree(from: string, to: string, depth: int): void {
-  if (depth > 64) {
-    panic("copyTree: too deep (a symbolic link loop?)");
-  }
-  makePath(to);
-  for name in listDir(from) {
-    let source = _join(from, name);
-    let target = _join(to, name);
-    if (isDir(source)) {
-      _copyTree(source, target, depth + 1);
-    } else {
-      _copyFile(source, target);
+    if (depth > 64) {
+        panic("copyTree: too deep (a symbolic link loop?)");
     }
-  }
+    makePath(to);
+    for name in listDir(from) {
+        let source = _join(from, name);
+        let target = _join(to, name);
+        if (isDir(source)) {
+            _copyTree(source, target, depth + 1);
+        } else {
+            _copyFile(source, target);
+        }
+    }
 }
 
 fn _copyFile(from: string, to: string): void {
-  let input = fsOpen(from, "r");
-  defer { fsClose(input); }
-  let output = fsOpen(to, "w");
-  defer { fsClose(output); }
-  while (true) {
-    let chunk = fsRead(input, 65536);
-    if (chunk == "") {
-      break;
+    let input = fsOpen(from, "r");
+    defer { fsClose(input); }
+    let output = fsOpen(to, "w");
+    defer { fsClose(output); }
+    while (true) {
+        let chunk = fsRead(input, 65536);
+        if (chunk == "") {
+            break;
+        }
+        fsWrite(output, chunk);
     }
-    fsWrite(output, chunk);
-  }
 }
 
 // Metadata for `path`: `{size, modified, isFile, isDir}`. `modified` is epoch
@@ -215,30 +215,30 @@ fn _copyFile(from: string, to: string): void {
 /** Returns a map with `size`, `isDir`, `modified` and the other fields the host provides. */
 @MustUse
 fn stat(path: string): map {
-  return fsStat(path);
+    return fsStat(path);
 }
 
 // True when `path` names a file or a directory.
 /** True when `path` exists. */
 @MustUse
 fn exists(path: string): bool {
-  let result = pcall(() => fsStat(path));
-  return result.ok;
+    let result = pcall(() => fsStat(path));
+    return result.ok;
 }
 
 // True when `path` names a directory.
 /** True when `path` is a directory. */
 @MustUse
 fn isDir(path: string): bool {
-  let result = pcall(() => fsStat(path));
-  return result.ok && result.value.isDir;
+    let result = pcall(() => fsStat(path));
+    return result.ok && result.value.isDir;
 }
 
 // The current working directory.
 /** Returns the current working directory. */
 @MustUse
 fn currentDir(): string {
-  return fsCwd();
+    return fsCwd();
 }
 
 // `path` made absolute against the current directory and normalised. An
@@ -246,15 +246,15 @@ fn currentDir(): string {
 /** Returns the absolute form of `path`, without resolving symlinks. */
 @MustUse
 fn abspath(path: string): string {
-  let normalized = _path.normalize(path);
-  if (_path.isAbsolute(normalized)) {
-    return normalized;
-  }
-  return _path.normalize(_path.join(currentDir(), normalized));
+    let normalized = _path.normalize(path);
+    if (_path.isAbsolute(normalized)) {
+        return normalized;
+    }
+    return _path.normalize(_path.join(currentDir(), normalized));
 }
 
 // Changes the current working directory.
 /** Changes the current working directory to `path`. */
 fn changeDir(path: string): void {
-  fsChdir(path);
+    fsChdir(path);
 }

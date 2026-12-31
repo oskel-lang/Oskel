@@ -43,12 +43,12 @@ import std.path as _path;
 import std.thread as _thread;
 
 extern "C" {
-  // The raw bindings, in C's own terms: `getenv` answers the value as a
-  // `cstring` (NULL when the variable is not set) and `system` the undecoded
-  // status. `env`/`exec` are the surface to use; these stay public because a
-  // program that needs C's exact behaviour should not have to redeclare them.
-  fn getenv(name: cstring): cstring;
-  fn system(command: cstring): int32;
+    // The raw bindings, in C's own terms: `getenv` answers the value as a
+    // `cstring` (NULL when the variable is not set) and `system` the undecoded
+    // status. `env`/`exec` are the surface to use; these stay public because a
+    // program that needs C's exact behaviour should not have to redeclare them.
+    fn getenv(name: cstring): cstring;
+    fn system(command: cstring): int32;
 }
 
 // Captured when the module loads, like `std.clib` does: builtins and globals
@@ -58,36 +58,36 @@ let _cstr = cstr;
 
 @MustUse
 fn _isWindows(): bool {
-  return platform() == "windows";
+    return platform() == "windows";
 }
 
 // True when `name` is set, even to the empty string.
 /** True when the environment variable is set. */
 @MustUse
 fn hasEnv(name: string): bool {
-  return getenv(name) != nil;
+    return getenv(name) != nil;
 }
 
 // The value of `name`, or `""` when it is not set.
 /** Returns the environment variable, or `nil` when it is unset. */
 @MustUse
 fn env(name: string): string {
-  let value = getenv(name);
-  if (value == nil) {
-    return "";
-  }
-  return _cstr(value);
+    let value = getenv(name);
+    if (value == nil) {
+        return "";
+    }
+    return _cstr(value);
 }
 
 // The value of `name`, or `fallback` when it is not set.
 /** Returns the environment variable, or `fallback` when it is unset. */
 @MustUse
 fn envOr(name: string, fallback: string): string {
-  let value = getenv(name);
-  if (value == nil) {
-    return fallback;
-  }
-  return _cstr(value);
+    let value = getenv(name);
+    if (value == nil) {
+        return fallback;
+    }
+    return _cstr(value);
 }
 
 // The user's home directory: `HOME` on POSIX and `USERPROFILE` (or
@@ -95,14 +95,14 @@ fn envOr(name: string, fallback: string): string {
 /** Returns the home directory, or `nil` when the host does not report one. */
 @MustUse
 fn homeDir(): string {
-  if (_isWindows()) {
-    let profile = envOr("USERPROFILE", "");
-    if (profile != "") {
-      return profile;
+    if (_isWindows()) {
+        let profile = envOr("USERPROFILE", "");
+        if (profile != "") {
+            return profile;
+        }
+        return envOr("HOMEDRIVE", "") + envOr("HOMEPATH", "");
     }
-    return envOr("HOMEDRIVE", "") + envOr("HOMEPATH", "");
-  }
-  return envOr("HOME", "");
+    return envOr("HOME", "");
 }
 
 // A directory for temporary files: the first of `TMPDIR`, `TMP` and `TEMP`
@@ -110,14 +110,14 @@ fn homeDir(): string {
 /** Returns the temporary directory. */
 @MustUse
 fn tmpDir(): string {
-  let names = ["TMPDIR", "TMP", "TEMP"];
-  for name in names {
-    let value = envOr(name, "");
-    if (value != "") {
-      return value;
+    let names = ["TMPDIR", "TMP", "TEMP"];
+    for name in names {
+        let value = envOr(name, "");
+        if (value != "") {
+            return value;
+        }
     }
-  }
-  return _isWindows() ? "." : "/tmp";
+    return _isWindows() ? "." : "/tmp";
 }
 
 // The current user's name: `USER` on POSIX and `USERNAME` on Windows; `""`
@@ -125,7 +125,7 @@ fn tmpDir(): string {
 /** Returns the current user name, or `nil` when the host does not report one. */
 @MustUse
 fn userName(): string {
-  return _isWindows() ? envOr("USERNAME", "") : envOr("USER", "");
+    return _isWindows() ? envOr("USERNAME", "") : envOr("USER", "");
 }
 
 // `text` as one shell word. POSIX puts it in single quotes and closes and
@@ -134,86 +134,86 @@ fn userName(): string {
 /** Quotes `text` for the host shell (`sh` or `cmd.exe`). */
 @MustUse
 fn shellQuote(text: string): string {
-  if (_isWindows()) {
-    var out = "\"";
+    if (_isWindows()) {
+        var out = "\"";
+        for c in text {
+            if (c == "\"") {
+                out = out + "\"\"";
+            } else {
+                out = out + c;
+            }
+        }
+        return out + "\"";
+    }
+    var out = "'";
     for c in text {
-      if (c == "\"") {
-        out = out + "\"\"";
-      } else {
-        out = out + c;
-      }
+        if (c == "'") {
+            out = out + "'\\''";
+        } else {
+            out = out + c;
+        }
     }
-    return out + "\"";
-  }
-  var out = "'";
-  for c in text {
-    if (c == "'") {
-      out = out + "'\\''";
-    } else {
-      out = out + c;
-    }
-  }
-  return out + "'";
+    return out + "'";
 }
 
 // Decodes a host `system` status. On POSIX the C status packs a signal death
 // and an exit code, so a killed child reads as `128 + signal` the way a shell
 // reports it. `-1` means the shell itself could not be started.
 fn _execStatus(line: string): int {
-  let status = system(line);
-  // The ABI may hand `-1` back sign-extended or zero-extended.
-  if (status == -1 || status == 4294967295) {
-    return -1;
-  }
-  if (_isWindows()) {
-    return status;
-  }
-  let signal = status & 127;
-  if (signal != 0) {
-    return 128 + signal;
-  }
-  return (status >> 8) & 255;
+    let status = system(line);
+    // The ABI may hand `-1` back sign-extended or zero-extended.
+    if (status == -1 || status == 4294967295) {
+        return -1;
+    }
+    if (_isWindows()) {
+        return status;
+    }
+    let signal = status & 127;
+    if (signal != 0) {
+        return 128 + signal;
+    }
+    return (status >> 8) & 255;
 }
 
 fn _shellLine(command: string): string {
-  // `cmd.exe` strips the first and last quote of a `/c` command, so a command
-  // that starts with a quoted path would lose the quote around the program and
-  // fail with "The filename, directory name, or volume label syntax is
-  // incorrect". The extra pair keeps the real quoting intact; a line that
-  // starts with an unquoted word (a shell built-in such as `cmd`) must not get
-  // it, or cmd reads the word with a leading quote and reports 9009.
-  if (_isWindows() && len(command) > 0 && command[0] == "\"") {
-    return "\"" + command + "\"";
-  }
-  return command;
+    // `cmd.exe` strips the first and last quote of a `/c` command, so a command
+    // that starts with a quoted path would lose the quote around the program and
+    // fail with "The filename, directory name, or volume label syntax is
+    // incorrect". The extra pair keeps the real quoting intact; a line that
+    // starts with an unquoted word (a shell built-in such as `cmd`) must not get
+    // it, or cmd reads the word with a leading quote and reports 9009.
+    if (_isWindows() && len(command) > 0 && command[0] == "\"") {
+        return "\"" + command + "\"";
+    }
+    return command;
 }
 
 /** Runs `command` through the shell and returns its exit code. */
 fn exec(command: string): int {
-  return _execStatus(_shellLine(command));
+    return _execStatus(_shellLine(command));
 }
 
 // Runs `program` with `args`, each argument quoted so the shell passes it
 // through unchanged, and answers its exit code.
 /** Runs `program` with `args` without a shell and returns its exit code. */
 fn _windowsWord(text: string): string {
-  // `cmd.exe` reads `"/c"` as an ordinary word rather than the switch, and a
-  // quoted `cmd` as a file name; only a word with whitespace or a shell
-  // metacharacter needs the quotes.
-  if (len(text) == 0) {
-    return shellQuote(text);
-  }
-  for c in text {
-    if (c == " " || c == "\t" || c == "\"" || c == "&" || c == "|" || c == "<"
-    || c == ">" || c == "^" || c == "(" || c == ")") {
-      return shellQuote(text);
+    // `cmd.exe` reads `"/c"` as an ordinary word rather than the switch, and a
+    // quoted `cmd` as a file name; only a word with whitespace or a shell
+    // metacharacter needs the quotes.
+    if (len(text) == 0) {
+        return shellQuote(text);
     }
-  }
-  return text;
+    for c in text {
+        if (c == " " || c == "\t" || c == "\"" || c == "&" || c == "|" || c == "<"
+        || c == ">" || c == "^" || c == "(" || c == ")") {
+            return shellQuote(text);
+        }
+    }
+    return text;
 }
 
 fn execArgs(program: string, args: array): int {
-  return _execStatus(_shellLine(_argsLine(program, args)));
+    return _execStatus(_shellLine(_argsLine(program, args)));
 }
 
 // --- background children ---------------------------------------------------
@@ -225,11 +225,11 @@ var _setsidChecked = false;
 var _setsidAvailable = false;
 
 fn _hasSetsid(): bool {
-  if (!_setsidChecked) {
-    _setsidChecked = true;
-    _setsidAvailable = _execStatus("command -v setsid >/dev/null 2>&1") == 0;
-  }
-  return _setsidAvailable;
+    if (!_setsidChecked) {
+        _setsidChecked = true;
+        _setsidAvailable = _execStatus("command -v setsid >/dev/null 2>&1") == 0;
+    }
+    return _setsidAvailable;
 }
 
 // A fresh directory under the temporary root, taken atomically: `mkdir` fails
@@ -244,134 +244,134 @@ fn _hasSetsid(): bool {
 // which is what made `oskel.build_process_spawn_hosted` read a file another run
 // had already deleted.
 fn _uniqueDir(prefix: string): string {
-  let base = _path.join(tmpDir(), prefix + str(int(time())) + "-"
-  + str(int(clock() * 1000000)));
-  var attempt = 0;
-  while (attempt < 10000) {
-    let candidate = base + "-" + str(attempt);
-    let made = pcall(() => { _dir.makeDir(candidate); });
-    if (made.ok as bool) {
-      return candidate;
+    let base = _path.join(tmpDir(), prefix + str(int(time())) + "-"
+    + str(int(clock() * 1000000)));
+    var attempt = 0;
+    while (attempt < 10000) {
+        let candidate = base + "-" + str(attempt);
+        let made = pcall(() => { _dir.makeDir(candidate); });
+        if (made.ok as bool) {
+            return candidate;
+        }
+        attempt = attempt + 1;
     }
-    attempt = attempt + 1;
-  }
-  panic("std.os.process: cannot create a temporary directory");
+    panic("std.os.process: cannot create a temporary directory");
 }
 
 fn _pidDir(): string {
-  return _uniqueDir("oskel-spawn-");
+    return _uniqueDir("oskel-spawn-");
 }
 
 fn _readPid(dir: string): int {
-  let file = _path.join(dir, "pid");
-  let text = _fs.exists(file) ? _fs.readText(file).trim() : "";
-  if (text == "") {
+    let file = _path.join(dir, "pid");
+    let text = _fs.exists(file) ? _fs.readText(file).trim() : "";
+    if (text == "") {
+        _dir.removeTree(dir);
+        panic("std.os.process: the child did not report a pid");
+    }
     _dir.removeTree(dir);
-    panic("std.os.process: the child did not report a pid");
-  }
-  _dir.removeTree(dir);
-  return int(text);
+    return int(text);
 }
 
 fn _spawnPosix(line: string): map {
-  let dir = _pidDir();
-  let pidFile = _path.join(dir, "pid");
-  let grouped = _hasSetsid();
-  let prefix = grouped ? "setsid -w " : "";
-  let command = prefix + "sh -c " + shellQuote(line) + " >/dev/null 2>&1 & echo $! > "
-  + shellQuote(pidFile);
-  let status = _execStatus(command);
-  if (status != 0) {
-    panic("std.os.process: cannot start the child process");
-  }
-  return {pid: _readPid(dir), grouped: grouped};
+    let dir = _pidDir();
+    let pidFile = _path.join(dir, "pid");
+    let grouped = _hasSetsid();
+    let prefix = grouped ? "setsid -w " : "";
+    let command = prefix + "sh -c " + shellQuote(line) + " >/dev/null 2>&1 & echo $! > "
+    + shellQuote(pidFile);
+    let status = _execStatus(command);
+    if (status != 0) {
+        panic("std.os.process: cannot start the child process");
+    }
+    return {pid: _readPid(dir), grouped: grouped};
 }
 
 fn _powershellQuote(text: string): string {
-  var out = "'";
-  for c in text {
-    if (c == "'") {
-      out = out + "''";
-    } else {
-      out = out + c;
+    var out = "'";
+    for c in text {
+        if (c == "'") {
+            out = out + "''";
+        } else {
+            out = out + c;
+        }
     }
-  }
-  return out + "'";
+    return out + "'";
 }
 
 fn _spawnWindows(line: string): map {
-  let dir = _pidDir();
-  let pidFile = _path.join(dir, "pid");
-  let script = "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d','/c',"
-  + _powershellQuote(line) + " -PassThru; $p.Id";
-  let command = "powershell -NoProfile -NonInteractive -Command "
-  + shellQuote(script) + " > " + shellQuote(pidFile) + " 2> NUL";
-  let status = _execStatus(command);
-  if (status != 0) {
-    panic("std.os.process: cannot start the child process");
-  }
-  return {pid: _readPid(dir), grouped: true};
+    let dir = _pidDir();
+    let pidFile = _path.join(dir, "pid");
+    let script = "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d','/c',"
+    + _powershellQuote(line) + " -PassThru; $p.Id";
+    let command = "powershell -NoProfile -NonInteractive -Command "
+    + shellQuote(script) + " > " + shellQuote(pidFile) + " 2> NUL";
+    let status = _execStatus(command);
+    if (status != 0) {
+        panic("std.os.process: cannot start the child process");
+    }
+    return {pid: _readPid(dir), grouped: true};
 }
 
 /** Starts a shell command in the background and returns its process record. */
 @MustUse
 fn spawnProcess(command: string): map {
-  if (_isWindows()) {
-    return _spawnWindows(command);
-  }
-  return _spawnPosix(command);
+    if (_isWindows()) {
+        return _spawnWindows(command);
+    }
+    return _spawnPosix(command);
 }
 
 // The argument line `execArgs` runs and `spawnArgs` starts, without a shell
 // between the caller and the program's arguments.
 fn _argsLine(program: string, args: array): string {
-  let parts = [];
-  parts.push(_isWindows() ? _windowsWord(program) : shellQuote(program));
-  for arg in args {
-    parts.push(_isWindows() ? _windowsWord(str(arg)) : shellQuote(str(arg)));
-  }
-  return parts.join(" ");
+    let parts = [];
+    parts.push(_isWindows() ? _windowsWord(program) : shellQuote(program));
+    for arg in args {
+        parts.push(_isWindows() ? _windowsWord(str(arg)) : shellQuote(str(arg)));
+    }
+    return parts.join(" ");
 }
 
 /** Starts a program with an argument vector in the background. */
 @MustUse
 fn spawnArgs(program: string, args: array): map {
-  return spawnProcess(_argsLine(program, args));
+    return spawnProcess(_argsLine(program, args));
 }
 
 /** True while the child (or its process group) is still running. */
 @MustUse
 fn isAlive(process: map): bool {
-  let pid = process.pid as int;
-  if (pid <= 0) {
-    return false;
-  }
-  if (_isWindows()) {
-    let probe = "powershell -NoProfile -NonInteractive -Command "
-    + shellQuote("if (Get-Process -Id " + str(pid)
-    + " -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }");
-    return _execStatus(probe) == 0;
-  }
-  // A killed child is a zombie until its parent reaps it, and `kill -0`
-  // still answers true for that pid. Ask `ps` for the state instead, so a
-  // background child started by the shell is reported gone once it exits.
-  let selector = (process.grouped as bool) ? "-g " : "-p ";
-  return _execStatus("ps -o stat= " + selector + str(pid)
-  + " 2>/dev/null | tr -d ' ' | grep -qv '^Z'") == 0;
+    let pid = process.pid as int;
+    if (pid <= 0) {
+        return false;
+    }
+    if (_isWindows()) {
+        let probe = "powershell -NoProfile -NonInteractive -Command "
+        + shellQuote("if (Get-Process -Id " + str(pid)
+        + " -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }");
+        return _execStatus(probe) == 0;
+    }
+    // A killed child is a zombie until its parent reaps it, and `kill -0`
+    // still answers true for that pid. Ask `ps` for the state instead, so a
+    // background child started by the shell is reported gone once it exits.
+    let selector = (process.grouped as bool) ? "-g " : "-p ";
+    return _execStatus("ps -o stat= " + selector + str(pid)
+    + " 2>/dev/null | tr -d ' ' | grep -qv '^Z'") == 0;
 }
 
 fn _signal(process: map, signal: int): bool {
-  let pid = process.pid as int;
-  if (pid <= 0) {
-    return false;
-  }
-  if (_isWindows()) {
-    return _execStatus("taskkill /PID " + str(pid)
-    + " /T /F >NUL 2>NUL") == 0;
-  }
-  let target = (process.grouped as bool) ? "-" + str(pid) : str(pid);
-  return _execStatus("kill -" + str(signal) + " " + target
-  + " 2>/dev/null") == 0;
+    let pid = process.pid as int;
+    if (pid <= 0) {
+        return false;
+    }
+    if (_isWindows()) {
+        return _execStatus("taskkill /PID " + str(pid)
+        + " /T /F >NUL 2>NUL") == 0;
+    }
+    let target = (process.grouped as bool) ? "-" + str(pid) : str(pid);
+    return _execStatus("kill -" + str(signal) + " " + target
+    + " 2>/dev/null") == 0;
 }
 
 // Waits up to `timeoutMs` for the child to exit; 0 waits forever. Answers true
@@ -379,15 +379,15 @@ fn _signal(process: map, signal: int): bool {
 /** Waits for the child, with a timeout in milliseconds (`0` = forever). */
 @MustUse
 fn wait(process: map, timeoutMs: int): bool {
-  var waited = 0;
-  while (isAlive(process)) {
-    if (timeoutMs > 0 && waited >= timeoutMs) {
-      return false;
+    var waited = 0;
+    while (isAlive(process)) {
+        if (timeoutMs > 0 && waited >= timeoutMs) {
+            return false;
+        }
+        _thread.pause(50);
+        waited = waited + 50;
     }
-    _thread.pause(50);
-    waited = waited + 50;
-  }
-  return true;
+    return true;
 }
 
 // Stops the child: TERM, then KILL after a short grace period. Answers true
@@ -395,13 +395,13 @@ fn wait(process: map, timeoutMs: int): bool {
 /** Terminates the child and its process tree. */
 @MustUse
 fn terminate(process: map): bool {
-  if (!isAlive(process)) {
-    return true;
-  }
-  _ = _signal(process, 15);
-  if (wait(process, 1000)) {
-    return true;
-  }
-  _ = _signal(process, 9);
-  return wait(process, 1000);
+    if (!isAlive(process)) {
+        return true;
+    }
+    _ = _signal(process, 15);
+    if (wait(process, 1000)) {
+        return true;
+    }
+    _ = _signal(process, 9);
+    return wait(process, 1000);
 }

@@ -62,7 +62,7 @@ let _randomBytes = randomBytes;
  * ```
  */
 fn bytes(count: int): array {
-  return _randomBytes(count);
+    return _randomBytes(count);
 }
 
 /**
@@ -82,7 +82,7 @@ fn bytes(count: int): array {
  * ```
  */
 fn hex(count: int): string {
-  return octets.hexEncode(_randomBytes(count));
+    return octets.hexEncode(_randomBytes(count));
 }
 
 /**
@@ -105,7 +105,7 @@ fn hex(count: int): string {
  * ```
  */
 fn base64Url(count: int): string {
-  return octets.base64UrlEncode(_randomBytes(count));
+    return octets.base64UrlEncode(_randomBytes(count));
 }
 
 /**
@@ -129,25 +129,25 @@ fn base64Url(count: int): string {
  * ```
  */
 fn intBelow(bound: int): int {
-  if (bound <= 0) {
-    panic("crypto.intBelow: the bound must be positive");
-  }
-  if (bound == 1) {
-    return 0;
-  }
-  // The largest multiple of `bound` that fits in the 32 bits a draw covers.
-  let span = 4294967296;
-  let limit = span - (span % bound);
-  var value = 0;
-  var drawn = false;
-  while (!drawn) {
-    let draw = _randomBytes(4);
-    value = (draw[0] * 16777216) + (draw[1] * 65536) + (draw[2] * 256) + draw[3];
-    if (value < limit) {
-      drawn = true;
+    if (bound <= 0) {
+        panic("crypto.intBelow: the bound must be positive");
     }
-  }
-  return value % bound;
+    if (bound == 1) {
+        return 0;
+    }
+    // The largest multiple of `bound` that fits in the 32 bits a draw covers.
+    let span = 4294967296;
+    let limit = span - (span % bound);
+    var value = 0;
+    var drawn = false;
+    while (!drawn) {
+        let draw = _randomBytes(4);
+        value = (draw[0] * 16777216) + (draw[1] * 65536) + (draw[2] * 256) + draw[3];
+        if (value < limit) {
+            drawn = true;
+        }
+    }
+    return value % bound;
 }
 
 /**
@@ -169,10 +169,10 @@ fn intBelow(bound: int): int {
  * ```
  */
 fn pick(items: array): any {
-  if (len(items) == 0) {
-    panic("crypto.pick: the array is empty");
-  }
-  return items[intBelow(len(items))];
+    if (len(items) == 0) {
+        panic("crypto.pick: the array is empty");
+    }
+    return items[intBelow(len(items))];
 }
 
 /**
@@ -198,5 +198,5 @@ fn pick(items: array): any {
  * ```
  */
 fn equalBytes(a: array, b: array): bool {
-  return hash.constantTimeEqual(a, b);
+    return hash.constantTimeEqual(a, b);
 }

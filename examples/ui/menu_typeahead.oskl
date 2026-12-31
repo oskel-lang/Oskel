@@ -23,36 +23,36 @@ root.background = theme.background;
 ui.applyTheme(root, theme);
 
 fn main(): void {
-  let argv = args();
-  if (len(argv) > 0 && argv[0] == "--dump") {
-    let step = len(argv) > 1 ? int(argv[1]) : 2;
-    ui.layout(root, WIDTH, HEIGHT);
-    if (step >= 1) {
-      _ = menu.typeahead("s");
+    let argv = args();
+    if (len(argv) > 0 && argv[0] == "--dump") {
+        let step = len(argv) > 1 ? int(argv[1]) : 2;
+        ui.layout(root, WIDTH, HEIGHT);
+        if (step >= 1) {
+            _ = menu.typeahead("s");
+        }
+        if (step >= 2) {
+            _ = menu.typeahead("a");
+        }
+        if (step >= 3) {
+            _ = menu.typeahead("v");
+        }
+        if (step >= 4) {
+            _ = menu.typeahead("e");
+        }
+        if (step >= 5) {
+            _ = menu.typeahead("t");
+        }
+        ui.layout(root, WIDTH, HEIGHT);
+        print(json.stringify({
+            "width": WIDTH,
+            "height": HEIGHT,
+            "background": root.background,
+            "commands": ui.commands(root),
+            "tree": ui.describe(root),
+        }));
+    } else {
+        ui_window.run("Oskel menu typeahead", root, WIDTH, HEIGHT, 0);
     }
-    if (step >= 2) {
-      _ = menu.typeahead("a");
-    }
-    if (step >= 3) {
-      _ = menu.typeahead("v");
-    }
-    if (step >= 4) {
-      _ = menu.typeahead("e");
-    }
-    if (step >= 5) {
-      _ = menu.typeahead("t");
-    }
-    ui.layout(root, WIDTH, HEIGHT);
-    print(json.stringify({
-      "width": WIDTH,
-      "height": HEIGHT,
-      "background": root.background,
-      "commands": ui.commands(root),
-      "tree": ui.describe(root),
-    }));
-  } else {
-    ui_window.run("Oskel menu typeahead", root, WIDTH, HEIGHT, 0);
-  }
 }
 
 main();

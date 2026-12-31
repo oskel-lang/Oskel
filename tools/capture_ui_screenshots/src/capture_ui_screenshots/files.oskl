@@ -10,22 +10,22 @@
 import std.mem as mem;
 
 extern "C" {
-  fn fopen(path: cstring, mode: cstring): ptr;
-  fn fwrite(data: ptr, size: int32, count: int32, stream: ptr): int32;
-  fn fclose(stream: ptr): int32;
+    fn fopen(path: cstring, mode: cstring): ptr;
+    fn fwrite(data: ptr, size: int32, count: int32, stream: ptr): int32;
+    fn fclose(stream: ptr): int32;
 }
 
 /** Writes `bytes` to `path`, replacing it. */
 fn writeBytes(path: string, bytes: array): void {
-  let buffer = mem.fromBytes(bytes);
-  defer { buffer.close(); }
-  let file = fopen(path, "wb");
-  if (file == nil) {
-    panic("capture_ui_screenshots: cannot open " + path);
-  }
-  let wrote = fwrite(buffer.ptr(), 1, len(bytes), file);
-  _ = fclose(file);
-  if (wrote != len(bytes)) {
-    panic("capture_ui_screenshots: short write to " + path);
-  }
+    let buffer = mem.fromBytes(bytes);
+    defer { buffer.close(); }
+    let file = fopen(path, "wb");
+    if (file == nil) {
+        panic("capture_ui_screenshots: cannot open " + path);
+    }
+    let wrote = fwrite(buffer.ptr(), 1, len(bytes), file);
+    _ = fclose(file);
+    if (wrote != len(bytes)) {
+        panic("capture_ui_screenshots: short write to " + path);
+    }
 }

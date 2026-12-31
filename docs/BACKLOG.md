@@ -2334,3 +2334,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     faithful, not less. That is a slice of its own because every `ord`/slice in
     `lexer.oskl` moves from code points to bytes and the literal text has to be
     built from a byte range.
+
+79. **[P3] `compiler/` still carries the old two-space indentation.** The
+    formatter's canonical width became four spaces per brace level, and the
+    corpus `oskel.fmt_corpus` owns (`std`, `examples`, `tools`, `benchmarks`)
+    was reformatted with it -- but `compiler/`, the self-hosted front end, is
+    outside that gate and stays at two spaces, so `oskel-fmt --check compiler`
+    fails on the whole package (757 two-space lines at the last count) and a
+    contributor who runs the formatter there gets an unrelated diff. It is
+    deliberately not part of that change: `compiler/src/oskelc/ast.oskl` and
+    `parser.oskl` are the two files an open pull request rewrites, and
+    reformatting them under it would turn that pull request `dirty`. What
+    unblocks it is that pull request landing: reformat `compiler/`, add it to
+    the `oskel.fmt_corpus` command, and check `oskel-fmt --check compiler` in
+    the same change.

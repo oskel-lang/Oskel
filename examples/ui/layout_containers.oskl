@@ -16,14 +16,14 @@ const HEIGHT = 700;
 let theme = ui.darkTheme();
 
 fn card(title: string, demo: any): any {
-  return ui.Panel(theme.surfaceAlt, 14, ui.FlexLayout(layout.Direction.COLUMN, [
-  ui.Text(title, 16).withColor(theme.text),
-  demo.withFlex(1, 1, -1),
-  ]).withGap(8)).withSize(0, 260);
+    return ui.Panel(theme.surfaceAlt, 14, ui.FlexLayout(layout.Direction.COLUMN, [
+    ui.Text(title, 16).withColor(theme.text),
+    demo.withFlex(1, 1, -1),
+    ]).withGap(8)).withSize(0, 260);
 }
 
 fn bar(label: string, background: int, color: int): any {
-  return ui.Panel(background, 6, ui.Text(label, 12).withColor(color));
+    return ui.Panel(background, 6, ui.Text(label, 12).withColor(color));
 }
 
 let borderDemo = ui.BorderLayout(
@@ -81,13 +81,13 @@ ui.layout(root, WIDTH, HEIGHT);
 
 let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel layout containers", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel layout containers", root, WIDTH, HEIGHT, 0);
 }

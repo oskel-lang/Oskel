@@ -1,17 +1,17 @@
 // A deliberately messy file: the formatter fixes indentation and spacing and
 // must leave the string literal byte for byte.
 fn main(): void {
-  let xs = [1, 2, 3];
-  if (xs.length() > 0) {
-    print("a\nb ${xs[0]}");
-  }
-  switch (xs[0]) {
-    case 1: { print("one"); }
-    default: { print("other"); }
-  }
+    let xs = [1, 2, 3];
+    if (xs.length() > 0) {
+        print("a\nb ${xs[0]}");
+    }
+    switch (xs[0]) {
+        case 1: { print("one"); }
+        default: { print("other"); }
+    }
 }
 
 fn maybe(v: string?): string? {
-  let t = len(v ?? "") > 0 ? "y" : "n";
-  return t;
+    let t = len(v ?? "") > 0 ? "y" : "n";
+    return t;
 }

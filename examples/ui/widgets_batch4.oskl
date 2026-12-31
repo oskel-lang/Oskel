@@ -30,13 +30,13 @@ let expander = ui.Expander("Advanced options", true,
 ui.Text("Cache size, diagnostics and logs.", 13));
 let tree = ui.TreeView([
 {label: "src", expanded: true, children: [
-  {label: "main.oskl"},
-  {label: "ui.oskl"},
-  {label: "widgets", expanded: true, children: [
-    {label: "Button.oskl"},
-    {label: "TreeView.oskl"},
+    {label: "main.oskl"},
+    {label: "ui.oskl"},
+    {label: "widgets", expanded: true, children: [
+        {label: "Button.oskl"},
+        {label: "TreeView.oskl"},
+        ]},
     ]},
-  ]},
 {label: "README.md"},
 ], (node: any) => nil).withPreferredWidth(190);
 let alert = ui.Alert("Your workspace is up to date.", nil)
@@ -92,13 +92,13 @@ ui.layout(root, WIDTH, HEIGHT);
 
 let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel widget batch 4", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel widget batch 4", root, WIDTH, HEIGHT, 0);
 }

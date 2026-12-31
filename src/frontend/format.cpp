@@ -245,6 +245,11 @@ int newlineCount(const std::string& text) {
   return count;
 }
 
+// One indentation level is four spaces, the layout `docs/oskel-fmt.md`
+// documents. Every indentation in the output goes through `indentBy`, so the
+// width is written here and nowhere else.
+constexpr int kIndentWidth = 4;
+
 class Emitter {
  public:
   void newline(int count) {
@@ -265,11 +270,14 @@ class Emitter {
 
   void indentBy(int level) {
     if (!lineStart_) return;
-    output_.append(static_cast<size_t>(level * 2), ' ');
+    output_.append(static_cast<size_t>(level * kIndentWidth), ' ');
     lineStart_ = false;
   }
 
   void indentTo() { indentBy(indent_); }
+
+  // The 1-based column the next character lands on when the line is empty.
+  int column() const { return indent_ * kIndentWidth + 1; }
 
   void text(const std::string& value) { output_ += value; }
 
@@ -297,6 +305,47 @@ class Emitter {
   int indent_ = 0;
   bool lineStart_ = true;
 };
+
+// A block comment that starts its own line moves with the code around it: its
+// continuation lines keep their offset from the `/*`, so the `*` gutter stays
+// aligned whatever the indentation width is. Only that leading offset moves --
+// the text after the gutter is never touched, which is what keeps a code
+// sample inside a doc block byte for byte. A trailing comment (one that shares
+// its first line with code) is left exactly as the author wrote it, because
+// there is no gutter to align against.
+std::string shiftBlockComment(const std::string& raw, int fromColumn, int toColumn) {
+  if (fromColumn == toColumn) return raw;
+  std::string out;
+  size_t start = 0;
+  bool first = true;
+  while (true) {
+    size_t end = raw.find('\n', start);
+    if (end == std::string::npos) end = raw.size();
+    const std::string line = raw.substr(start, end - start);
+    if (first) {
+      out += line;
+    } else {
+      size_t spaces = 0;
+      while (spaces < line.size() && line[spaces] == ' ') ++spaces;
+      const bool blank = spaces == line.size();
+      const bool tabbed = !blank && line[spaces] == '\t';
+      if (blank || tabbed) {
+        // An empty line stays empty (the shift would only be trailing
+        // whitespace) and a tab-indented line is the author's own layout.
+        out += line;
+      } else {
+        const int shifted = std::max(0, static_cast<int>(spaces) + toColumn - fromColumn);
+        out.append(static_cast<size_t>(shifted), ' ');
+        out += line.substr(spaces);
+      }
+    }
+    if (end == raw.size()) break;
+    out += '\n';
+    start = end + 1;
+    first = false;
+  }
+  return out;
+}
 
 void emitTrivia(Emitter& emitter, const LexedSource& lexed, const Trivia& trivia,
                 bool& spaceBefore) {
@@ -329,12 +378,14 @@ void emitTrivia(Emitter& emitter, const LexedSource& lexed, const Trivia& trivia
       return;
     }
     case Trivia::Kind::BlockComment: {
+      const std::string raw = lexed.source.substr(trivia.offset, trivia.length);
       if (emitter.lineStart()) {
         emitter.indentTo();
-      } else if (spaceBefore) {
-        emitter.text(" ");
+        emitter.text(shiftBlockComment(raw, trivia.col, emitter.column()));
+      } else {
+        if (spaceBefore) emitter.text(" ");
+        emitter.text(raw);
       }
-      emitter.text(lexed.source.substr(trivia.offset, trivia.length));
       spaceBefore = false;
       return;
     }

@@ -38,77 +38,77 @@ let CookieJar = cookieJar;
 /** Parses an HTTP/1.1 request; malformed text raises. */
 @MustUse
 fn parseRequest(text: string): request {
-  return message.parseRequest(text);
+    return message.parseRequest(text);
 }
 
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
 @MustUse
 fn tryParseRequest(text: string): request ? {
-  return message.tryParseRequest(text);
+    return message.tryParseRequest(text);
 }
 
 /** Parses an HTTP/1.1 request from bytes; malformed bytes raise. */
 @MustUse
 fn parseRequestBytes(values : array): request {
-  return message.parseRequestBytes(values);
+    return message.parseRequestBytes(values);
 }
 
 /** Returns `{ok, value, error}` for request bytes instead of raising. */
 @MustUse
 fn tryParseRequestBytes(values: array): request ? {
-  return message.tryParseRequestBytes(values);
+    return message.tryParseRequestBytes(values);
 }
 
 /** Parses an HTTP/1.1 response; malformed text raises. */
 @MustUse
 fn parseResponse(text : string): response {
-  return message.parseResponse(text);
+    return message.parseResponse(text);
 }
 
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
 @MustUse
 fn tryParseResponse(text: string): response ? {
-  return message.tryParseResponse(text);
+    return message.tryParseResponse(text);
 }
 
 /** Parses an HTTP/1.1 response from bytes; malformed bytes raise. */
 @MustUse
 fn parseResponseBytes(values : array): response {
-  return message.parseResponseBytes(values);
+    return message.parseResponseBytes(values);
 }
 
 /** Returns `{ok, value, error}` for response bytes instead of raising. */
 @MustUse
 fn tryParseResponseBytes(values: array): response ? {
-  return message.tryParseResponseBytes(values);
+    return message.tryParseResponseBytes(values);
 }
 
 /** Returns the reason phrase of a status code. */
 @MustUse
 fn statusText(code : int): string {
-  return status.statusText(code);
+    return status.statusText(code);
 }
 
 /** True for a `2xx` status. */
 @MustUse
 fn isSuccess(code: int): bool {
-  return status.isSuccess(code);
+    return status.isSuccess(code);
 }
 
 /** True for a `3xx` status. */
 @MustUse
 fn isRedirect(code: int): bool {
-  return status.isRedirect(code);
+    return status.isRedirect(code);
 }
 
 /** True for a `4xx` status. */
 @MustUse
 fn isClientError(code: int): bool {
-  return status.isClientError(code);
+    return status.isClientError(code);
 }
 
 /** True for a `5xx` status. */
 @MustUse
 fn isServerError(code: int): bool {
-  return status.isServerError(code);
+    return status.isServerError(code);
 }

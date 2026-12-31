@@ -17,9 +17,9 @@ const HEIGHT = 260;
 const TEXT = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve";
 
 fn field(value: string): any {
-  return ui.Input(value, "Type here", (text: string) => nil)
-  .withRows(5)
-  .withPreferredWidth(220);
+    return ui.Input(value, "Type here", (text: string) => nil)
+    .withRows(5)
+    .withPreferredWidth(220);
 }
 
 let top = field(TEXT);
@@ -40,19 +40,19 @@ ui.layout(root, WIDTH, HEIGHT);
 let argv = args();
 var dumpScroll = 76;
 if (len(argv) > 1) {
-  dumpScroll = int(argv[1]);
+    dumpScroll = int(argv[1]);
 }
 _ = scrolled.scrollBy(dumpScroll);
 ui.layout(root, WIDTH, HEIGHT);
 
 if (len(argv) > 0 && argv[0] == "--dump") {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel Input scroll", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel Input scroll", root, WIDTH, HEIGHT, 0);
 }

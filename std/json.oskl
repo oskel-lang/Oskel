@@ -40,75 +40,75 @@ import std.ctype as _ctype;
 // valid JSON value (null).
 
 fn _newState(text: any): map {
-  // `for ... in` walks a string by byte offset, so this copy is linear on every
-  // engine; `text.chars()` indexes from the start per character on the AOT
-  // backend and made a large model quadratic.
-  let chars = [];
-  for c in text {
-    chars.push(c);
-  }
-  return {text: text, chars: chars, pos: 0, error: nil};
+    // `for ... in` walks a string by byte offset, so this copy is linear on every
+    // engine; `text.chars()` indexes from the start per character on the AOT
+    // backend and made a large model quadratic.
+    let chars = [];
+    for c in text {
+        chars.push(c);
+    }
+    return {text: text, chars: chars, pos: 0, error: nil};
 }
 
 fn _peek(state: map): any {
-  if (state.pos >= len(state.chars)) {
-    return nil;
-  }
-  return state.chars[state.pos];
+    if (state.pos >= len(state.chars)) {
+        return nil;
+    }
+    return state.chars[state.pos];
 }
 
 fn _advance(state: map): any {
-  let c = _peek(state);
-  state.pos = state.pos + 1;
-  return c;
+    let c = _peek(state);
+    state.pos = state.pos + 1;
+    return c;
 }
 
 fn _fail(state: map, message: string): any {
-  if (state.error == nil) {
-    state.error = message;
-  }
-  return nil;
+    if (state.error == nil) {
+        state.error = message;
+    }
+    return nil;
 }
 
 fn _isDigit(c: any): bool {
-  if (c == nil) {
-    return false;
-  }
-  return _ctype.isAsciiDigit(c);
+    if (c == nil) {
+        return false;
+    }
+    return _ctype.isAsciiDigit(c);
 }
 
 fn _isSpace(c: any): bool {
-  return c == " " || c == "\t" || c == "\n" || c == "\r";
+    return c == " " || c == "\t" || c == "\n" || c == "\r";
 }
 
 fn _skipSpace(state: map): void {
-  while (_isSpace(_peek(state))) {
-    state.pos = state.pos + 1;
-  }
+    while (_isSpace(_peek(state))) {
+        state.pos = state.pos + 1;
+    }
 }
 
 fn _hexValue(c: any): int {
-  if (c == nil) {
-    return -1;
-  }
-  return _ctype.hexValue(c);
+    if (c == nil) {
+        return -1;
+    }
+    return _ctype.hexValue(c);
 }
 
 // --- strings ----------------------------------------------------------------
 
 fn _readHex4(state: map): int {
-  var value = 0;
-  var i = 0;
-  while (i < 4) {
-    let h = _hexValue(_advance(state));
-    if (h < 0) {
-      _fail(state, "invalid \\u escape");
-      return 0;
+    var value = 0;
+    var i = 0;
+    while (i < 4) {
+        let h = _hexValue(_advance(state));
+        if (h < 0) {
+            _fail(state, "invalid \\u escape");
+            return 0;
+        }
+        value = value * 16 + h;
+        i = i + 1;
     }
-    value = value * 16 + h;
-    i = i + 1;
-  }
-  return value;
+    return value;
 }
 
 // Decodes the body of a `\uXXXX` escape (the `\u` is already consumed). A high
@@ -116,88 +116,88 @@ fn _readHex4(state: map): int {
 // one supplementary code point; a lone surrogate is rejected, matching `chr`,
 // which refuses to encode a surrogate as invalid UTF-8.
 fn _readUnicode(state: map): string {
-  let high = _readHex4(state);
-  if (state.error != nil) {
-    return "";
-  }
-  if (high >= 0xD800 && high <= 0xDBFF) {
-    if (_peek(state) == "\\") {
-      _advance(state);
-      if (_advance(state) != "u") {
-        _fail(state, "invalid surrogate pair in \\u escape");
+    let high = _readHex4(state);
+    if (state.error != nil) {
         return "";
-      }
-      let low = _readHex4(state);
-      if (state.error != nil) {
-        return "";
-      }
-      if (low < 0xDC00 || low > 0xDFFF) {
-        _fail(state, "invalid surrogate pair in \\u escape");
-        return "";
-      }
-      let code = 0x10000 + (high - 0xD800) * 0x400 + (low - 0xDC00);
-      return chr(code);
     }
-    _fail(state, "lone surrogate in \\u escape");
-    return "";
-  }
-  if (high >= 0xDC00 && high <= 0xDFFF) {
-    _fail(state, "lone surrogate in \\u escape");
-    return "";
-  }
-  return chr(high);
+    if (high >= 0xD800 && high <= 0xDBFF) {
+        if (_peek(state) == "\\") {
+            _advance(state);
+            if (_advance(state) != "u") {
+                _fail(state, "invalid surrogate pair in \\u escape");
+                return "";
+            }
+            let low = _readHex4(state);
+            if (state.error != nil) {
+                return "";
+            }
+            if (low < 0xDC00 || low > 0xDFFF) {
+                _fail(state, "invalid surrogate pair in \\u escape");
+                return "";
+            }
+            let code = 0x10000 + (high - 0xD800) * 0x400 + (low - 0xDC00);
+            return chr(code);
+        }
+        _fail(state, "lone surrogate in \\u escape");
+        return "";
+    }
+    if (high >= 0xDC00 && high <= 0xDFFF) {
+        _fail(state, "lone surrogate in \\u escape");
+        return "";
+    }
+    return chr(high);
 }
 
 fn _parseString(state: map): any {
-  _advance(state); // opening quote
-  let parts = [];
-  while (true) {
-    let c = _peek(state);
-    if (c == nil) {
-      _fail(state, "unterminated string");
-      return nil;
+    _advance(state); // opening quote
+    let parts = [];
+    while (true) {
+        let c = _peek(state);
+        if (c == nil) {
+            _fail(state, "unterminated string");
+            return nil;
+        }
+        if (c == "\"") {
+            _advance(state);
+            return parts.join("");
+        }
+        if (c == "\\") {
+            _advance(state);
+            let e = _advance(state);
+            if (e == "\"") {
+                parts.push("\"");
+            } else if (e == "\\") {
+                parts.push("\\");
+            } else if (e == "/") {
+                parts.push("/");
+            } else if (e == "b") {
+                parts.push(chr(8));
+            } else if (e == "f") {
+                parts.push(chr(12));
+            } else if (e == "n") {
+                parts.push("\n");
+            } else if (e == "r") {
+                parts.push("\r");
+            } else if (e == "t") {
+                parts.push("\t");
+            } else if (e == "u") {
+                parts.push(_readUnicode(state));
+            } else {
+                _fail(state, "invalid escape sequence");
+                return nil;
+            }
+            if (state.error != nil) {
+                return nil;
+            }
+        } else {
+            if (ord(c) < 32) {
+                _fail(state, "unescaped control character in string");
+                return nil;
+            }
+            parts.push(c);
+            _advance(state);
+        }
     }
-    if (c == "\"") {
-      _advance(state);
-      return parts.join("");
-    }
-    if (c == "\\") {
-      _advance(state);
-      let e = _advance(state);
-      if (e == "\"") {
-        parts.push("\"");
-      } else if (e == "\\") {
-        parts.push("\\");
-      } else if (e == "/") {
-        parts.push("/");
-      } else if (e == "b") {
-        parts.push(chr(8));
-      } else if (e == "f") {
-        parts.push(chr(12));
-      } else if (e == "n") {
-        parts.push("\n");
-      } else if (e == "r") {
-        parts.push("\r");
-      } else if (e == "t") {
-        parts.push("\t");
-      } else if (e == "u") {
-        parts.push(_readUnicode(state));
-      } else {
-        _fail(state, "invalid escape sequence");
-        return nil;
-      }
-      if (state.error != nil) {
-        return nil;
-      }
-    } else {
-      if (ord(c) < 32) {
-        _fail(state, "unescaped control character in string");
-        return nil;
-      }
-      parts.push(c);
-      _advance(state);
-    }
-  }
 }
 
 // --- numbers ----------------------------------------------------------------
@@ -206,69 +206,69 @@ fn _parseString(state: map): any {
 // fits a signed 64-bit integer. The negative bound is one larger in magnitude,
 // so it is compared against 9223372036854775808.
 fn _fitsInt(digits: string, negative: bool): bool {
-  if (len(digits) < 19) {
-    return true;
-  }
-  if (len(digits) > 19) {
-    return false;
-  }
-  let limit = negative ? "9223372036854775808" : "9223372036854775807";
-  return digits <= limit;
+    if (len(digits) < 19) {
+        return true;
+    }
+    if (len(digits) > 19) {
+        return false;
+    }
+    let limit = negative ? "9223372036854775808" : "9223372036854775807";
+    return digits <= limit;
 }
 
 fn _parseNumber(state: map): any {
-  let start = state.pos;
-  if (_peek(state) == "-") {
-    _advance(state);
-  }
-  if (_peek(state) == "0") {
-    _advance(state);
-  } else if (_isDigit(_peek(state))) {
-    while (_isDigit(_peek(state))) {
-      _advance(state);
+    let start = state.pos;
+    if (_peek(state) == "-") {
+        _advance(state);
     }
-  } else {
-    _fail(state, "invalid number");
-    return nil;
-  }
-  var isFloat = false;
-  if (_peek(state) == ".") {
-    isFloat = true;
-    _advance(state);
-    if (!_isDigit(_peek(state))) {
-      _fail(state, "invalid number");
-      return nil;
+    if (_peek(state) == "0") {
+        _advance(state);
+    } else if (_isDigit(_peek(state))) {
+        while (_isDigit(_peek(state))) {
+            _advance(state);
+        }
+    } else {
+        _fail(state, "invalid number");
+        return nil;
     }
-    while (_isDigit(_peek(state))) {
-      _advance(state);
+    var isFloat = false;
+    if (_peek(state) == ".") {
+        isFloat = true;
+        _advance(state);
+        if (!_isDigit(_peek(state))) {
+            _fail(state, "invalid number");
+            return nil;
+        }
+        while (_isDigit(_peek(state))) {
+            _advance(state);
+        }
     }
-  }
-  let mark = _peek(state);
-  if (mark == "e" || mark == "E") {
-    isFloat = true;
-    _advance(state);
-    let sign = _peek(state);
-    if (sign == "+" || sign == "-") {
-      _advance(state);
+    let mark = _peek(state);
+    if (mark == "e" || mark == "E") {
+        isFloat = true;
+        _advance(state);
+        let sign = _peek(state);
+        if (sign == "+" || sign == "-") {
+            _advance(state);
+        }
+        if (!_isDigit(_peek(state))) {
+            _fail(state, "invalid number");
+            return nil;
+        }
+        while (_isDigit(_peek(state))) {
+            _advance(state);
+        }
     }
-    if (!_isDigit(_peek(state))) {
-      _fail(state, "invalid number");
-      return nil;
+    let span = state.text[start: state.pos];
+    if (isFloat) {
+        return double(span);
     }
-    while (_isDigit(_peek(state))) {
-      _advance(state);
+    let negative = span[0] == "-";
+    let digits = negative ? span[1 : len(span)]: span;
+    if (_fitsInt(digits, negative)) {
+        return int(span);
     }
-  }
-  let span = state.text[start: state.pos];
-  if (isFloat) {
     return double(span);
-  }
-  let negative = span[0] == "-";
-  let digits = negative ? span[1 : len(span)]: span;
-  if (_fitsInt(digits, negative)) {
-    return int(span);
-  }
-  return double(span);
 }
 
 // --- values -----------------------------------------------------------------
@@ -276,125 +276,125 @@ fn _parseNumber(state: map): any {
 const _MAX_DEPTH = 256;
 
 fn _parseValue(state: map, depth: int): any {
-  _skipSpace(state);
-  let c = _peek(state);
-  if (c == nil) {
-    _fail(state, "unexpected end of input");
-    return nil;
-  }
-  if (c == "{") {
-    return _parseObject(state, depth);
-  }
-  if (c == "[") {
-    return _parseArray(state, depth);
-  }
-  if (c == "\"") {
-    return _parseString(state);
-  }
-  if (c == "t") {
-    return _parseWord(state, "true", true);
-  }
-  if (c == "f") {
-    return _parseWord(state, "false", false);
-  }
-  if (c == "n") {
-    return _parseWord(state, "null", nil);
-  }
-  return _parseNumber(state);
+    _skipSpace(state);
+    let c = _peek(state);
+    if (c == nil) {
+        _fail(state, "unexpected end of input");
+        return nil;
+    }
+    if (c == "{") {
+        return _parseObject(state, depth);
+    }
+    if (c == "[") {
+        return _parseArray(state, depth);
+    }
+    if (c == "\"") {
+        return _parseString(state);
+    }
+    if (c == "t") {
+        return _parseWord(state, "true", true);
+    }
+    if (c == "f") {
+        return _parseWord(state, "false", false);
+    }
+    if (c == "n") {
+        return _parseWord(state, "null", nil);
+    }
+    return _parseNumber(state);
 }
 
 fn _parseWord(state: map, word: string, value: any): any {
-  var i = 0;
-  while (i < len(word)) {
-    if (_peek(state) != word[i]) {
-      _fail(state, "invalid literal");
-      return nil;
+    var i = 0;
+    while (i < len(word)) {
+        if (_peek(state) != word[i]) {
+            _fail(state, "invalid literal");
+            return nil;
+        }
+        _advance(state);
+        i = i + 1;
     }
-    _advance(state);
-    i = i + 1;
-  }
-  return value;
+    return value;
 }
 
 fn _parseArray(state: map, depth: int): any {
-  if (depth >= _MAX_DEPTH) {
-    _fail(state, "maximum nesting depth exceeded");
-    return nil;
-  }
-  _advance(state); // [
-  let items = [];
-  _skipSpace(state);
-  if (_peek(state) == "]") {
-    _advance(state);
-    return items;
-  }
-  while (true) {
-    let value = _parseValue(state, depth + 1);
-    if (state.error != nil) {
-      return nil;
+    if (depth >= _MAX_DEPTH) {
+        _fail(state, "maximum nesting depth exceeded");
+        return nil;
     }
-    items[len(items)] = value;
+    _advance(state); // [
+    let items = [];
     _skipSpace(state);
-    let c = _peek(state);
-    if (c == ",") {
-      _advance(state);
-      continue;
+    if (_peek(state) == "]") {
+        _advance(state);
+        return items;
     }
-    if (c == "]") {
-      _advance(state);
-      return items;
+    while (true) {
+        let value = _parseValue(state, depth + 1);
+        if (state.error != nil) {
+            return nil;
+        }
+        items[len(items)] = value;
+        _skipSpace(state);
+        let c = _peek(state);
+        if (c == ",") {
+            _advance(state);
+            continue;
+        }
+        if (c == "]") {
+            _advance(state);
+            return items;
+        }
+        _fail(state, "expected ',' or ']'");
+        return nil;
     }
-    _fail(state, "expected ',' or ']'");
-    return nil;
-  }
 }
 
 fn _parseObject(state: map, depth: int): any {
-  if (depth >= _MAX_DEPTH) {
-    _fail(state, "maximum nesting depth exceeded");
-    return nil;
-  }
-  _advance(state); // {
-  let obj = {};
-  _skipSpace(state);
-  if (_peek(state) == "}") {
-    _advance(state);
-    return obj;
-  }
-  while (true) {
+    if (depth >= _MAX_DEPTH) {
+        _fail(state, "maximum nesting depth exceeded");
+        return nil;
+    }
+    _advance(state); // {
+    let obj = {};
     _skipSpace(state);
-    if (_peek(state) != "\"") {
-      _fail(state, "expected a string key");
-      return nil;
+    if (_peek(state) == "}") {
+        _advance(state);
+        return obj;
     }
-    let key = _parseString(state);
-    if (state.error != nil) {
-      return nil;
+    while (true) {
+        _skipSpace(state);
+        if (_peek(state) != "\"") {
+            _fail(state, "expected a string key");
+            return nil;
+        }
+        let key = _parseString(state);
+        if (state.error != nil) {
+            return nil;
+        }
+        _skipSpace(state);
+        if (_peek(state) != ":") {
+            _fail(state, "expected ':'");
+            return nil;
+        }
+        _advance(state);
+        let value = _parseValue(state, depth + 1);
+        if (state.error != nil) {
+            return nil;
+        }
+        obj[key] = value;
+        _skipSpace(state);
+        let c = _peek(state);
+        if (c == ",") {
+            _advance(state);
+            continue;
+        }
+        if (c == "}") {
+            _advance(state);
+            return obj;
+        }
+        _fail(state, "expected ',' or '}'");
+        return nil;
     }
-    _skipSpace(state);
-    if (_peek(state) != ":") {
-      _fail(state, "expected ':'");
-      return nil;
-    }
-    _advance(state);
-    let value = _parseValue(state, depth + 1);
-    if (state.error != nil) {
-      return nil;
-    }
-    obj[key] = value;
-    _skipSpace(state);
-    let c = _peek(state);
-    if (c == ",") {
-      _advance(state);
-      continue;
-    }
-    if (c == "}") {
-      _advance(state);
-      return obj;
-    }
-    _fail(state, "expected ',' or '}'");
-    return nil;
-  }
 }
 
 // --- public: parse ----------------------------------------------------------
@@ -405,29 +405,29 @@ fn _parseObject(state: map, depth: int): any {
 /** Parses `text` as JSON and returns the value; an invalid document raises. */
 @MustUse
 fn parse(text: any): any {
-  let state = _newState(text);
-  let value = _parseValue(state, 0);
-  if (state.error != nil) {
-    panic("json.parse: " + state.error + " (at position " + str(state.pos) + ")");
-  }
-  _skipSpace(state);
-  if (state.pos < len(text)) {
-    panic("json.parse: unexpected trailing characters (at position " + str(state.pos) + ")");
-  }
-  return value;
+    let state = _newState(text);
+    let value = _parseValue(state, 0);
+    if (state.error != nil) {
+        panic("json.parse: " + state.error + " (at position " + str(state.pos) + ")");
+    }
+    _skipSpace(state);
+    if (state.pos < len(text)) {
+        panic("json.parse: unexpected trailing characters (at position " + str(state.pos) + ")");
+    }
+    return value;
 }
 
 // True when `text` is a complete, well-formed JSON document.
 /** True when `text` is a valid JSON document. */
 @MustUse
 fn isValid(text: any): bool {
-  let state = _newState(text);
-  _parseValue(state, 0);
-  if (state.error != nil) {
-    return false;
-  }
-  _skipSpace(state);
-  return state.pos >= len(text);
+    let state = _newState(text);
+    _parseValue(state, 0);
+    if (state.error != nil) {
+        return false;
+    }
+    _skipSpace(state);
+    return state.pos >= len(text);
 }
 
 // Parses `text` without aborting: the result is `{ok, value, error}` where
@@ -436,18 +436,18 @@ fn isValid(text: any): bool {
 /** Returns `{ok, value, error}` instead of raising on invalid input. */
 @MustUse
 fn tryParse(text: any): map {
-  let state = _newState(text);
-  let value = _parseValue(state, 0);
-  if (state.error == nil) {
-    _skipSpace(state);
-    if (state.pos < len(text)) {
-      state.error = "unexpected trailing characters";
+    let state = _newState(text);
+    let value = _parseValue(state, 0);
+    if (state.error == nil) {
+        _skipSpace(state);
+        if (state.pos < len(text)) {
+            state.error = "unexpected trailing characters";
+        }
     }
-  }
-  if (state.error != nil) {
-    return {ok: false, value: nil, error: state.error};
-  }
-  return {ok: true, value: value, error: nil};
+    if (state.error != nil) {
+        return {ok: false, value: nil, error: state.error};
+    }
+    return {ok: true, value: value, error: nil};
 }
 
 // --- public: JSON Pointer (RFC 6901) ----------------------------------------
@@ -455,65 +455,65 @@ fn tryParse(text: any): map {
 // The unescaped form of one reference token: `~1` is `/` and `~0` is `~`.
 @MustUse
 fn _pointerToken(token: string): string {
-  var out = "";
-  var i = 0;
-  while (i < len(token)) {
-    let c = token[i];
-    if (c == "~") {
-      if (i + 1 >= len(token)) {
-        panic("json.pointer: invalid escape '~'");
-      }
-      let next = token[i + 1];
-      if (next == "0") {
-        out = out + "~";
-      } else if (next == "1") {
-        out = out + "/";
-      } else {
-        panic("json.pointer: invalid escape '~" + next + "'");
-      }
-      i = i + 2;
-    } else {
-      out = out + c;
-      i = i + 1;
+    var out = "";
+    var i = 0;
+    while (i < len(token)) {
+        let c = token[i];
+        if (c == "~") {
+            if (i + 1 >= len(token)) {
+                panic("json.pointer: invalid escape '~'");
+            }
+            let next = token[i + 1];
+            if (next == "0") {
+                out = out + "~";
+            } else if (next == "1") {
+                out = out + "/";
+            } else {
+                panic("json.pointer: invalid escape '~" + next + "'");
+            }
+            i = i + 2;
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // The array index a token names. A leading zero, an empty token and `-` are
 // invalid; an index past the end is out of range.
 @MustUse
 fn _pointerIndex(token: string, length: int): int {
-  if (token == "" || (len(token) > 1 && token[0] == "0") || len(token) > 18) {
-    panic("json.pointer: invalid array index '" + token + "'");
-  }
-  var i = 0;
-  while (i < len(token)) {
-    if (!_ctype.isAsciiDigit(token[i])) {
-      panic("json.pointer: invalid array index '" + token + "'");
+    if (token == "" || (len(token) > 1 && token[0] == "0") || len(token) > 18) {
+        panic("json.pointer: invalid array index '" + token + "'");
     }
-    i = i + 1;
-  }
-  let n = int(token);
-  if (n >= length) {
-    panic("json.pointer: index " + token + " is out of range");
-  }
-  return n;
+    var i = 0;
+    while (i < len(token)) {
+        if (!_ctype.isAsciiDigit(token[i])) {
+            panic("json.pointer: invalid array index '" + token + "'");
+        }
+        i = i + 1;
+    }
+    let n = int(token);
+    if (n >= length) {
+        panic("json.pointer: index " + token + " is out of range");
+    }
+    return n;
 }
 
 // One step of a pointer: an array index or an object member.
 @MustUse
 fn _pointerStep(current: any, token: string): any {
-  if (type(current) == "array") {
-    return current[_pointerIndex(token, len(current))];
-  }
-  if (type(current) == "map") {
-    if (token in current) {
-      return current[token];
+    if (type(current) == "array") {
+        return current[_pointerIndex(token, len(current))];
     }
-    panic("json.pointer: '" + token + "' is not in the object");
-  }
-  panic("json.pointer: cannot descend into '" + type(current) + "'");
+    if (type(current) == "map") {
+        if (token in current) {
+            return current[token];
+        }
+        panic("json.pointer: '" + token + "' is not in the object");
+    }
+    panic("json.pointer: cannot descend into '" + type(current) + "'");
 }
 
 // The value `path` names in `document`, following RFC 6901. An empty pointer is
@@ -526,17 +526,17 @@ fn _pointerStep(current: any, token: string): any {
 /** Reads the RFC 6901 JSON Pointer `path` from `document`; a missing path raises. */
 @MustUse
 fn pointer(document: any, path: string): any {
-  if (path == "") {
-    return document;
-  }
-  if (path[0] != "/") {
-    panic("json.pointer: a pointer must start with '/'");
-  }
-  var current = document;
-  for raw in path[1: len(path)].split("/") {
-    current = _pointerStep(current, _pointerToken(raw));
-  }
-  return current;
+    if (path == "") {
+        return document;
+    }
+    if (path[0] != "/") {
+        panic("json.pointer: a pointer must start with '/'");
+    }
+    var current = document;
+    for raw in path[1: len(path)].split("/") {
+        current = _pointerStep(current, _pointerToken(raw));
+    }
+    return current;
 }
 
 // Resolves `path` without aborting: `{ok, value, error}`, mirroring `tryParse`.
@@ -544,18 +544,18 @@ fn pointer(document: any, path: string): any {
 /** Returns `{ok, value, error}` for a pointer read. */
 @MustUse
 fn tryPointer(document: any, path: string): map {
-  let result = pcall(() => pointer(document, path));
-  if (result.ok) {
-    return {ok: true, value: result.value, error: nil};
-  }
-  return {ok: false, value: nil, error: result.error.message};
+    let result = pcall(() => pointer(document, path));
+    if (result.ok) {
+        return {ok: true, value: result.value, error: nil};
+    }
+    return {ok: false, value: nil, error: result.error.message};
 }
 
 // True when `path` names a value, including a `null`.
 /** True when `path` resolves in `document`. */
 @MustUse
 fn hasPointer(document: any, path: string): bool {
-  return tryPointer(document, path).ok;
+    return tryPointer(document, path).ok;
 }
 
 // --- public: JSON Patch (RFC 6902) ------------------------------------------
@@ -563,128 +563,128 @@ fn hasPointer(document: any, path: string): bool {
 // A deep copy of a JSON value: maps and arrays are rebuilt, scalars are shared.
 @MustUse
 fn _deepCopy(value: any): any {
-  if (type(value) == "array") {
-    let out = [];
-    for item in value {
-      out[len(out)] = _deepCopy(item);
+    if (type(value) == "array") {
+        let out = [];
+        for item in value {
+            out[len(out)] = _deepCopy(item);
+        }
+        return out;
     }
-    return out;
-  }
-  if (type(value) == "map") {
-    let out = {};
-    for k, v in value {
-      out[k] = _deepCopy(v);
+    if (type(value) == "map") {
+        let out = {};
+        for k, v in value {
+            out[k] = _deepCopy(v);
+        }
+        return out;
     }
-    return out;
-  }
-  return value;
+    return value;
 }
 
 // The raw pointer to the parent of a non-empty pointer, plus its unescaped
 // last token.
 @MustUse
 fn _pointerParent(path: string): map {
-  if (path == "" || path[0] != "/") {
-    panic("json.patch: a pointer must start with '/'");
-  }
-  var i = len(path) - 1;
-  while (i > 0 && path[i] != "/") {
-    i = i - 1;
-  }
-  return {parent: path[0: i], token: _pointerToken(path[i + 1: len(path)])};
+    if (path == "" || path[0] != "/") {
+        panic("json.patch: a pointer must start with '/'");
+    }
+    var i = len(path) - 1;
+    while (i > 0 && path[i] != "/") {
+        i = i - 1;
+    }
+    return {parent: path[0: i], token: _pointerToken(path[i + 1: len(path)])};
 }
 
 // The container `path` names the parent of, plus its last token.
 @MustUse
 fn _pointerTarget(document: any, path: string): map {
-  let parts = _pointerParent(path);
-  return {parent: pointer(document, parts.parent), token: parts.token};
+    let parts = _pointerParent(path);
+    return {parent: pointer(document, parts.parent), token: parts.token};
 }
 
 // The insertion index an array token names; `-` is the append position and
 // `length` is allowed, unlike a read index.
 @MustUse
 fn _addIndex(token: string, length: int): int {
-  if (token == "-") {
-    return length;
-  }
-  if (token == "" || (len(token) > 1 && token[0] == "0") || len(token) > 18) {
-    panic("json.patch: invalid array index '" + token + "'");
-  }
-  var i = 0;
-  while (i < len(token)) {
-    if (!_ctype.isAsciiDigit(token[i])) {
-      panic("json.patch: invalid array index '" + token + "'");
+    if (token == "-") {
+        return length;
     }
-    i = i + 1;
-  }
-  let n = int(token);
-  if (n > length) {
-    panic("json.patch: index " + token + " is out of range");
-  }
-  return n;
+    if (token == "" || (len(token) > 1 && token[0] == "0") || len(token) > 18) {
+        panic("json.patch: invalid array index '" + token + "'");
+    }
+    var i = 0;
+    while (i < len(token)) {
+        if (!_ctype.isAsciiDigit(token[i])) {
+            panic("json.patch: invalid array index '" + token + "'");
+        }
+        i = i + 1;
+    }
+    let n = int(token);
+    if (n > length) {
+        panic("json.patch: index " + token + " is out of range");
+    }
+    return n;
 }
 
 // Replaces an existing value in a document already owned by the caller.
 fn _replaceAt(document: any, path: string, value: any): void {
-  let target = _pointerTarget(document, path);
-  let parent = target.parent;
-  let token = target.token;
-  if (type(parent) == "array") {
-    parent[_pointerIndex(token, len(parent))] = value;
-    return;
-  }
-  if (type(parent) == "map") {
-    if (!(token in parent)) {
-      panic("json.patch: '" + token + "' is not in the object");
+    let target = _pointerTarget(document, path);
+    let parent = target.parent;
+    let token = target.token;
+    if (type(parent) == "array") {
+        parent[_pointerIndex(token, len(parent))] = value;
+        return;
     }
-    parent[token] = value;
-    return;
-  }
-  panic("json.patch: cannot descend into '" + type(parent) + "'");
+    if (type(parent) == "map") {
+        if (!(token in parent)) {
+            panic("json.patch: '" + token + "' is not in the object");
+        }
+        parent[token] = value;
+        return;
+    }
+    panic("json.patch: cannot descend into '" + type(parent) + "'");
 }
 
 // Adds or inserts a value in a document already owned by the caller.
 fn _addAt(document: any, path: string, value: any): void {
-  let target = _pointerTarget(document, path);
-  let parent = target.parent;
-  let token = target.token;
-  if (type(parent) == "array") {
-    let index = _addIndex(token, len(parent));
-    if (index == len(parent)) {
-      parent.push(value);
-    } else {
-      parent.insert(index, value);
+    let target = _pointerTarget(document, path);
+    let parent = target.parent;
+    let token = target.token;
+    if (type(parent) == "array") {
+        let index = _addIndex(token, len(parent));
+        if (index == len(parent)) {
+            parent.push(value);
+        } else {
+            parent.insert(index, value);
+        }
+        return;
     }
-    return;
-  }
-  if (type(parent) == "map") {
-    parent[token] = value;
-    return;
-  }
-  panic("json.patch: cannot descend into '" + type(parent) + "'");
+    if (type(parent) == "map") {
+        parent[token] = value;
+        return;
+    }
+    panic("json.patch: cannot descend into '" + type(parent) + "'");
 }
 
 // Removes a value from a document already owned by the caller and answers it.
 fn _removeAt(document: any, path: string): any {
-  let target = _pointerTarget(document, path);
-  let parent = target.parent;
-  let token = target.token;
-  if (type(parent) == "array") {
-    let index = _pointerIndex(token, len(parent));
-    let removed = parent[index];
-    parent.removeAt(index);
-    return removed;
-  }
-  if (type(parent) == "map") {
-    if (!(token in parent)) {
-      panic("json.patch: '" + token + "' is not in the object");
+    let target = _pointerTarget(document, path);
+    let parent = target.parent;
+    let token = target.token;
+    if (type(parent) == "array") {
+        let index = _pointerIndex(token, len(parent));
+        let removed = parent[index];
+        parent.removeAt(index);
+        return removed;
     }
-    let removed = parent[token];
-    parent.delete(token);
-    return removed;
-  }
-  panic("json.patch: cannot descend into '" + type(parent) + "'");
+    if (type(parent) == "map") {
+        if (!(token in parent)) {
+            panic("json.patch: '" + token + "' is not in the object");
+        }
+        let removed = parent[token];
+        parent.delete(token);
+        return removed;
+    }
+    panic("json.patch: cannot descend into '" + type(parent) + "'");
 }
 
 // The document with the value at `path` replaced. The input is not mutated: a
@@ -692,12 +692,12 @@ fn _removeAt(document: any, path: string): any {
 /** Sets `value` at `path`, creating intermediate containers. */
 @MustUse
 fn setPointer(document: any, path: string, value: any): any {
-  if (path == "") {
-    return _deepCopy(value);
-  }
-  let copy = _deepCopy(document);
-  _replaceAt(copy, path, _deepCopy(value));
-  return copy;
+    if (path == "") {
+        return _deepCopy(value);
+    }
+    let copy = _deepCopy(document);
+    _replaceAt(copy, path, _deepCopy(value));
+    return copy;
 }
 
 // The document with `value` added at `path`: an object member is added or
@@ -706,12 +706,12 @@ fn setPointer(document: any, path: string, value: any): any {
 /** Adds `value` at `path` (an array insert, or a new map entry). */
 @MustUse
 fn addPointer(document: any, path: string, value: any): any {
-  if (path == "") {
-    return _deepCopy(value);
-  }
-  let copy = _deepCopy(document);
-  _addAt(copy, path, _deepCopy(value));
-  return copy;
+    if (path == "") {
+        return _deepCopy(value);
+    }
+    let copy = _deepCopy(document);
+    _addAt(copy, path, _deepCopy(value));
+    return copy;
 }
 
 // The document without the value at `path`: an array element is removed and an
@@ -719,12 +719,12 @@ fn addPointer(document: any, path: string, value: any): any {
 /** Removes the value at `path`. */
 @MustUse
 fn removePointer(document: any, path: string): any {
-  if (path == "") {
-    panic("json.patch: cannot remove the root");
-  }
-  let copy = _deepCopy(document);
-  _removeAt(copy, path);
-  return copy;
+    if (path == "") {
+        panic("json.patch: cannot remove the root");
+    }
+    let copy = _deepCopy(document);
+    _removeAt(copy, path);
+    return copy;
 }
 
 // Applies an RFC 6902 patch -- an array of `{op, path, value?, from?}` maps --
@@ -733,204 +733,204 @@ fn removePointer(document: any, path: string): any {
 /** Applies an RFC 6902 JSON Patch array to `document`. */
 @MustUse
 fn applyPatch(document: any, patch: array): any {
-  var current = _deepCopy(document);
-  for operation in patch {
-    if (type(operation) != "map") {
-      panic("json.patch: an operation must be an object");
-    }
-    let op = operation["op"];
-    let path = operation["path"];
-    if (type(op) != "string" || type(path) != "string") {
-      panic("json.patch: an operation needs a string 'op' and 'path'");
-    }
-    if (op == "add" || op == "replace" || op == "test") {
-      if (!("value" in operation)) {
-        panic("json.patch: '" + op + "' needs a 'value'");
-      }
-    }
-    if (op == "add") {
-      if (path == "") {
-        current = _deepCopy(operation["value"]);
-      } else {
-        _addAt(current, path, _deepCopy(operation["value"]));
-      }
-    } else if (op == "remove") {
-      if (path == "") {
-        panic("json.patch: cannot remove the root");
-      }
-      _removeAt(current, path);
-    } else if (op == "replace") {
-      if (path == "") {
-        current = _deepCopy(operation["value"]);
-      } else {
-        _replaceAt(current, path, _deepCopy(operation["value"]));
-      }
-    } else if (op == "test") {
-      if (pointer(current, path) != operation["value"]) {
-        panic("json.patch: test failed at '" + path + "'");
-      }
-    } else if (op == "copy" || op == "move") {
-      let from = operation["from"];
-      if (type(from) != "string") {
-        panic("json.patch: '" + op + "' needs a string 'from'");
-      }
-      if (from != "" && path[0: len(from) + 1] == from + "/") {
-        panic("json.patch: cannot " + op + " a value into one of its children");
-      }
-      let value = _deepCopy(pointer(current, from));
-      if (op == "move") {
-        if (from == "") {
-          panic("json.patch: cannot move the root");
+    var current = _deepCopy(document);
+    for operation in patch {
+        if (type(operation) != "map") {
+            panic("json.patch: an operation must be an object");
         }
-        if (path == from) {
-          continue;
+        let op = operation["op"];
+        let path = operation["path"];
+        if (type(op) != "string" || type(path) != "string") {
+            panic("json.patch: an operation needs a string 'op' and 'path'");
         }
-        _removeAt(current, from);
-      }
-      if (path == "") {
-        current = value;
-      } else {
-        _addAt(current, path, value);
-      }
-    } else {
-      panic("json.patch: unknown operation '" + op + "'");
+        if (op == "add" || op == "replace" || op == "test") {
+            if (!("value" in operation)) {
+                panic("json.patch: '" + op + "' needs a 'value'");
+            }
+        }
+        if (op == "add") {
+            if (path == "") {
+                current = _deepCopy(operation["value"]);
+            } else {
+                _addAt(current, path, _deepCopy(operation["value"]));
+            }
+        } else if (op == "remove") {
+            if (path == "") {
+                panic("json.patch: cannot remove the root");
+            }
+            _removeAt(current, path);
+        } else if (op == "replace") {
+            if (path == "") {
+                current = _deepCopy(operation["value"]);
+            } else {
+                _replaceAt(current, path, _deepCopy(operation["value"]));
+            }
+        } else if (op == "test") {
+            if (pointer(current, path) != operation["value"]) {
+                panic("json.patch: test failed at '" + path + "'");
+            }
+        } else if (op == "copy" || op == "move") {
+            let from = operation["from"];
+            if (type(from) != "string") {
+                panic("json.patch: '" + op + "' needs a string 'from'");
+            }
+            if (from != "" && path[0: len(from) + 1] == from + "/") {
+                panic("json.patch: cannot " + op + " a value into one of its children");
+            }
+            let value = _deepCopy(pointer(current, from));
+            if (op == "move") {
+                if (from == "") {
+                    panic("json.patch: cannot move the root");
+                }
+                if (path == from) {
+                    continue;
+                }
+                _removeAt(current, from);
+            }
+            if (path == "") {
+                current = value;
+            } else {
+                _addAt(current, path, value);
+            }
+        } else {
+            panic("json.patch: unknown operation '" + op + "'");
+        }
     }
-  }
-  return current;
+    return current;
 }
 
 // Applies `patch` without aborting: `{ok, value, error}`, mirroring `tryParse`.
 /** Returns `{ok, value, error}` for a patch. */
 @MustUse
 fn tryApplyPatch(document: any, patch: array): map {
-  let result = pcall(() => applyPatch(document, patch));
-  if (result.ok) {
-    return {ok: true, value: result.value, error: nil};
-  }
-  return {ok: false, value: nil, error: result.error.message};
+    let result = pcall(() => applyPatch(document, patch));
+    if (result.ok) {
+        return {ok: true, value: result.value, error: nil};
+    }
+    return {ok: false, value: nil, error: result.error.message};
 }
 
 // --- public: stringify ------------------------------------------------------
 
 fn _hex4(n: int): string {
-  let hex = "0123456789abcdef";
-  return hex[(n >> 12) & 15] + hex[(n >> 8) & 15] + hex[(n >> 4) & 15] + hex[n & 15];
+    let hex = "0123456789abcdef";
+    return hex[(n >> 12) & 15] + hex[(n >> 8) & 15] + hex[(n >> 4) & 15] + hex[n & 15];
 }
 
 fn _quote(text: string): string {
-  let parts = ["\""];
-  for c in text {
-    let n = ord(c);
-    if (c == "\"") {
-      parts.push("\\\"");
-    } else if (c == "\\") {
-      parts.push("\\\\");
-    } else if (n == 8) {
-      parts.push("\\b");
-    } else if (n == 12) {
-      parts.push("\\f");
-    } else if (n == 10) {
-      parts.push("\\n");
-    } else if (n == 13) {
-      parts.push("\\r");
-    } else if (n == 9) {
-      parts.push("\\t");
-    } else if (n < 32) {
-      parts.push("\\u" + _hex4(n));
-    } else {
-      parts.push(c);
+    let parts = ["\""];
+    for c in text {
+        let n = ord(c);
+        if (c == "\"") {
+            parts.push("\\\"");
+        } else if (c == "\\") {
+            parts.push("\\\\");
+        } else if (n == 8) {
+            parts.push("\\b");
+        } else if (n == 12) {
+            parts.push("\\f");
+        } else if (n == 10) {
+            parts.push("\\n");
+        } else if (n == 13) {
+            parts.push("\\r");
+        } else if (n == 9) {
+            parts.push("\\t");
+        } else if (n < 32) {
+            parts.push("\\u" + _hex4(n));
+        } else {
+            parts.push(c);
+        }
     }
-  }
-  parts.push("\"");
-  return parts.join("");
+    parts.push("\"");
+    return parts.join("");
 }
 
 fn _pad(width: int): string {
-  var out = "";
-  var i = 0;
-  while (i < width) {
-    out = out + " ";
-    i = i + 1;
-  }
-  return out;
+    var out = "";
+    var i = 0;
+    while (i < width) {
+        out = out + " ";
+        i = i + 1;
+    }
+    return out;
 }
 
 fn _encodeArray(items: array, indent: int, depth: int): string {
-  if (len(items) == 0) {
-    return "[]";
-  }
-  let gap = indent > 0 ? ",\n" + _pad(indent * (depth + 1)) : ",";
-  var out = indent > 0 ? "[\n" + _pad(indent * (depth + 1)) : "[";
-  var i = 0;
-  while (i < len(items)) {
-    if (i > 0) {
-      out = out + gap;
+    if (len(items) == 0) {
+        return "[]";
     }
-    out = out + _encode(items[i], indent, depth + 1);
-    i = i + 1;
-  }
-  return out + (indent > 0 ? "\n" + _pad(indent * depth) + "]" : "]");
+    let gap = indent > 0 ? ",\n" + _pad(indent * (depth + 1)) : ",";
+    var out = indent > 0 ? "[\n" + _pad(indent * (depth + 1)) : "[";
+    var i = 0;
+    while (i < len(items)) {
+        if (i > 0) {
+            out = out + gap;
+        }
+        out = out + _encode(items[i], indent, depth + 1);
+        i = i + 1;
+    }
+    return out + (indent > 0 ? "\n" + _pad(indent * depth) + "]" : "]");
 }
 
 fn _encodeObject(map: map, indent: int, depth: int): string {
-  let keys = [];
-  for key in map {
-    keys[len(keys)] = key;
-  }
-  if (len(keys) == 0) {
-    return "{}";
-  }
-  let gap = indent > 0 ? ",\n" + _pad(indent * (depth + 1)) : ",";
-  let colon = indent > 0 ? ": " : ":";
-  var out = indent > 0 ? "{\n" + _pad(indent * (depth + 1)) : "{";
-  let seen = {};
-  var i = 0;
-  while (i < len(keys)) {
-    if (i > 0) {
-      out = out + gap;
+    let keys = [];
+    for key in map {
+        keys[len(keys)] = key;
     }
-    let key = keys[i];
-    let text = str(key);
-    if (seen[text]) {
-      panic("json.stringify: duplicate object key '" + text + "'");
+    if (len(keys) == 0) {
+        return "{}";
     }
-    seen[text] = true;
-    out = out + _quote(text) + colon + _encode(map.get(key), indent, depth + 1);
-    i = i + 1;
-  }
-  return out + (indent > 0 ? "\n" + _pad(indent * depth) + "}" : "}");
+    let gap = indent > 0 ? ",\n" + _pad(indent * (depth + 1)) : ",";
+    let colon = indent > 0 ? ": " : ":";
+    var out = indent > 0 ? "{\n" + _pad(indent * (depth + 1)) : "{";
+    let seen = {};
+    var i = 0;
+    while (i < len(keys)) {
+        if (i > 0) {
+            out = out + gap;
+        }
+        let key = keys[i];
+        let text = str(key);
+        if (seen[text]) {
+            panic("json.stringify: duplicate object key '" + text + "'");
+        }
+        seen[text] = true;
+        out = out + _quote(text) + colon + _encode(map.get(key), indent, depth + 1);
+        i = i + 1;
+    }
+    return out + (indent > 0 ? "\n" + _pad(indent * depth) + "}" : "}");
 }
 
 fn _encode(value: any, indent: int, depth: int): string {
-  if (value == nil) {
-    return "null";
-  }
-  let kind = type(value);
-  if (kind == "bool") {
-    return value ? "true" : "false";
-  }
-  if (kind == "int") {
-    return str(value);
-  }
-  if (kind == "double" || kind == "float") {
-    if (value != value) {
-      panic("json.stringify: cannot encode NaN");
+    if (value == nil) {
+        return "null";
     }
-    if (value > 1.7976931348623157e308 || value < -1.7976931348623157e308) {
-      panic("json.stringify: cannot encode a non-finite number");
+    let kind = type(value);
+    if (kind == "bool") {
+        return value ? "true" : "false";
     }
-    return str(value);
-  }
-  if (kind == "string") {
-    return _quote(value);
-  }
-  if (kind == "array") {
-    return _encodeArray(value, indent, depth);
-  }
-  if (kind == "map") {
-    return _encodeObject(value, indent, depth);
-  }
-  panic("json.stringify: cannot encode a value of type '" + kind + "'");
+    if (kind == "int") {
+        return str(value);
+    }
+    if (kind == "double" || kind == "float") {
+        if (value != value) {
+            panic("json.stringify: cannot encode NaN");
+        }
+        if (value > 1.7976931348623157e308 || value < -1.7976931348623157e308) {
+            panic("json.stringify: cannot encode a non-finite number");
+        }
+        return str(value);
+    }
+    if (kind == "string") {
+        return _quote(value);
+    }
+    if (kind == "array") {
+        return _encodeArray(value, indent, depth);
+    }
+    if (kind == "map") {
+        return _encodeObject(value, indent, depth);
+    }
+    panic("json.stringify: cannot encode a value of type '" + kind + "'");
 }
 
 // Serializes `value` to JSON. With one argument the output is compact; with a
@@ -939,17 +939,17 @@ fn _encode(value: any, indent: int, depth: int): string {
 /** Renders `value` as JSON; the first extra argument is the indent (0 is compact). */
 @MustUse
 fn stringify(value: any, rest: int...): string {
-  var indent = 0;
-  if (len(rest) > 0) {
-    if (type(rest[0]) != "int") {
-      panic("json.stringify: indent must be an int");
+    var indent = 0;
+    if (len(rest) > 0) {
+        if (type(rest[0]) != "int") {
+            panic("json.stringify: indent must be an int");
+        }
+        indent = rest[0];
+        if (indent < 0) {
+            panic("json.stringify: indent must be non-negative");
+        }
     }
-    indent = rest[0];
-    if (indent < 0) {
-      panic("json.stringify: indent must be non-negative");
-    }
-  }
-  return _encode(value, indent, 0);
+    return _encode(value, indent, 0);
 }
 
 // --- public: JsonReader -----------------------------------------------------
@@ -966,40 +966,40 @@ fn stringify(value: any, rest: int...): string {
  * r.eof()    // true
  */
 class JsonReader {
-  /** The parser state shared by the reader methods. */
-  state: map;
+    /** The parser state shared by the reader methods. */
+    state: map;
 
-  /** Creates a reader over `text`, which may hold several JSON documents. */
-  fn init(text: string): void {
-    self.state = _newState(text);
-  }
-
-  // True when no non-whitespace text is left.
-  /** True when no document is left. */
-  fn eof(): bool {
-    _skipSpace(self.state);
-    return self.state.pos >= len(self.state.text);
-  }
-
-  // The next value, or `nil` at the end of the input. Check `eof()` to tell a
-  // `null` value from the end.
-  /** Parses and returns the next document. */
-  fn next(): any {
-    if (self.eof()) {
-      return nil;
+    /** Creates a reader over `text`, which may hold several JSON documents. */
+    fn init(text: string): void {
+        self.state = _newState(text);
     }
-    let value = _parseValue(self.state, 0);
-    if (self.state.error != nil) {
-      panic("json.parse: " + self.state.error + " (at position " + str(self.state.pos) + ")");
-    }
-    return value;
-  }
 
-  // The position of the next unread character.
-  /** Returns the current byte offset. */
-  fn position(): int {
-    return self.state.pos;
-  }
+    // True when no non-whitespace text is left.
+    /** True when no document is left. */
+    fn eof(): bool {
+        _skipSpace(self.state);
+        return self.state.pos >= len(self.state.text);
+    }
+
+    // The next value, or `nil` at the end of the input. Check `eof()` to tell a
+    // `null` value from the end.
+    /** Parses and returns the next document. */
+    fn next(): any {
+        if (self.eof()) {
+            return nil;
+        }
+        let value = _parseValue(self.state, 0);
+        if (self.state.error != nil) {
+            panic("json.parse: " + self.state.error + " (at position " + str(self.state.pos) + ")");
+        }
+        return value;
+    }
+
+    // The position of the next unread character.
+    /** Returns the current byte offset. */
+    fn position(): int {
+        return self.state.pos;
+    }
 }
 
 // --- public: JsonLines ------------------------------------------------------
@@ -1014,78 +1014,78 @@ class JsonReader {
  * lines.next().a // 1
  */
 class JsonLines {
-  /** The partial line left by the previous `next()`. */
-  buffer: string;
-  /** True once `close()` was called. */
-  closed: bool;
+    /** The partial line left by the previous `next()`. */
+    buffer: string;
+    /** True once `close()` was called. */
+    closed: bool;
 
-  /** Creates an empty newline-delimited JSON reader. */
-  fn init(): void {
-    self.buffer = "";
-    self.closed = false;
-  }
-
-  // Appends a chunk; it may split a line anywhere.
-  /** Adds a chunk; a chunk may split a line anywhere. */
-  fn feed(text: string): void {
-    self.buffer = self.buffer + text;
-  }
-
-  // Declares the input complete, so a final line without a newline is readable.
-  /** Marks the stream closed after the last chunk. */
-  fn close(): void {
-    self.closed = true;
-  }
-
-  // True when a non-blank line is buffered (or the final one after `close`).
-  /** True when a complete line is buffered. */
-  fn hasNext(): bool {
-    var start = 0;
-    while (start < len(self.buffer)) {
-      let newline = self.buffer[start: len(self.buffer)].indexOf("\n");
-      if (newline < 0) {
-        if (!self.closed) {
-          return false;
-        }
-        return self.buffer[start: len(self.buffer)].trim() != "";
-      }
-      let line = self.buffer[start: start + newline];
-      if (line.trim() != "") {
-        return true;
-      }
-      start = start + newline + 1;
-    }
-    return false;
-  }
-
-  // The next value. A missing line and a malformed line are runtime errors
-  // (`json.lines` and `json.parse` respectively).
-  /** Parses and returns the next value. */
-  fn next(): any {
-    while (true) {
-      let newline = self.buffer.indexOf("\n");
-      if (newline < 0) {
-        if (!self.closed) {
-          panic("json.lines: no complete value is buffered");
-        }
-        let line = self.buffer;
+    /** Creates an empty newline-delimited JSON reader. */
+    fn init(): void {
         self.buffer = "";
-        if (line.trim() == "") {
-          panic("json.lines: no complete value is buffered");
-        }
-        return parse(line);
-      }
-      let line = self.buffer[0: newline];
-      self.buffer = self.buffer[newline + 1: len(self.buffer)];
-      if (line.trim() != "") {
-        return parse(line);
-      }
+        self.closed = false;
     }
-  }
 
-  // True when nothing is left.
-  /** True when the stream is closed and no line is buffered. */
-  fn eof(): bool {
-    return !self.hasNext();
-  }
+    // Appends a chunk; it may split a line anywhere.
+    /** Adds a chunk; a chunk may split a line anywhere. */
+    fn feed(text: string): void {
+        self.buffer = self.buffer + text;
+    }
+
+    // Declares the input complete, so a final line without a newline is readable.
+    /** Marks the stream closed after the last chunk. */
+    fn close(): void {
+        self.closed = true;
+    }
+
+    // True when a non-blank line is buffered (or the final one after `close`).
+    /** True when a complete line is buffered. */
+    fn hasNext(): bool {
+        var start = 0;
+        while (start < len(self.buffer)) {
+            let newline = self.buffer[start: len(self.buffer)].indexOf("\n");
+            if (newline < 0) {
+                if (!self.closed) {
+                    return false;
+                }
+                return self.buffer[start: len(self.buffer)].trim() != "";
+            }
+            let line = self.buffer[start: start + newline];
+            if (line.trim() != "") {
+                return true;
+            }
+            start = start + newline + 1;
+        }
+        return false;
+    }
+
+    // The next value. A missing line and a malformed line are runtime errors
+    // (`json.lines` and `json.parse` respectively).
+    /** Parses and returns the next value. */
+    fn next(): any {
+        while (true) {
+            let newline = self.buffer.indexOf("\n");
+            if (newline < 0) {
+                if (!self.closed) {
+                    panic("json.lines: no complete value is buffered");
+                }
+                let line = self.buffer;
+                self.buffer = "";
+                if (line.trim() == "") {
+                    panic("json.lines: no complete value is buffered");
+                }
+                return parse(line);
+            }
+            let line = self.buffer[0: newline];
+            self.buffer = self.buffer[newline + 1: len(self.buffer)];
+            if (line.trim() != "") {
+                return parse(line);
+            }
+        }
+    }
+
+    // True when nothing is left.
+    /** True when the stream is closed and no line is buffered. */
+    fn eof(): bool {
+        return !self.hasNext();
+    }
 }

@@ -30,24 +30,24 @@ root.background = theme.background;
 ui.applyTheme(root, theme);
 
 fn main(): void {
-  let argv = args();
-  if (len(argv) > 0 && argv[0] == "--dump") {
-    let step = len(argv) > 1 ? int(argv[1]) : 1;
-    ui.layout(root, WIDTH, HEIGHT);
-    if (step >= 1) {
-      _ = menu.select(1);
+    let argv = args();
+    if (len(argv) > 0 && argv[0] == "--dump") {
+        let step = len(argv) > 1 ? int(argv[1]) : 1;
+        ui.layout(root, WIDTH, HEIGHT);
+        if (step >= 1) {
+            _ = menu.select(1);
+        }
+        ui.layout(root, WIDTH, HEIGHT);
+        print(json.stringify({
+            "width": WIDTH,
+            "height": HEIGHT,
+            "background": root.background,
+            "commands": ui.commands(root),
+            "tree": ui.describe(root),
+        }));
+    } else {
+        ui_window.run("Oskel menu items", root, WIDTH, HEIGHT, 0);
     }
-    ui.layout(root, WIDTH, HEIGHT);
-    print(json.stringify({
-      "width": WIDTH,
-      "height": HEIGHT,
-      "background": root.background,
-      "commands": ui.commands(root),
-      "tree": ui.describe(root),
-    }));
-  } else {
-    ui_window.run("Oskel menu items", root, WIDTH, HEIGHT, 0);
-  }
 }
 
 main();

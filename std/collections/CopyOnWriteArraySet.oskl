@@ -23,67 +23,67 @@ import std.collections.CopyOnWriteArrayList;
 
 /** A thread-safe set with copy-on-write snapshots. */
 class CopyOnWriteArraySet {
-  /** The unique elements, in insertion order. */
-  _items: CopyOnWriteArrayList;
+    /** The unique elements, in insertion order. */
+    _items: CopyOnWriteArrayList;
 
-  /** Creates an empty set. */
-  fn init(): void {
-    self._items = CopyOnWriteArrayList();
-  }
-
-  /** Adds `value` when absent and returns the set. */
-  fn add(value: any): CopyOnWriteArraySet {
-    self._items.addIfAbsent(value);
-    return self;
-  }
-
-  /** Adds every element of `values` and returns the set. */
-  fn addAll(values: array): CopyOnWriteArraySet {
-    for value in values {
-      self.add(value);
+    /** Creates an empty set. */
+    fn init(): void {
+        self._items = CopyOnWriteArrayList();
     }
-    return self;
-  }
 
-  /** Removes `value`; answers whether it was present. */
-  fn remove(value: any): bool {
-    return self._items.remove(value);
-  }
+    /** Adds `value` when absent and returns the set. */
+    fn add(value: any): CopyOnWriteArraySet {
+        self._items.addIfAbsent(value);
+        return self;
+    }
 
-  /** True when `value` is present. */
-  fn contains(value: any): bool {
-    return self._items.contains(value);
-  }
+    /** Adds every element of `values` and returns the set. */
+    fn addAll(values: array): CopyOnWriteArraySet {
+        for value in values {
+            self.add(value);
+        }
+        return self;
+    }
 
-  /** Returns how many distinct elements the set holds. */
-  fn size(): int {
-    return self._items.size();
-  }
+    /** Removes `value`; answers whether it was present. */
+    fn remove(value: any): bool {
+        return self._items.remove(value);
+    }
 
-  /** True when the set holds no elements. */
-  fn isEmpty(): bool {
-    return self._items.isEmpty();
-  }
+    /** True when `value` is present. */
+    fn contains(value: any): bool {
+        return self._items.contains(value);
+    }
 
-  /** Empties the set and returns it. */
-  fn clear(): CopyOnWriteArraySet {
-    self._items.clear();
-    return self;
-  }
+    /** Returns how many distinct elements the set holds. */
+    fn size(): int {
+        return self._items.size();
+    }
 
-  /** Returns a copy of the elements in insertion order. */
-  fn toArray(): array {
-    return self._items.toArray();
-  }
+    /** True when the set holds no elements. */
+    fn isEmpty(): bool {
+        return self._items.isEmpty();
+    }
 
-  /** Alias of `toArray`, named for the copy-on-write contract. */
-  fn snapshot(): array {
-    return self._items.snapshot();
-  }
+    /** Empties the set and returns it. */
+    fn clear(): CopyOnWriteArraySet {
+        self._items.clear();
+        return self;
+    }
 
-  /** Calls `f(element)` for every element of one snapshot. */
-  fn each(f: function): CopyOnWriteArraySet {
-    self._items.each(f);
-    return self;
-  }
+    /** Returns a copy of the elements in insertion order. */
+    fn toArray(): array {
+        return self._items.toArray();
+    }
+
+    /** Alias of `toArray`, named for the copy-on-write contract. */
+    fn snapshot(): array {
+        return self._items.snapshot();
+    }
+
+    /** Calls `f(element)` for every element of one snapshot. */
+    fn each(f: function): CopyOnWriteArraySet {
+        self._items.each(f);
+        return self;
+    }
 }

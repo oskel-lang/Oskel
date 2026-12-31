@@ -43,7 +43,7 @@ import std.internal.sqlite_bindings as sqlite3;
 // reads it without stopping at an embedded NUL. The generated SQLite bindings
 // do not include it because it is not part of SQLite's API.
 extern "C" {
-  fn memcpy(dest: ptr, src: ptr, n: size_t): ptr;
+    fn memcpy(dest: ptr, src: ptr, n: size_t): ptr;
 }
 
 // Re-export the result and column codes a caller needs.
@@ -71,34 +71,34 @@ let _TRANSIENT = intToPtr(-1);
 // Reads the 64-bit pointer a C out-parameter wrote into an 8-byte buffer.
 // Little-endian on every target the AOT backend supports.
 fn _loadPtr(slot: ptr): any {
-  var value = 0;
-  var i = 0;
-  while (i < 8) {
-    value = value | (byteLoad(slot, i) << (8 * i));
-    i = i + 1;
-  }
-  if (value == 0) {
-    return nil;
-  }
-  return intToPtr(value);
+    var value = 0;
+    var i = 0;
+    while (i < 8) {
+        value = value | (byteLoad(slot, i) << (8 * i));
+        i = i + 1;
+    }
+    if (value == 0) {
+        return nil;
+    }
+    return intToPtr(value);
 }
 
 fn _open(path: string, flags: int): any {
-  let slot = buffer(8);
-  let code = sqlite3.sqlite3_open_v2(cstring(path), slot, flags, intToPtr(0));
-  let handle = _loadPtr(slot);
-  if (code != sqlite3.SQLITE_OK) {
-    var message = "out of memory";
-    if (handle != nil) {
-      message = cstr(sqlite3.sqlite3_errmsg(handle));
-      sqlite3.sqlite3_close(handle);
+    let slot = buffer(8);
+    let code = sqlite3.sqlite3_open_v2(cstring(path), slot, flags, intToPtr(0));
+    let handle = _loadPtr(slot);
+    if (code != sqlite3.SQLITE_OK) {
+        var message = "out of memory";
+        if (handle != nil) {
+            message = cstr(sqlite3.sqlite3_errmsg(handle));
+            sqlite3.sqlite3_close(handle);
+        }
+        panic("sqlite: open '" + path + "': " + message);
     }
-    panic("sqlite: open '" + path + "': " + message);
-  }
-  if (handle == nil) {
-    panic("sqlite: open '" + path + "': no database handle");
-  }
-  return handle;
+    if (handle == nil) {
+        panic("sqlite: open '" + path + "': no database handle");
+    }
+    return handle;
 }
 
 /**
@@ -106,174 +106,174 @@ fn _open(path: string, flags: int): any {
  * `Database({path: path, flags: flags})` passes `sqlite3_open_v2` flags.
  */
 class Database {
-  /** The raw `sqlite3 *` handle. */
-  handle: ptr;
-  /** The database path (`:memory:` for an in-memory database). */
-  path: string;
+    /** The raw `sqlite3 *` handle. */
+    handle: ptr;
+    /** The database path (`:memory:` for an in-memory database). */
+    path: string;
 
-  /** Opens the database named in the options map (`path` or `:memory:`). */
-  fn init(options: any) {
-    var path = options;
-    var flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE;
-    if (type(options) == "map") {
-      path = options.path;
-      if (options.flags != nil) {
-        flags = options.flags;
-      }
+    /** Opens the database named in the options map (`path` or `:memory:`). */
+    fn init(options: any) {
+        var path = options;
+        var flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE;
+        if (type(options) == "map") {
+            path = options.path;
+            if (options.flags != nil) {
+                flags = options.flags;
+            }
+        }
+        if (type(path) != "string") {
+            panic("sqlite: Database() expects a path string or {path, flags}");
+        }
+        self.path = path;
+        self.handle = _open(path, flags);
     }
-    if (type(path) != "string") {
-      panic("sqlite: Database() expects a path string or {path, flags}");
+
+    // The last error message, or "database is closed".
+    /** Returns the last error message. */
+    fn error(): string {
+        if (self.handle == nil) {
+            return "database is closed";
+        }
+        return cstr(sqlite3.sqlite3_errmsg(self.handle));
     }
-    self.path = path;
-    self.handle = _open(path, flags);
-  }
 
-  // The last error message, or "database is closed".
-  /** Returns the last error message. */
-  fn error(): string {
-    if (self.handle == nil) {
-      return "database is closed";
+    // Runs one or more statements and returns the number of changed rows. Use
+    // `query` for a SELECT; `exec` discards every row.
+    /** Runs one or more statements and returns the result code. */
+    fn exec(sql: string): int {
+        if (self.handle == nil) {
+            panic("sqlite: exec on a closed database");
+        }
+        let code = sqlite3.sqlite3_exec(self.handle, cstring(sql),
+        intToPtr(0), intToPtr(0), intToPtr(0));
+        if (code != sqlite3.SQLITE_OK) {
+            panic("sqlite: exec: " + self.error());
+        }
+        return self.changes();
     }
-    return cstr(sqlite3.sqlite3_errmsg(self.handle));
-  }
 
-  // Runs one or more statements and returns the number of changed rows. Use
-  // `query` for a SELECT; `exec` discards every row.
-  /** Runs one or more statements and returns the result code. */
-  fn exec(sql: string): int {
-    if (self.handle == nil) {
-      panic("sqlite: exec on a closed database");
+    // Prepares a statement. The caller owns it and must call `finalize`.
+    /** Prepares a statement and returns the native handle. */
+    fn prepare(sql: string): any {
+        return Statement(self, sql);
     }
-    let code = sqlite3.sqlite3_exec(self.handle, cstring(sql),
-    intToPtr(0), intToPtr(0), intToPtr(0));
-    if (code != sqlite3.SQLITE_OK) {
-      panic("sqlite: exec: " + self.error());
+
+    // Runs a statement that produces rows and returns every row as a map.
+    /** Runs a query and returns its rows as maps. */
+    fn query(sql: string, params...): array {
+        let stmt = Statement(self, sql);
+        defer { stmt.finalize(); }
+        stmt.bind(params);
+        let rows = [];
+        while (true) {
+            let code = stmt.step();
+            if (code == sqlite3.SQLITE_ROW) {
+                rows[len(rows)] = stmt.row();
+            } else if (code == sqlite3.SQLITE_DONE) {
+                break;
+            } else {
+                panic("sqlite: query: " + self.error());
+            }
+        }
+        return rows;
     }
-    return self.changes();
-  }
 
-  // Prepares a statement. The caller owns it and must call `finalize`.
-  /** Prepares a statement and returns the native handle. */
-  fn prepare(sql: string): any {
-    return Statement(self, sql);
-  }
-
-  // Runs a statement that produces rows and returns every row as a map.
-  /** Runs a query and returns its rows as maps. */
-  fn query(sql: string, params...): array {
-    let stmt = Statement(self, sql);
-    defer { stmt.finalize(); }
-    stmt.bind(params);
-    let rows = [];
-    while (true) {
-      let code = stmt.step();
-      if (code == sqlite3.SQLITE_ROW) {
-        rows[len(rows)] = stmt.row();
-      } else if (code == sqlite3.SQLITE_DONE) {
-        break;
-      } else {
-        panic("sqlite: query: " + self.error());
-      }
+    // Runs a statement that produces no rows and returns the change summary.
+    /** Runs a statement and returns `{changes, lastInsertRowId}`. */
+    fn run(sql: string, params...): map {
+        let stmt = Statement(self, sql);
+        defer { stmt.finalize(); }
+        stmt.bind(params);
+        let code = stmt.step();
+        if (code != sqlite3.SQLITE_DONE) {
+            panic("sqlite: run: " + self.error());
+        }
+        return {changes: self.changes(), lastInsertRowId: self.lastInsertRowId()};
     }
-    return rows;
-  }
 
-  // Runs a statement that produces no rows and returns the change summary.
-  /** Runs a statement and returns `{changes, lastInsertRowId}`. */
-  fn run(sql: string, params...): map {
-    let stmt = Statement(self, sql);
-    defer { stmt.finalize(); }
-    stmt.bind(params);
-    let code = stmt.step();
-    if (code != sqlite3.SQLITE_DONE) {
-      panic("sqlite: run: " + self.error());
+    // Runs `body` inside BEGIN/COMMIT; a panic rolls back and is re-raised.
+    /** Runs `body` inside a transaction, committing or rolling back. */
+    fn transaction(body: function): any {
+        self.exec("BEGIN");
+        let result = pcall(body);
+        if (result.ok) {
+            self.exec("COMMIT");
+            return result.value;
+        }
+        pcall(() => self.exec("ROLLBACK"));
+        if (result.error == nil) {
+            panic("sqlite: transaction failed");
+        }
+        panic(result.error);
     }
-    return {changes: self.changes(), lastInsertRowId: self.lastInsertRowId()};
-  }
 
-  // Runs `body` inside BEGIN/COMMIT; a panic rolls back and is re-raised.
-  /** Runs `body` inside a transaction, committing or rolling back. */
-  fn transaction(body: function): any {
-    self.exec("BEGIN");
-    let result = pcall(body);
-    if (result.ok) {
-      self.exec("COMMIT");
-      return result.value;
+    // Rows changed by the most recent INSERT/UPDATE/DELETE.
+    /** Returns the rows changed by the last statement. */
+    fn changes(): int {
+        return sqlite3.sqlite3_changes(self.handle);
     }
-    pcall(() => self.exec("ROLLBACK"));
-    if (result.error == nil) {
-      panic("sqlite: transaction failed");
+
+    // Rows changed since the connection opened.
+    /** Returns the rows changed since the connection opened. */
+    fn totalChanges(): int {
+        return sqlite3.sqlite3_total_changes(self.handle);
     }
-    panic(result.error);
-  }
 
-  // Rows changed by the most recent INSERT/UPDATE/DELETE.
-  /** Returns the rows changed by the last statement. */
-  fn changes(): int {
-    return sqlite3.sqlite3_changes(self.handle);
-  }
-
-  // Rows changed since the connection opened.
-  /** Returns the rows changed since the connection opened. */
-  fn totalChanges(): int {
-    return sqlite3.sqlite3_total_changes(self.handle);
-  }
-
-  // The rowid of the most recent successful INSERT.
-  /** Returns the rowid of the last insert. */
-  fn lastInsertRowId(): int {
-    return sqlite3.sqlite3_last_insert_rowid(self.handle);
-  }
-
-  // The SQLite library version, for example "3.45.1".
-  /** Returns the SQLite version text. */
-  fn version(): string {
-    return cstr(sqlite3.sqlite3_libversion());
-  }
-
-  /** Returns the SQLite version number. */
-  fn versionNumber(): int {
-    return sqlite3.sqlite3_libversion_number();
-  }
-
-  /** Sets the busy timeout in milliseconds and returns the previous one. */
-  fn busyTimeout(ms: int): int {
-    return sqlite3.sqlite3_busy_timeout(self.handle, ms);
-  }
-
-  /** True when no transaction is open. */
-  fn autocommit(): bool {
-    return sqlite3.sqlite3_get_autocommit(self.handle) != 0;
-  }
-
-  /** Returns the last extended result code. */
-  fn errcode(): int {
-    return sqlite3.sqlite3_errcode(self.handle);
-  }
-  /** Returns the extended result code of the last failure. */
-
-  fn extendedErrcode(): int {
-    return sqlite3.sqlite3_extended_errcode(self.handle);
-  }
-  /** Enables or disables extended result codes; returns the previous setting. */
-
-  fn extendedResultCodes(on: bool): int {
-    return sqlite3.sqlite3_extended_result_codes(self.handle, on ? 1 : 0);
-  }
-
-  // Closes the connection. Every statement must be finalized first; SQLite
-  // reports BUSY otherwise and the wrapper leaves the handle open.
-  /** Closes the connection, finalising its statements. */
-  fn close(): void {
-    if (self.handle == nil) {
-      return;
+    // The rowid of the most recent successful INSERT.
+    /** Returns the rowid of the last insert. */
+    fn lastInsertRowId(): int {
+        return sqlite3.sqlite3_last_insert_rowid(self.handle);
     }
-    let code = sqlite3.sqlite3_close(self.handle);
-    if (code != sqlite3.SQLITE_OK) {
-      panic("sqlite: close: " + self.error());
+
+    // The SQLite library version, for example "3.45.1".
+    /** Returns the SQLite version text. */
+    fn version(): string {
+        return cstr(sqlite3.sqlite3_libversion());
     }
-    self.handle = nil;
-  }
+
+    /** Returns the SQLite version number. */
+    fn versionNumber(): int {
+        return sqlite3.sqlite3_libversion_number();
+    }
+
+    /** Sets the busy timeout in milliseconds and returns the previous one. */
+    fn busyTimeout(ms: int): int {
+        return sqlite3.sqlite3_busy_timeout(self.handle, ms);
+    }
+
+    /** True when no transaction is open. */
+    fn autocommit(): bool {
+        return sqlite3.sqlite3_get_autocommit(self.handle) != 0;
+    }
+
+    /** Returns the last extended result code. */
+    fn errcode(): int {
+        return sqlite3.sqlite3_errcode(self.handle);
+    }
+    /** Returns the extended result code of the last failure. */
+
+    fn extendedErrcode(): int {
+        return sqlite3.sqlite3_extended_errcode(self.handle);
+    }
+    /** Enables or disables extended result codes; returns the previous setting. */
+
+    fn extendedResultCodes(on: bool): int {
+        return sqlite3.sqlite3_extended_result_codes(self.handle, on ? 1 : 0);
+    }
+
+    // Closes the connection. Every statement must be finalized first; SQLite
+    // reports BUSY otherwise and the wrapper leaves the handle open.
+    /** Closes the connection, finalising its statements. */
+    fn close(): void {
+        if (self.handle == nil) {
+            return;
+        }
+        let code = sqlite3.sqlite3_close(self.handle);
+        if (code != sqlite3.SQLITE_OK) {
+            panic("sqlite: close: " + self.error());
+        }
+        self.handle = nil;
+    }
 }
 
 /**
@@ -281,220 +281,220 @@ class Database {
  * rows need to be processed one at a time or the statement is reused.
  */
 class Statement {
-  /** The connection that prepared the statement. */
-  db;
-  /** The raw `sqlite3_stmt *` handle. */
-  handle: ptr;
-  /** The SQL text. */
-  sql: string;
-  /** Prepares `sql` on `db`. */
+    /** The connection that prepared the statement. */
+    db;
+    /** The raw `sqlite3_stmt *` handle. */
+    handle: ptr;
+    /** The SQL text. */
+    sql: string;
+    /** Prepares `sql` on `db`. */
 
-  fn init(db: Database, sql: string) {
-    if (db.handle == nil) {
-      panic("sqlite: prepare on a closed database");
+    fn init(db: Database, sql: string) {
+        if (db.handle == nil) {
+            panic("sqlite: prepare on a closed database");
+        }
+        self.db = db;
+        self.sql = sql;
+        let slot = buffer(8);
+        let code = sqlite3.sqlite3_prepare_v2(db.handle, cstring(sql), -1, slot, intToPtr(0));
+        if (code != sqlite3.SQLITE_OK) {
+            panic("sqlite: prepare: " + db.error());
+        }
+        self.handle = _loadPtr(slot);
+        if (self.handle == nil) {
+            panic("sqlite: prepare: no statement for '" + sql + "'");
+        }
     }
-    self.db = db;
-    self.sql = sql;
-    let slot = buffer(8);
-    let code = sqlite3.sqlite3_prepare_v2(db.handle, cstring(sql), -1, slot, intToPtr(0));
-    if (code != sqlite3.SQLITE_OK) {
-      panic("sqlite: prepare: " + db.error());
-    }
-    self.handle = _loadPtr(slot);
-    if (self.handle == nil) {
-      panic("sqlite: prepare: no statement for '" + sql + "'");
-    }
-  }
-  /** Finalises the statement. */
+    /** Finalises the statement. */
 
-  fn finalize(): void {
-    if (self.handle != nil) {
-      sqlite3.sqlite3_finalize(self.handle);
-      self.handle = nil;
+    fn finalize(): void {
+        if (self.handle != nil) {
+            sqlite3.sqlite3_finalize(self.handle);
+            self.handle = nil;
+        }
     }
-  }
-  /** Resets the statement so it can run again. */
+    /** Resets the statement so it can run again. */
 
-  fn reset(): int {
-    return sqlite3.sqlite3_reset(self.handle);
-  }
-  /** Clears every bound parameter. */
+    fn reset(): int {
+        return sqlite3.sqlite3_reset(self.handle);
+    }
+    /** Clears every bound parameter. */
 
-  fn clearBindings(): int {
-    return sqlite3.sqlite3_clear_bindings(self.handle);
-  }
-  /** Returns the number of parameters. */
+    fn clearBindings(): int {
+        return sqlite3.sqlite3_clear_bindings(self.handle);
+    }
+    /** Returns the number of parameters. */
 
-  fn parameterCount(): int {
-    return sqlite3.sqlite3_bind_parameter_count(self.handle);
-  }
-  /** Returns the number of result columns. */
+    fn parameterCount(): int {
+        return sqlite3.sqlite3_bind_parameter_count(self.handle);
+    }
+    /** Returns the number of result columns. */
 
-  fn columnCount(): int {
-    return sqlite3.sqlite3_column_count(self.handle);
-  }
+    fn columnCount(): int {
+        return sqlite3.sqlite3_column_count(self.handle);
+    }
 
-  // The declared type of a column, or nil for an expression. SQLite stores it
-  // as the text the table was created with, not as a normalised SQL type.
-  /** Returns the declared type of column `index`, or `nil`. */
-  fn declType(index: int): any {
-    let value = sqlite3.sqlite3_column_decltype(self.handle, index);
-    if (value == nil) {
-      return nil;
+    // The declared type of a column, or nil for an expression. SQLite stores it
+    // as the text the table was created with, not as a normalised SQL type.
+    /** Returns the declared type of column `index`, or `nil`. */
+    fn declType(index: int): any {
+        let value = sqlite3.sqlite3_column_decltype(self.handle, index);
+        if (value == nil) {
+            return nil;
+        }
+        return cstr(value);
     }
-    return cstr(value);
-  }
 
-  // Binds the array positionally: `stmt.bind([1, "a"])` fills `?1`, `?2`.
-  /** Binds `params` positionally. */
-  fn bind(params: array): any {
-    if (type(params) != "array") {
-      panic("sqlite: bind() expects an array of values");
+    // Binds the array positionally: `stmt.bind([1, "a"])` fills `?1`, `?2`.
+    /** Binds `params` positionally. */
+    fn bind(params: array): any {
+        if (type(params) != "array") {
+            panic("sqlite: bind() expects an array of values");
+        }
+        var i = 0;
+        while (i < len(params)) {
+            self._bindOne(i + 1, params[i]);
+            i = i + 1;
+        }
+        return self;
     }
-    var i = 0;
-    while (i < len(params)) {
-      self._bindOne(i + 1, params[i]);
-      i = i + 1;
-    }
-    return self;
-  }
 
-  // Binds one position (1-based) without clearing the others.
-  /** Binds one 1-based position. */
-  fn set(index: int, value: any): any {
-    self._bindOne(index, value);
-    return self;
-  }
+    // Binds one position (1-based) without clearing the others.
+    /** Binds one 1-based position. */
+    fn set(index: int, value: any): any {
+        self._bindOne(index, value);
+        return self;
+    }
 
-  fn _bindOne(index: int, value: any): void {
-    let kind = type(value);
-    var code = sqlite3.SQLITE_OK;
-    if (value == nil) {
-      code = sqlite3.sqlite3_bind_null(self.handle, index);
-    } else if (kind == "bool") {
-      code = sqlite3.sqlite3_bind_int64(self.handle, index, value == true ? 1 : 0);
-    } else if (kind == "int") {
-      code = sqlite3.sqlite3_bind_int64(self.handle, index, value);
-    } else if (kind == "float" || kind == "double") {
-      code = sqlite3.sqlite3_bind_double(self.handle, index, value);
-    } else if (kind == "string") {
-      code = sqlite3.sqlite3_bind_text(self.handle, index, cstring(value), -1, _TRANSIENT);
-    } else if (kind == "cstring") {
-      code = sqlite3.sqlite3_bind_text(self.handle, index, value, -1, _TRANSIENT);
-    } else if (kind == "array") {
-      let blob = buffer(len(value));
-      var j = 0;
-      while (j < len(value)) {
-        byteStore(blob, j, value[j]);
-        j = j + 1;
-      }
-      code = sqlite3.sqlite3_bind_blob(self.handle, index, blob, len(value), _TRANSIENT);
-    } else {
-      panic("sqlite: cannot bind a value of type '" + kind + "'");
+    fn _bindOne(index: int, value: any): void {
+        let kind = type(value);
+        var code = sqlite3.SQLITE_OK;
+        if (value == nil) {
+            code = sqlite3.sqlite3_bind_null(self.handle, index);
+        } else if (kind == "bool") {
+            code = sqlite3.sqlite3_bind_int64(self.handle, index, value == true ? 1 : 0);
+        } else if (kind == "int") {
+            code = sqlite3.sqlite3_bind_int64(self.handle, index, value);
+        } else if (kind == "float" || kind == "double") {
+            code = sqlite3.sqlite3_bind_double(self.handle, index, value);
+        } else if (kind == "string") {
+            code = sqlite3.sqlite3_bind_text(self.handle, index, cstring(value), -1, _TRANSIENT);
+        } else if (kind == "cstring") {
+            code = sqlite3.sqlite3_bind_text(self.handle, index, value, -1, _TRANSIENT);
+        } else if (kind == "array") {
+            let blob = buffer(len(value));
+            var j = 0;
+            while (j < len(value)) {
+                byteStore(blob, j, value[j]);
+                j = j + 1;
+            }
+            code = sqlite3.sqlite3_bind_blob(self.handle, index, blob, len(value), _TRANSIENT);
+        } else {
+            panic("sqlite: cannot bind a value of type '" + kind + "'");
+        }
+        if (code != sqlite3.SQLITE_OK) {
+            panic("sqlite: bind " + str(index) + ": " + self.db.error());
+        }
     }
-    if (code != sqlite3.SQLITE_OK) {
-      panic("sqlite: bind " + str(index) + ": " + self.db.error());
-    }
-  }
 
-  // SQLITE_ROW, SQLITE_DONE or an error code.
-  /** Advances the cursor; returns `SQLITE_ROW`, `SQLITE_DONE` or an error. */
-  fn step(): int {
-    return sqlite3.sqlite3_step(self.handle);
-  }
+    // SQLITE_ROW, SQLITE_DONE or an error code.
+    /** Advances the cursor; returns `SQLITE_ROW`, `SQLITE_DONE` or an error. */
+    fn step(): int {
+        return sqlite3.sqlite3_step(self.handle);
+    }
 
-  // The current row as a map from column name to value.
-  /** Returns the current row as a map. */
-  fn row(): map {
-    let result = {};
-    let count = self.columnCount();
-    var i = 0;
-    while (i < count) {
-      let name = cstr(sqlite3.sqlite3_column_name(self.handle, i));
-      result[name] = self.value(i);
-      i = i + 1;
+    // The current row as a map from column name to value.
+    /** Returns the current row as a map. */
+    fn row(): map {
+        let result = {};
+        let count = self.columnCount();
+        var i = 0;
+        while (i < count) {
+            let name = cstr(sqlite3.sqlite3_column_name(self.handle, i));
+            result[name] = self.value(i);
+            i = i + 1;
+        }
+        return result;
     }
-    return result;
-  }
 
-  // The column names, in select order.
-  /** Returns the column names. */
-  fn columns(): array {
-    let names = [];
-    let count = self.columnCount();
-    var i = 0;
-    while (i < count) {
-      names[len(names)] = cstr(sqlite3.sqlite3_column_name(self.handle, i));
-      i = i + 1;
+    // The column names, in select order.
+    /** Returns the column names. */
+    fn columns(): array {
+        let names = [];
+        let count = self.columnCount();
+        var i = 0;
+        while (i < count) {
+            names[len(names)] = cstr(sqlite3.sqlite3_column_name(self.handle, i));
+            i = i + 1;
+        }
+        return names;
     }
-    return names;
-  }
 
-  // One column of the current row: int, double, string, byte array or nil.
-  /** Returns the value of column `index` in the current row. */
-  fn value(index: int): any {
-    let kind = sqlite3.sqlite3_column_type(self.handle, index);
-    if (kind == sqlite3.SQLITE_INTEGER) {
-      return sqlite3.sqlite3_column_int64(self.handle, index);
+    // One column of the current row: int, double, string, byte array or nil.
+    /** Returns the value of column `index` in the current row. */
+    fn value(index: int): any {
+        let kind = sqlite3.sqlite3_column_type(self.handle, index);
+        if (kind == sqlite3.SQLITE_INTEGER) {
+            return sqlite3.sqlite3_column_int64(self.handle, index);
+        }
+        if (kind == sqlite3.SQLITE_FLOAT) {
+            return sqlite3.sqlite3_column_double(self.handle, index);
+        }
+        if (kind == sqlite3.SQLITE_TEXT) {
+            return self._text(index);
+        }
+        if (kind == sqlite3.SQLITE_BLOB) {
+            return self._blob(index);
+        }
+        return nil;
     }
-    if (kind == sqlite3.SQLITE_FLOAT) {
-      return sqlite3.sqlite3_column_double(self.handle, index);
-    }
-    if (kind == sqlite3.SQLITE_TEXT) {
-      return self._text(index);
-    }
-    if (kind == sqlite3.SQLITE_BLOB) {
-      return self._blob(index);
-    }
-    return nil;
-  }
 
-  // Copies the column's bytes into an owned buffer, or nil for an empty value.
-  fn _bytes(index: int): any {
-    let n = sqlite3.sqlite3_column_bytes(self.handle, index);
-    if (n <= 0) {
-      return nil;
+    // Copies the column's bytes into an owned buffer, or nil for an empty value.
+    fn _bytes(index: int): any {
+        let n = sqlite3.sqlite3_column_bytes(self.handle, index);
+        if (n <= 0) {
+            return nil;
+        }
+        let data = buffer(n);
+        memcpy(data, sqlite3.sqlite3_column_blob(self.handle, index), n);
+        return data;
     }
-    let data = buffer(n);
-    memcpy(data, sqlite3.sqlite3_column_blob(self.handle, index), n);
-    return data;
-  }
 
-  fn _text(index: int): string {
-    let data = self._bytes(index);
-    if (data == nil) {
-      return "";
+    fn _text(index: int): string {
+        let data = self._bytes(index);
+        if (data == nil) {
+            return "";
+        }
+        return cstr(data);
     }
-    return cstr(data);
-  }
 
-  fn _blob(index: int): array {
-    let data = self._bytes(index);
-    if (data == nil) {
-      return [];
+    fn _blob(index: int): array {
+        let data = self._bytes(index);
+        if (data == nil) {
+            return [];
+        }
+        let out = [];
+        var i = 0;
+        while (i < byteLen(data)) {
+            out[len(out)] = byteLoad(data, i);
+            i = i + 1;
+        }
+        return out;
     }
-    let out = [];
-    var i = 0;
-    while (i < byteLen(data)) {
-      out[len(out)] = byteLoad(data, i);
-      i = i + 1;
-    }
-    return out;
-  }
 }
 
 // Convenience constructors and the library version without a connection.
 /** Opens a database, creating it when missing. */
 fn open(path: string): Database {
-  return Database(path);
+    return Database(path);
 }
 /** Opens an existing database read-only. */
 
 fn openReadOnly(path: string): Database {
-  return Database({path: path, flags: sqlite3.SQLITE_OPEN_READONLY});
+    return Database({path: path, flags: sqlite3.SQLITE_OPEN_READONLY});
 }
 /** Returns the SQLite library version. */
 
 fn version(): string {
-  return cstr(sqlite3.sqlite3_libversion());
+    return cstr(sqlite3.sqlite3_libversion());
 }

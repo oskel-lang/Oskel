@@ -3,345 +3,345 @@
 // compiler and ABI as the library it bridges.
 
 extern "C" {
-  fn oskel_Rect_delete(self: ptr): void;
-  fn oskel_Rect_left(self: ptr): float;
-  fn oskel_Rect_top(self: ptr): float;
-  fn oskel_Rect_right(self: ptr): float;
-  fn oskel_Rect_bottom(self: ptr): float;
-  fn oskel_Paint_new(): ptr;
-  fn oskel_Paint_delete(self: ptr): void;
-  fn oskel_Paint_setColor(self: ptr, color: uint32): void;
-  fn oskel_Paint_setAntiAlias(self: ptr, aa: bool): void;
-  fn oskel_Font_new(): ptr;
-  fn oskel_Font_delete(self: ptr): void;
-  fn oskel_Font_setSize(self: ptr, size: float): void;
-  fn oskel_Font_setFamily(self: ptr, family: cstring): bool;
-  fn oskel_Font_setFile(self: ptr, path: cstring): bool;
-  fn oskel_Font_setStyle(self: ptr, family: cstring, file: cstring, weight: int32): bool;
-  fn oskel_Canvas_clear(self: ptr, color: uint32): void;
-  fn oskel_Canvas_save(self: ptr): int32;
-  fn oskel_Canvas_restore(self: ptr): void;
-  fn oskel_Canvas_scale(self: ptr, sx: float, sy: float): void;
-  fn oskel_Canvas_clipRect(self: ptr, rect: ptr): void;
-  fn oskel_Canvas_drawRect(self: ptr, rect: ptr, paint: ptr): void;
-  fn oskel_Canvas_drawCircle(self: ptr, cx: float, cy: float, radius: float, paint: ptr): void;
-  fn oskel_Surface_unref(self: ptr): void;
-  fn oskel_Surface_getCanvas(self: ptr): ptr;
-  fn oskel_Surface_makeImageSnapshot(self: ptr): ptr;
-  fn oskel_Image_unref(self: ptr): void;
-  fn oskel_Image_width(self: ptr): int32;
-  fn oskel_Image_height(self: ptr): int32;
-  fn oskel_imagePixel(img: ptr, x: int32, y: int32): uint32;
-  fn oskel_readPixels(img: ptr, dst: ptr, rowBytes: int32): bool;
-  fn oskel_readPixelsRect(img: ptr, dst: ptr, rowBytes: int32, x: int32, y: int32, w: int32, h: int32): bool;
-  fn oskel_drawText(canvas: ptr, text: cstring, x: float, y: float, font: ptr, paint: ptr): void;
-  fn oskel_measureText(text: cstring, size: float): float;
-  fn oskel_measureTextFamily(text: cstring, size: float, family: cstring, file: cstring): float;
-  fn oskel_measureTextStyled(text: cstring, size: float, weight: int32, family: cstring, file: cstring): float;
-  fn oskel_drawTextStyled(canvas: ptr, text: cstring, x: float, y: float, font: ptr, spacing: float, paint: ptr): void;
-  fn oskel_fillRoundRect(canvas: ptr, x: float, y: float, w: float, h: float, radius: float, corners: int32, paint: ptr): void;
-  fn oskel_fillGradientRect(canvas: ptr, rect: ptr, radius: float, corners: int32, from: uint32, to: uint32, vertical: bool): void;
-  fn oskel_drawShadow(canvas: ptr, rect: ptr, radius: float, corners: int32, blur: float, dy: float, color: uint32): void;
-  fn oskel_clipRoundRect(canvas: ptr, x: float, y: float, w: float, h: float, radius: float, corners: int32): void;
-  fn oskel_drawImage(canvas: ptr, image: ptr, x: float, y: float, w: float, h: float, paint: ptr): void;
-  fn oskel_setStroke(paint: ptr, width: float): void;
-  fn oskel_drawLine(canvas: ptr, x1: float, y1: float, x2: float, y2: float, paint: ptr): void;
-  fn oskel_Rects_make(l: float, t: float, r: float, b: float): ptr;
-  fn oskel_Surfaces_raster(w: int32, h: int32): ptr;
-  fn oskel_Images_load(path: cstring): ptr;
+    fn oskel_Rect_delete(self: ptr): void;
+    fn oskel_Rect_left(self: ptr): float;
+    fn oskel_Rect_top(self: ptr): float;
+    fn oskel_Rect_right(self: ptr): float;
+    fn oskel_Rect_bottom(self: ptr): float;
+    fn oskel_Paint_new(): ptr;
+    fn oskel_Paint_delete(self: ptr): void;
+    fn oskel_Paint_setColor(self: ptr, color: uint32): void;
+    fn oskel_Paint_setAntiAlias(self: ptr, aa: bool): void;
+    fn oskel_Font_new(): ptr;
+    fn oskel_Font_delete(self: ptr): void;
+    fn oskel_Font_setSize(self: ptr, size: float): void;
+    fn oskel_Font_setFamily(self: ptr, family: cstring): bool;
+    fn oskel_Font_setFile(self: ptr, path: cstring): bool;
+    fn oskel_Font_setStyle(self: ptr, family: cstring, file: cstring, weight: int32): bool;
+    fn oskel_Canvas_clear(self: ptr, color: uint32): void;
+    fn oskel_Canvas_save(self: ptr): int32;
+    fn oskel_Canvas_restore(self: ptr): void;
+    fn oskel_Canvas_scale(self: ptr, sx: float, sy: float): void;
+    fn oskel_Canvas_clipRect(self: ptr, rect: ptr): void;
+    fn oskel_Canvas_drawRect(self: ptr, rect: ptr, paint: ptr): void;
+    fn oskel_Canvas_drawCircle(self: ptr, cx: float, cy: float, radius: float, paint: ptr): void;
+    fn oskel_Surface_unref(self: ptr): void;
+    fn oskel_Surface_getCanvas(self: ptr): ptr;
+    fn oskel_Surface_makeImageSnapshot(self: ptr): ptr;
+    fn oskel_Image_unref(self: ptr): void;
+    fn oskel_Image_width(self: ptr): int32;
+    fn oskel_Image_height(self: ptr): int32;
+    fn oskel_imagePixel(img: ptr, x: int32, y: int32): uint32;
+    fn oskel_readPixels(img: ptr, dst: ptr, rowBytes: int32): bool;
+    fn oskel_readPixelsRect(img: ptr, dst: ptr, rowBytes: int32, x: int32, y: int32, w: int32, h: int32): bool;
+    fn oskel_drawText(canvas: ptr, text: cstring, x: float, y: float, font: ptr, paint: ptr): void;
+    fn oskel_measureText(text: cstring, size: float): float;
+    fn oskel_measureTextFamily(text: cstring, size: float, family: cstring, file: cstring): float;
+    fn oskel_measureTextStyled(text: cstring, size: float, weight: int32, family: cstring, file: cstring): float;
+    fn oskel_drawTextStyled(canvas: ptr, text: cstring, x: float, y: float, font: ptr, spacing: float, paint: ptr): void;
+    fn oskel_fillRoundRect(canvas: ptr, x: float, y: float, w: float, h: float, radius: float, corners: int32, paint: ptr): void;
+    fn oskel_fillGradientRect(canvas: ptr, rect: ptr, radius: float, corners: int32, from: uint32, to: uint32, vertical: bool): void;
+    fn oskel_drawShadow(canvas: ptr, rect: ptr, radius: float, corners: int32, blur: float, dy: float, color: uint32): void;
+    fn oskel_clipRoundRect(canvas: ptr, x: float, y: float, w: float, h: float, radius: float, corners: int32): void;
+    fn oskel_drawImage(canvas: ptr, image: ptr, x: float, y: float, w: float, h: float, paint: ptr): void;
+    fn oskel_setStroke(paint: ptr, width: float): void;
+    fn oskel_drawLine(canvas: ptr, x1: float, y1: float, x2: float, y2: float, paint: ptr): void;
+    fn oskel_Rects_make(l: float, t: float, r: float, b: float): ptr;
+    fn oskel_Surfaces_raster(w: int32, h: int32): ptr;
+    fn oskel_Images_load(path: cstring): ptr;
 }
 
 class Rect {
-  handle: ptr;
-  owned: bool;
+    handle: ptr;
+    owned: bool;
 
-  fn init(handle: ptr, owned: bool): void {
-    self.handle = handle;
-    self.owned = owned;
-  }
-
-  fn valid(): bool {
-    return self.handle != nil;
-  }
-
-  fn close(): void {
-    if (self.handle != nil) {
-      if (self.owned) {
-        oskel_Rect_delete(self.handle);
-      }
-      self.handle = nil;
+    fn init(handle: ptr, owned: bool): void {
+        self.handle = handle;
+        self.owned = owned;
     }
-  }
 
-  fn left(): float {
-    return oskel_Rect_left(self.handle);
-  }
+    fn valid(): bool {
+        return self.handle != nil;
+    }
 
-  fn top(): float {
-    return oskel_Rect_top(self.handle);
-  }
+    fn close(): void {
+        if (self.handle != nil) {
+            if (self.owned) {
+                oskel_Rect_delete(self.handle);
+            }
+            self.handle = nil;
+        }
+    }
 
-  fn right(): float {
-    return oskel_Rect_right(self.handle);
-  }
+    fn left(): float {
+        return oskel_Rect_left(self.handle);
+    }
 
-  fn bottom(): float {
-    return oskel_Rect_bottom(self.handle);
-  }
+    fn top(): float {
+        return oskel_Rect_top(self.handle);
+    }
+
+    fn right(): float {
+        return oskel_Rect_right(self.handle);
+    }
+
+    fn bottom(): float {
+        return oskel_Rect_bottom(self.handle);
+    }
 
 }
 
 class Paint {
-  handle: ptr;
-  owned: bool = true;
+    handle: ptr;
+    owned: bool = true;
 
-  fn init(): void {
-    self.handle = oskel_Paint_new();
-  }
-
-  fn valid(): bool {
-    return self.handle != nil;
-  }
-
-  fn close(): void {
-    if (self.handle != nil) {
-      if (self.owned) {
-        oskel_Paint_delete(self.handle);
-      }
-      self.handle = nil;
+    fn init(): void {
+        self.handle = oskel_Paint_new();
     }
-  }
 
-  fn setColor(color: int): void {
-    oskel_Paint_setColor(self.handle, color);
-  }
+    fn valid(): bool {
+        return self.handle != nil;
+    }
 
-  fn setAntiAlias(aa: bool): void {
-    oskel_Paint_setAntiAlias(self.handle, aa);
-  }
+    fn close(): void {
+        if (self.handle != nil) {
+            if (self.owned) {
+                oskel_Paint_delete(self.handle);
+            }
+            self.handle = nil;
+        }
+    }
+
+    fn setColor(color: int): void {
+        oskel_Paint_setColor(self.handle, color);
+    }
+
+    fn setAntiAlias(aa: bool): void {
+        oskel_Paint_setAntiAlias(self.handle, aa);
+    }
 
 }
 
 class Font {
-  handle: ptr;
-  owned: bool = true;
+    handle: ptr;
+    owned: bool = true;
 
-  fn init(): void {
-    self.handle = oskel_Font_new();
-  }
-
-  fn valid(): bool {
-    return self.handle != nil;
-  }
-
-  fn close(): void {
-    if (self.handle != nil) {
-      if (self.owned) {
-        oskel_Font_delete(self.handle);
-      }
-      self.handle = nil;
+    fn init(): void {
+        self.handle = oskel_Font_new();
     }
-  }
 
-  fn setSize(size: float): void {
-    oskel_Font_setSize(self.handle, size);
-  }
+    fn valid(): bool {
+        return self.handle != nil;
+    }
 
-  fn setFamily(family: string): bool {
-    return oskel_Font_setFamily(self.handle, family);
-  }
+    fn close(): void {
+        if (self.handle != nil) {
+            if (self.owned) {
+                oskel_Font_delete(self.handle);
+            }
+            self.handle = nil;
+        }
+    }
 
-  fn setFile(path: string): bool {
-    return oskel_Font_setFile(self.handle, path);
-  }
+    fn setSize(size: float): void {
+        oskel_Font_setSize(self.handle, size);
+    }
 
-  fn setStyle(family: string, file: string, weight: int): bool {
-    return oskel_Font_setStyle(self.handle, family, file, weight);
-  }
+    fn setFamily(family: string): bool {
+        return oskel_Font_setFamily(self.handle, family);
+    }
+
+    fn setFile(path: string): bool {
+        return oskel_Font_setFile(self.handle, path);
+    }
+
+    fn setStyle(family: string, file: string, weight: int): bool {
+        return oskel_Font_setStyle(self.handle, family, file, weight);
+    }
 
 }
 
 class Canvas {
-  handle: ptr;
-  owned: bool;
+    handle: ptr;
+    owned: bool;
 
-  fn init(handle: ptr, owned: bool): void {
-    self.handle = handle;
-    self.owned = owned;
-  }
-
-  fn valid(): bool {
-    return self.handle != nil;
-  }
-
-  fn close(): void {
-    if (self.handle != nil) {
-      self.handle = nil;
+    fn init(handle: ptr, owned: bool): void {
+        self.handle = handle;
+        self.owned = owned;
     }
-  }
 
-  fn clear(color: int): void {
-    oskel_Canvas_clear(self.handle, color);
-  }
+    fn valid(): bool {
+        return self.handle != nil;
+    }
 
-  fn save(): int {
-    return oskel_Canvas_save(self.handle);
-  }
+    fn close(): void {
+        if (self.handle != nil) {
+            self.handle = nil;
+        }
+    }
 
-  fn restore(): void {
-    oskel_Canvas_restore(self.handle);
-  }
+    fn clear(color: int): void {
+        oskel_Canvas_clear(self.handle, color);
+    }
 
-  fn scale(sx: float, sy: float): void {
-    oskel_Canvas_scale(self.handle, sx, sy);
-  }
+    fn save(): int {
+        return oskel_Canvas_save(self.handle);
+    }
 
-  fn clipRect(rect: Rect): void {
-    oskel_Canvas_clipRect(self.handle, rect.handle);
-  }
+    fn restore(): void {
+        oskel_Canvas_restore(self.handle);
+    }
 
-  fn drawRect(rect: Rect, paint: Paint): void {
-    oskel_Canvas_drawRect(self.handle, rect.handle, paint.handle);
-  }
+    fn scale(sx: float, sy: float): void {
+        oskel_Canvas_scale(self.handle, sx, sy);
+    }
 
-  fn drawCircle(cx: float, cy: float, radius: float, paint: Paint): void {
-    oskel_Canvas_drawCircle(self.handle, cx, cy, radius, paint.handle);
-  }
+    fn clipRect(rect: Rect): void {
+        oskel_Canvas_clipRect(self.handle, rect.handle);
+    }
+
+    fn drawRect(rect: Rect, paint: Paint): void {
+        oskel_Canvas_drawRect(self.handle, rect.handle, paint.handle);
+    }
+
+    fn drawCircle(cx: float, cy: float, radius: float, paint: Paint): void {
+        oskel_Canvas_drawCircle(self.handle, cx, cy, radius, paint.handle);
+    }
 
 }
 
 class Surface {
-  handle: ptr;
-  owned: bool;
+    handle: ptr;
+    owned: bool;
 
-  fn init(handle: ptr, owned: bool): void {
-    self.handle = handle;
-    self.owned = owned;
-  }
-
-  fn valid(): bool {
-    return self.handle != nil;
-  }
-
-  fn close(): void {
-    if (self.handle != nil) {
-      if (self.owned) {
-        oskel_Surface_unref(self.handle);
-      }
-      self.handle = nil;
+    fn init(handle: ptr, owned: bool): void {
+        self.handle = handle;
+        self.owned = owned;
     }
-  }
 
-  fn getCanvas(): Canvas {
-    return Canvas(oskel_Surface_getCanvas(self.handle), false);
-  }
+    fn valid(): bool {
+        return self.handle != nil;
+    }
 
-  fn makeImageSnapshot(): Image {
-    return Image(oskel_Surface_makeImageSnapshot(self.handle), true);
-  }
+    fn close(): void {
+        if (self.handle != nil) {
+            if (self.owned) {
+                oskel_Surface_unref(self.handle);
+            }
+            self.handle = nil;
+        }
+    }
+
+    fn getCanvas(): Canvas {
+        return Canvas(oskel_Surface_getCanvas(self.handle), false);
+    }
+
+    fn makeImageSnapshot(): Image {
+        return Image(oskel_Surface_makeImageSnapshot(self.handle), true);
+    }
 
 }
 
 class Image {
-  handle: ptr;
-  owned: bool;
+    handle: ptr;
+    owned: bool;
 
-  fn init(handle: ptr, owned: bool): void {
-    self.handle = handle;
-    self.owned = owned;
-  }
-
-  fn valid(): bool {
-    return self.handle != nil;
-  }
-
-  fn close(): void {
-    if (self.handle != nil) {
-      if (self.owned) {
-        oskel_Image_unref(self.handle);
-      }
-      self.handle = nil;
+    fn init(handle: ptr, owned: bool): void {
+        self.handle = handle;
+        self.owned = owned;
     }
-  }
 
-  fn width(): int {
-    return oskel_Image_width(self.handle);
-  }
+    fn valid(): bool {
+        return self.handle != nil;
+    }
 
-  fn height(): int {
-    return oskel_Image_height(self.handle);
-  }
+    fn close(): void {
+        if (self.handle != nil) {
+            if (self.owned) {
+                oskel_Image_unref(self.handle);
+            }
+            self.handle = nil;
+        }
+    }
+
+    fn width(): int {
+        return oskel_Image_width(self.handle);
+    }
+
+    fn height(): int {
+        return oskel_Image_height(self.handle);
+    }
 
 }
 
 let Rects = {
-  make: (l: float, t: float, r: float, b: float) => Rect(oskel_Rects_make(l, t, r, b), true),
+    make: (l: float, t: float, r: float, b: float) => Rect(oskel_Rects_make(l, t, r, b), true),
 };
 
 let Surfaces = {
-  raster: (w: int, h: int) => Surface(oskel_Surfaces_raster(w, h), true),
+    raster: (w: int, h: int) => Surface(oskel_Surfaces_raster(w, h), true),
 };
 
 let Images = {
-  load: (path: string) => Image(oskel_Images_load(path), true),
+    load: (path: string) => Image(oskel_Images_load(path), true),
 };
 
 fn imagePixel(img: Image, x: int, y: int): int {
-  return oskel_imagePixel(img.handle, x, y);
+    return oskel_imagePixel(img.handle, x, y);
 }
 
 fn readPixels(img: Image, dst: ptr, rowBytes: int): bool {
-  return oskel_readPixels(img.handle, dst, rowBytes);
+    return oskel_readPixels(img.handle, dst, rowBytes);
 }
 
 fn readPixelsRect(img: Image, dst: ptr, rowBytes: int, x: int, y: int, w: int, h: int): bool {
-  return oskel_readPixelsRect(img.handle, dst, rowBytes, x, y, w, h);
+    return oskel_readPixelsRect(img.handle, dst, rowBytes, x, y, w, h);
 }
 
 fn drawText(canvas: Canvas, text: string, x: float, y: float, font: Font, paint: Paint): void {
-  oskel_drawText(canvas.handle, text, x, y, font.handle, paint.handle);
+    oskel_drawText(canvas.handle, text, x, y, font.handle, paint.handle);
 }
 
 fn measureText(text: string, size: float): float {
-  return oskel_measureText(text, size);
+    return oskel_measureText(text, size);
 }
 
 fn measureTextFamily(text: string, size: float, family: string, file: string): float {
-  return oskel_measureTextFamily(text, size, family, file);
+    return oskel_measureTextFamily(text, size, family, file);
 }
 
 fn measureTextStyled(text: string, size: float, weight: int, family: string, file: string): float {
-  return oskel_measureTextStyled(text, size, weight, family, file);
+    return oskel_measureTextStyled(text, size, weight, family, file);
 }
 
 fn drawTextStyled(canvas: Canvas, text: string, x: float, y: float, font: Font, spacing: float, paint: Paint): void {
-  oskel_drawTextStyled(canvas.handle, text, x, y, font.handle, spacing, paint.handle);
+    oskel_drawTextStyled(canvas.handle, text, x, y, font.handle, spacing, paint.handle);
 }
 
 fn fillRoundRect(canvas: Canvas, x: float, y: float, w: float, h: float, radius: float, corners: int, paint: Paint): void {
-  oskel_fillRoundRect(canvas.handle, x, y, w, h, radius, corners, paint.handle);
+    oskel_fillRoundRect(canvas.handle, x, y, w, h, radius, corners, paint.handle);
 }
 
 fn fillGradientRect(canvas: Canvas, rect: Rect, radius: float, corners: int, from: int, to: int, vertical: bool): void {
-  oskel_fillGradientRect(canvas.handle, rect.handle, radius, corners, from, to, vertical);
+    oskel_fillGradientRect(canvas.handle, rect.handle, radius, corners, from, to, vertical);
 }
 
 fn drawShadow(canvas: Canvas, rect: Rect, radius: float, corners: int, blur: float, dy: float, color: int): void {
-  oskel_drawShadow(canvas.handle, rect.handle, radius, corners, blur, dy, color);
+    oskel_drawShadow(canvas.handle, rect.handle, radius, corners, blur, dy, color);
 }
 
 fn clipRoundRect(canvas: Canvas, x: float, y: float, w: float, h: float, radius: float, corners: int): void {
-  oskel_clipRoundRect(canvas.handle, x, y, w, h, radius, corners);
+    oskel_clipRoundRect(canvas.handle, x, y, w, h, radius, corners);
 }
 
 fn drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: Paint): void {
-  oskel_drawImage(canvas.handle, image.handle, x, y, w, h, paint.handle);
+    oskel_drawImage(canvas.handle, image.handle, x, y, w, h, paint.handle);
 }
 
 fn setStroke(paint: Paint, width: float): void {
-  oskel_setStroke(paint.handle, width);
+    oskel_setStroke(paint.handle, width);
 }
 
 fn drawLine(canvas: Canvas, x1: float, y1: float, x2: float, y2: float, paint: Paint): void {
-  oskel_drawLine(canvas.handle, x1, y1, x2, y2, paint.handle);
+    oskel_drawLine(canvas.handle, x1, y1, x2, y2, paint.handle);
 }

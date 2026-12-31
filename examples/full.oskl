@@ -130,7 +130,7 @@ assertEq(copy.age, 100);
 
 let keys = [];
 for k in {b: 1, a: 2} {
-  keys.push(k);
+    keys.push(k);
 }
 assertEq(keys, ["b", "a"]);
 
@@ -154,40 +154,40 @@ assertEq(range(2, 5).toArray(), [2, 3, 4]);
 var sum = 0;
 var i = 1;
 while (i <= 10) {
-  sum += i;
-  i += 1;
+    sum += i;
+    i += 1;
 }
 assertEq(sum, 55);
 
 sum = 0;
 for (var j = 0; j < 10; j += 1) {
-  if (j % 2 == 0) { continue; }
-  if (j > 7) { break; }
-  sum += j;
+    if (j % 2 == 0) { continue; }
+    if (j > 7) { break; }
+    sum += j;
 }
 assertEq(sum, 16);
 
 var collected = [];
 for n in [10, 20, 30] {
-  collected.push(n);
+    collected.push(n);
 }
 assertEq(collected, [10, 20, 30]);
 
 var word = "";
 for c in "abc" {
-  word += c.upper();
+    word += c.upper();
 }
 assertEq(word, "ABC");
 
 var total = 0;
 for v in 1..=5 {
-  total += v;
+    total += v;
 }
 assertEq(total, 15);
 
 var down = [];
 for v in 5..0 {
-  down.push(v);
+    down.push(v);
 }
 assertEq(down, [5, 4, 3, 2, 1]);
 
@@ -195,38 +195,38 @@ assertEq(down, [5, 4, 3, 2, 1]);
 // 8. Functions, closures, recursion
 // ------------------------------------------------------------
 fn add(a: any, b: any): any {
-  return a + b;
+    return a + b;
 }
 assertEq(add(2, 3), 5);
 
 fn sign(n: int): string {
-  if (n < 0) { return "neg"; }
-  if (n == 0) { return "zero"; }
-  return "pos";
+    if (n < 0) { return "neg"; }
+    if (n == 0) { return "zero"; }
+    return "pos";
 }
 assertEq(sign(-5), "neg");
 assertEq(sign(0), "zero");
 assertEq(sign(8), "pos");
 
 fn fact(n: int): int {
-  if (n <= 1) { return 1; }
-  return n * fact(n - 1);
+    if (n <= 1) { return 1; }
+    return n * fact(n - 1);
 }
 assertEq(fact(5), 120);
 
 fn fib(n: int): int {
-  if (n < 2) { return n; }
-  return fib(n - 1) + fib(n - 2);
+    if (n < 2) { return n; }
+    return fib(n - 1) + fib(n - 2);
 }
 assertEq(fib(10), 55);
 
 fn isEven(n: int): bool {
-  if (n == 0) { return true; }
-  return isOdd(n - 1);
+    if (n == 0) { return true; }
+    return isOdd(n - 1);
 }
 fn isOdd(n: int): bool {
-  if (n == 0) { return false; }
-  return isEven(n - 1);
+    if (n == 0) { return false; }
+    return isEven(n - 1);
 }
 assertEq(isEven(10), true);
 assertEq(isOdd(10), false);
@@ -239,11 +239,11 @@ assertEq(triple(4), 12);
 assertEq(join(1, 2), "1-2");
 
 fn makeCounter(): function {
-  var count = 0;
-  return () => {
-    count += 1;
-    return count;
-  };
+    var count = 0;
+    return () => {
+        count += 1;
+        return count;
+    };
 }
 let counter1 = makeCounter();
 assertEq(counter1(), 1);
@@ -253,7 +253,7 @@ assertEq(counter2(), 1);
 assertEq(counter1(), 3);
 
 fn makeAdder(n: int): function {
-  return (x: any) => x + n;
+    return (x: any) => x + n;
 }
 let add5 = makeAdder(5);
 assertEq(add5(1), 6);
@@ -265,7 +265,7 @@ assertEq(power(2, 10), 1024);
 // 9. Higher-order functions
 // ------------------------------------------------------------
 fn apply(f: function, x: any): any {
-  return f(x);
+    return f(x);
 }
 assertEq(apply((x: any) => x * x, 9), 81);
 
@@ -279,13 +279,13 @@ assertEq(numbers.reduce((acc: any, x: any) => acc + x), 10);
 // ------------------------------------------------------------
 let x = 1;
 {
-  let x = 2;
-  assertEq(x, 2);
+    let x = 2;
+    assertEq(x, 2);
 }
 assertEq(x, 1);
 
 fn readsGlobal(): string {
-  return greeting;
+    return greeting;
 }
 assertEq(readsGlobal(), "Hello, Oskel!");
 
@@ -293,19 +293,19 @@ assertEq(readsGlobal(), "Hello, Oskel!");
 // 11. Cycle collector (closures that capture each other)
 // ------------------------------------------------------------
 fn makeCycle(i: int): int {
-  // `b` is declared first so that `a` captures its cell; the assignment below
-  // then closes the `a -> b -> a` cycle. Declaring `a` first would leave `b` an
-  // unassigned global read, which the AOT backend rejects at build time.
-  var b = nil;
-  let a = () => b();
-  b = () => a();
-  return i;
+    // `b` is declared first so that `a` captures its cell; the assignment below
+    // then closes the `a -> b -> a` cycle. Declaring `a` first would leave `b` an
+    // unassigned global read, which the AOT backend rejects at build time.
+    var b = nil;
+    let a = () => b();
+    b = () => a();
+    return i;
 }
 var cycleTotal = 0;
 var n = 0;
 while (n < 1000) {
-  cycleTotal += makeCycle(n);
-  n += 1;
+    cycleTotal += makeCycle(n);
+    n += 1;
 }
 assertEq(cycleTotal, 499500);
 
@@ -350,7 +350,7 @@ assertEq(bool(nil), false);
 let argv = args();
 print("Script args: ${argv.length}");
 for a in argv {
-  print("  ${a}");
+    print("  ${a}");
 }
 
 // ------------------------------------------------------------
@@ -370,9 +370,9 @@ assertEq(elapsed >= 0.0, true);
 // ------------------------------------------------------------
 let path = "full_example_output.txt";
 if (fileExists(path)) {
-  print("File exists: ${path}");
-  let content = readFile(path);
-  print("Content: ${content}");
+    print("File exists: ${path}");
+    let content = readFile(path);
+    print("Content: ${content}");
 }
 writeFile(path, "Hello from Oskel at ${elapsed} seconds");
 assertEq(fileExists(path), true);
@@ -382,8 +382,8 @@ assertEq(readFile(path).startsWith("Hello from Oskel"), true);
 // 16. Error handling (no exceptions; use nil + panic)
 // ------------------------------------------------------------
 fn safeDivide(a: int, b: int): any {
-  if (b == 0) { return nil; }
-  return a / b;
+    if (b == 0) { return nil; }
+    return a / b;
 }
 assertEq(safeDivide(10, 2), 5);
 assertEq(safeDivide(10, 0), nil);

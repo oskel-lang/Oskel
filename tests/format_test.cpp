@@ -45,8 +45,8 @@ void testSimpleLayout() {
       "}\n";
   const std::string expected =
       "fn add(a: int, b: int): int {\n"
-      "  let x = a + b;\n"
-      "  return x;\n"
+      "    let x = a + b;\n"
+      "    return x;\n"
       "}\n";
   assert(format(source) == expected);
 }
@@ -60,9 +60,9 @@ void testIndentationFollowsBraces() {
       "}\n";
   const std::string expected =
       "fn main() {\n"
-      "  if (true) {\n"
-      "    print(\"x\");\n"
-      "  }\n"
+      "    if (true) {\n"
+      "        print(\"x\");\n"
+      "    }\n"
       "}\n";
   assert(format(source) == expected);
 }
@@ -112,7 +112,7 @@ void testCrlfBecomesLf() {
   const std::string source = "fn main(){\r\n  print(1);\r\n}\r\n";
   const std::string formatted = format(source);
   assert(formatted.find('\r') == std::string::npos);
-  assert(formatted == "fn main() {\n  print(1);\n}\n");
+  assert(formatted == "fn main() {\n    print(1);\n}\n");
 }
 
 void testGenericCallStaysTight() {
@@ -185,6 +185,41 @@ void testEmptyAndBlankSources() {
   assert(format("\n\n\n") == "");
 }
 
+void testBlockCommentGutterFollowsIndentation() {
+  // A block comment that starts its own line carries its continuation lines:
+  // they keep their offset from the `/*`, so the `*` gutter lines up under the
+  // new indentation. Without the shift, moving a block from two spaces to four
+  // left the gutter behind (`  /**` over `   * ...`) on every doc block.
+  const std::string source =
+      "fn main() {\n"
+      "  /**\n"
+      "   * One line.\n"
+      "   *\n"
+      "   * A sample stays put:\n"
+      "   *   let x = 1;\n"
+      "   */\n"
+      "  print(1);\n"
+      "}\n";
+  const std::string expected =
+      "fn main() {\n"
+      "    /**\n"
+      "     * One line.\n"
+      "     *\n"
+      "     * A sample stays put:\n"
+      "     *   let x = 1;\n"
+      "     */\n"
+      "    print(1);\n"
+      "}\n";
+  assert(format(source) == expected);
+  assert(format(expected) == expected);
+  assertSameTokens(source, format(source));
+
+  // A trailing block comment shares its first line with code, so there is no
+  // gutter to align against and the author's own layout is kept.
+  const std::string trailing = "print(1); /* one\n  two */\n";
+  assert(format(trailing) == "print(1); /* one\n  two */\n");
+}
+
 void testInvalidSourceThrows() {
   bool threw = false;
   try {
@@ -203,6 +238,7 @@ int main() {
   testIdempotent();
   testTokensArePreserved();
   testCommentsSurvive();
+  testBlockCommentGutterFollowsIndentation();
   testShebangSurvives();
   testCrlfBecomesLf();
   testGenericCallStaysTight();

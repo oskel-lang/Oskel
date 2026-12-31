@@ -44,99 +44,99 @@
 
 // True when `c` is one code point the ASCII range covers.
 fn _isAsciiChar(c: string): bool {
-  return len(c) == 1 && ord(c) < 0x80;
+    return len(c) == 1 && ord(c) < 0x80;
 }
 
 // `0`-`9`.
 /** True when `c` is an ASCII decimal digit. */
 @MustUse
 fn isAsciiDigit(c: string): bool {
-  if (!_isAsciiChar(c)) {
-    return false;
-  }
-  let n = ord(c);
-  return n >= 0x30 && n <= 0x39;
+    if (!_isAsciiChar(c)) {
+        return false;
+    }
+    let n = ord(c);
+    return n >= 0x30 && n <= 0x39;
 }
 
 // `A`-`Z`.
 /** True when `c` is an ASCII uppercase letter. */
 @MustUse
 fn isAsciiUpper(c: string): bool {
-  if (!_isAsciiChar(c)) {
-    return false;
-  }
-  let n = ord(c);
-  return n >= 0x41 && n <= 0x5A;
+    if (!_isAsciiChar(c)) {
+        return false;
+    }
+    let n = ord(c);
+    return n >= 0x41 && n <= 0x5A;
 }
 
 // `a`-`z`.
 /** True when `c` is an ASCII lowercase letter. */
 @MustUse
 fn isAsciiLower(c: string): bool {
-  if (!_isAsciiChar(c)) {
-    return false;
-  }
-  let n = ord(c);
-  return n >= 0x61 && n <= 0x7A;
+    if (!_isAsciiChar(c)) {
+        return false;
+    }
+    let n = ord(c);
+    return n >= 0x61 && n <= 0x7A;
 }
 
 // `A`-`Z` and `a`-`z`.
 /** True when `c` is an ASCII letter, in either case. */
 @MustUse
 fn isAsciiAlpha(c: string): bool {
-  return isAsciiUpper(c) || isAsciiLower(c);
+    return isAsciiUpper(c) || isAsciiLower(c);
 }
 
 // A letter or a decimal digit.
 /** True when `c` is an ASCII letter or digit. */
 @MustUse
 fn isAsciiAlphaNum(c: string): bool {
-  return isAsciiAlpha(c) || isAsciiDigit(c);
+    return isAsciiAlpha(c) || isAsciiDigit(c);
 }
 
 // A decimal digit, `a`-`f` or `A`-`F`.
 /** True when `c` is an ASCII hexadecimal digit. */
 @MustUse
 fn isAsciiHexDigit(c: string): bool {
-  if (!_isAsciiChar(c)) {
-    return false;
-  }
-  let n = ord(c);
-  return (n >= 0x30 && n <= 0x39) || (n >= 0x41 && n <= 0x46) || (n >= 0x61 && n <= 0x66);
+    if (!_isAsciiChar(c)) {
+        return false;
+    }
+    let n = ord(c);
+    return (n >= 0x30 && n <= 0x39) || (n >= 0x41 && n <= 0x46) || (n >= 0x61 && n <= 0x66);
 }
 
 // The C `isspace` set: space, `\t`, `\n`, `\v`, `\f` and `\r`.
 /** True when `c` is an ASCII whitespace character, the C `isspace` set. */
 @MustUse
 fn isAsciiSpace(c: string): bool {
-  if (!_isAsciiChar(c)) {
-    return false;
-  }
-  let n = ord(c);
-  return n == 0x20 || (n >= 0x09 && n <= 0x0D);
+    if (!_isAsciiChar(c)) {
+        return false;
+    }
+    let n = ord(c);
+    return n == 0x20 || (n >= 0x09 && n <= 0x0D);
 }
 
 // The C `isblank` set: space and `\t`.
 /** True when `c` is an ASCII space or tab, the C `isblank` set. */
 @MustUse
 fn isAsciiBlank(c: string): bool {
-  if (!_isAsciiChar(c)) {
-    return false;
-  }
-  let n = ord(c);
-  return n == 0x20 || n == 0x09;
+    if (!_isAsciiChar(c)) {
+        return false;
+    }
+    let n = ord(c);
+    return n == 0x20 || n == 0x09;
 }
 
 // The RFC 9110 `tchar` set: a letter, a digit or one of `!#$%&'*+-.^_`|~`.
 /** True when `c` may appear in an HTTP token (RFC 9110 `tchar`). */
 @MustUse
 fn isTokenChar(c: string): bool {
-  if (isAsciiAlphaNum(c)) {
-    return true;
-  }
-  return c == "!" || c == "#" || c == "$" || c == "%" || c == "&" ||
-  c == "'" || c == "*" || c == "+" || c == "-" || c == "." ||
-  c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
+    if (isAsciiAlphaNum(c)) {
+        return true;
+    }
+    return c == "!" || c == "#" || c == "$" || c == "%" || c == "&" ||
+    c == "'" || c == "*" || c == "+" || c == "-" || c == "." ||
+    c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
 }
 
 // The value of one hexadecimal digit, or -1 when `code` is not one.
@@ -150,16 +150,16 @@ fn isTokenChar(c: string): bool {
 /** Returns the value of hexadecimal digit `code`, an `ord` value, or `-1`. */
 @MustUse
 fn hexValueOf(code: int): int {
-  if (code >= 0x30 && code <= 0x39) {
-    return code - 0x30;
-  }
-  if (code >= 0x41 && code <= 0x46) {
-    return code - 0x41 + 10;
-  }
-  if (code >= 0x61 && code <= 0x66) {
-    return code - 0x61 + 10;
-  }
-  return -1;
+    if (code >= 0x30 && code <= 0x39) {
+        return code - 0x30;
+    }
+    if (code >= 0x41 && code <= 0x46) {
+        return code - 0x41 + 10;
+    }
+    if (code >= 0x61 && code <= 0x66) {
+        return code - 0x61 + 10;
+    }
+    return -1;
 }
 
 // The value of one hexadecimal digit, or -1 when `c` is not one.
@@ -170,8 +170,8 @@ fn hexValueOf(code: int): int {
 /** Returns the value of hexadecimal digit `c`, or `-1` when it is not one. */
 @MustUse
 fn hexValue(c: string): int {
-  if (!_isAsciiChar(c)) {
-    return -1;
-  }
-  return hexValueOf(ord(c));
+    if (!_isAsciiChar(c)) {
+        return -1;
+    }
+    return hexValueOf(ord(c));
 }

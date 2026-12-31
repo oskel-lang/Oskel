@@ -45,7 +45,7 @@ usage or I/O error, `65` the source does not lex, `74` the rewrite failed.
 
 ## What it changes
 
-- Indentation is two spaces per brace level. A `}` is placed at the level of
+- Indentation is four spaces per brace level. A `}` is placed at the level of
   its opening `{`.
 - One space around the unambiguous binary operators (`=`, `+`, `-`, `*`, `/`,
   `%`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `&`, `|`, `^`, `<<`, `>>`, `**`,
@@ -58,16 +58,33 @@ usage or I/O error, `65` the source does not lex, `74` the rewrite failed.
 - CRLF and lone CR become LF, and the file ends with exactly one newline.
 - Comments keep their text. A line comment that shares a line with code keeps
   one space before it; a comment on its own line is indented with the code
-  around it.
+  around it. A block comment that starts its own line takes its continuation
+  lines with it: they keep their offset from the `/*`, so the `*` gutter stays
+  aligned under the new indentation (see below).
 
 ## What it preserves, and why
 
 The formatter is **token based**: it uses the compiler's own lexer
 (`lexWithTrivia`), re-emits every token from its raw source range, and only
 changes the whitespace between tokens. Strings, escapes, `${...}`
-interpolations, numeric spellings and comments therefore survive byte for byte.
-The guarantee is testable and tested: `lex(input)` and `lex(output)` produce
-the same token types, lexemes and string parts.
+interpolations, numeric spellings and the text of a comment therefore survive
+byte for byte. The guarantee is testable and tested: `lex(input)` and
+`lex(output)` produce the same token types, lexemes and string parts.
+
+The one exception is the indentation a block comment carries: a multi-line
+`/* ... */` or `/** ... */` that starts its own line moves with the code, and
+its continuation lines shift by the same amount, so
+
+```oskel
+    /**
+     * The gutter lines up with the opening `/**`.
+     */
+```
+
+stays aligned when the surrounding block moves. Only that leading offset
+moves -- the text after the `*` gutter is never touched, which is what keeps an
+indented code sample inside a doc block byte for byte -- and a trailing block
+comment, one that shares its first line with code, is left exactly as written.
 
 Three spellings are ambiguous without a parser, so the formatter keeps the
 author's spacing instead of guessing:
@@ -92,23 +109,24 @@ parses is worse than one that leaves a comparison unspaced.
 test (`tests/format_test.cpp`) asserts it on the fixtures, and
 `tests/run_fmt_case.cmake` asserts it through the executable.
 
-The whole tree is not reformatted yet. Running `oskel-fmt --check` over
-`std/`, `examples/`, `tests/*.oskl`, `tools/oskelp/src/` and
-`tools/bindgen/src/` is the gate that item 20 #17 of `docs/BACKLOG.md`
-describes; the core landed first so that gate can be added without a second
-formatter.
+The shipped corpus is formatted at the width this page documents, and the
+gate below keeps it that way. The one thing the formatter can never fix on its
+own is a multi-line string literal: its text is a token, so it is re-emitted
+byte for byte and the author owns the indentation inside it.
 
 ## The formatting gate
 
 The corpus a contributor edits stays formatted. CTest `oskel.fmt_corpus` runs
-`oskel-fmt --check std examples tools/oskelp/src tools/bindgen/src` from the
-source root, so it runs in every job of `cmake-multi-platform.yml` -- Linux,
-Windows and macOS -- instead of in one workflow step, and a pull request that
-leaves a file unformatted fails the suite.
+`oskel-fmt --check std examples tools benchmarks` from the source root, so it
+runs in every job of `cmake-multi-platform.yml` -- Linux, Windows and macOS --
+instead of in one workflow step, and a pull request that leaves a file
+unformatted fails the suite. `tools` is the whole directory: every tool written
+in Oskel (`oskelp`, `bindgen`, `oskeldoc`, the LSP and the self-hosted lexer)
+is under it, and `benchmarks` is a corpus of ordinary programs as well.
 
 When it fails, the output names the files; run `oskel fmt -w <file>` (or
-`oskel fmt -w std examples tools/oskelp/src tools/bindgen/src`) and commit the
-result. Do not hand-edit whitespace to satisfy it.
+`oskel fmt -w std examples tools benchmarks`) and commit the result. Do not
+hand-edit whitespace to satisfy it.
 
 `.gitattributes` pins `*.oskl` to `eol=lf`. `--check` compares bytes, and a
 checkout that materialises CRLF would report every file as unformatted -- a
@@ -116,9 +134,10 @@ false failure on the Windows runner that says nothing about the source.
 
 ## Tests
 
-- `tests/format_test.cpp` (CTest `format_test`): exact layout, indentation,
-  idempotence, token preservation, comments, shebang, CRLF, generic calls,
-  ternaries, optional types and the lexer error path.
+- `tests/format_test.cpp` (CTest `format_test`): exact layout, indentation
+  (four spaces per level), idempotence, token preservation, comments (including
+  a block comment's continuation lines moving with the code), shebang, CRLF,
+  generic calls, ternaries, optional types and the lexer error path.
 - `tests/run_fmt_case.cmake` (CTest `oskel.fmt_cli`): `--check` exits `1` on a
   messy file, the same file without `-w` prints the expected text and is left
   byte for byte alone, `-w` rewrites it to `tests/fmt/expected.oskl`,

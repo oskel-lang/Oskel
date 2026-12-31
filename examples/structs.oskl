@@ -1,8 +1,8 @@
 // `struct`: a named, data-only map shape checked at compile time.
 
 struct Point {
-  x: int;
-  y: int;
+    x: int;
+    y: int;
 }
 
 // A struct value is a map at runtime: member access, `in`, `len`, `for-in`
@@ -25,12 +25,12 @@ print(v.x, v.y);
 // A struct name is a valid annotation, and a struct declared later in the file
 // is visible earlier (like a hoisted `fn`).
 fn origin(): Point {
-  return Point { x: 0, y: 0 };
+    return Point { x: 0, y: 0 };
 }
 print(origin());
 
 // Structs compose with collections.
 let path = [Point { x: 0, y: 0 }, Point { x: 1, y: 1 }];
 for point in path {
-  print(point.x, point.y);
+    print(point.x, point.y);
 }

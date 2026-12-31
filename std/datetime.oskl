@@ -24,9 +24,9 @@
 
 /** A calendar date: `year`, `month` and `day`. */
 struct Date {
-  year: int;
-  month: int;
-  day: int;
+    year: int;
+    month: int;
+    day: int;
 }
 
 // A civil day and a wall-clock time, plus the offset from UTC in minutes (0 for
@@ -35,13 +35,13 @@ struct Date {
 // `toSeconds(dt) - offset * 60`.
 /** A calendar date and a time of day: `year`, `month`, `day`, `hour`, `minute`, `second`. */
 struct DateTime {
-  year: int;
-  month: int;
-  day: int;
-  hour: int;
-  minute: int;
-  second: int;
-  offset: int;
+    year: int;
+    month: int;
+    day: int;
+    hour: int;
+    minute: int;
+    second: int;
+    offset: int;
 }
 
 const _SECONDS_PER_DAY = 86400;
@@ -59,107 +59,107 @@ let _WEEKDAY_NAMES = [
 // (divisible by 4, except centuries, except every 400 years).
 /** Returns the number of days in `month` of `year`. */
 fn daysInMonth(year: int, month: int): int {
-  if (month == 2) {
-    return isLeapYear(year) ? 29 : 28;
-  }
-  if (month == 4 || month == 6 || month == 9 || month == 11) {
-    return 30;
-  }
-  return 31;
+    if (month == 2) {
+        return isLeapYear(year) ? 29 : 28;
+    }
+    if (month == 4 || month == 6 || month == 9 || month == 11) {
+        return 30;
+    }
+    return 31;
 }
 
 /** True when `year` is a leap year. */
 fn isLeapYear(year: int): bool {
-  if (year % 4 != 0) {
-    return false;
-  }
-  if (year % 100 != 0) {
-    return true;
-  }
-  return year % 400 == 0;
+    if (year % 4 != 0) {
+        return false;
+    }
+    if (year % 100 != 0) {
+        return true;
+    }
+    return year % 400 == 0;
 }
 
 // `days_from_civil`: the days between 1970-01-01 and `year-month-day`, counted
 // on the proleptic Gregorian calendar. `floorDiv` is used instead of `/`, which
 // truncates toward zero, so the result is correct for years before 1970 too.
 fn _daysFromCivil(year: int, month: int, day: int): int {
-  var y = year;
-  if (month <= 2) {
-    y = y - 1;
-  }
-  let era = _floorDiv(y, 400);
-  let yoe = y - era * 400; // [0, 399]
-  let mp = (month + 9) % 12; // March = 0
-  let doy = (153 * mp + 2) / 5 + day - 1; // [0, 365]
-  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
-  return era * 146097 + doe - 719468;
+    var y = year;
+    if (month <= 2) {
+        y = y - 1;
+    }
+    let era = _floorDiv(y, 400);
+    let yoe = y - era * 400; // [0, 399]
+    let mp = (month + 9) % 12; // March = 0
+    let doy = (153 * mp + 2) / 5 + day - 1; // [0, 365]
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    return era * 146097 + doe - 719468;
 }
 
 // The inverse: the civil date for a day count. `civil_from_days` in the same
 // algorithm, so `fromDays(toDays(d)) == d` for every representable day.
 fn _civilFromDays(days: int): Date {
-  let z = days + 719468;
-  let era = _floorDiv(z, 146097);
-  let doe = z - era * 146097; // [0, 146096]
-  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
-  let y = yoe + era * 400;
-  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-  let mp = (5 * doy + 2) / 153; // [0, 11]
-  let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-  let m = mp < 10 ? mp + 3 : mp - 9; // [1, 12]
-  return Date { year: m <= 2 ? y + 1 : y, month: m, day: d };
+    let z = days + 719468;
+    let era = _floorDiv(z, 146097);
+    let doe = z - era * 146097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = mp < 10 ? mp + 3 : mp - 9; // [1, 12]
+    return Date { year: m <= 2 ? y + 1 : y, month: m, day: d };
 }
 
 // Floor division and modulo, which the language's `/` and `%` do not provide
 // for negative operands (they truncate toward zero). The calendar arithmetic
 // needs the floor forms, or a date before 1970 lands one day off.
 fn _floorDiv(a: int, b: int): int {
-  var q = a / b;
-  if ((a % b != 0) && ((a < 0) != (b < 0))) {
-    q = q - 1;
-  }
-  return q;
+    var q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0))) {
+        q = q - 1;
+    }
+    return q;
 }
 
 fn _floorMod(a: int, b: int): int {
-  return a - _floorDiv(a, b) * b;
+    return a - _floorDiv(a, b) * b;
 }
 
 fn _pad2(n: int): string {
-  return n < 10 ? "0" + str(n) : str(n);
+    return n < 10 ? "0" + str(n) : str(n);
 }
 
 fn _padYear(year: int): string {
-  var text = str(year);
-  while (len(text) < 4) {
-    text = "0" + text;
-  }
-  return text;
+    var text = str(year);
+    while (len(text) < 4) {
+        text = "0" + text;
+    }
+    return text;
 }
 
 // --- validation ------------------------------------------------------------
 
 fn _checkDate(year: int, month: int, day: int): void {
-  if (month < 1 || month > 12) {
-    panic("month " + str(month) + " is out of range (1-12)");
-  }
-  let last = daysInMonth(year, month);
-  if (day < 1 || day > last) {
-    panic("day " + str(day) + " is out of range (1-" + str(last) + ") for " +
-    _padYear(year) + "-" + _pad2(month));
-  }
+    if (month < 1 || month > 12) {
+        panic("month " + str(month) + " is out of range (1-12)");
+    }
+    let last = daysInMonth(year, month);
+    if (day < 1 || day > last) {
+        panic("day " + str(day) + " is out of range (1-" + str(last) + ") for " +
+        _padYear(year) + "-" + _pad2(month));
+    }
 }
 
 fn _checkTime(hour: int, minute: int, second: int): void {
-  if (hour < 0 || hour > 23) {
-    panic("hour " + str(hour) + " is out of range (0-23)");
-  }
-  if (minute < 0 || minute > 59) {
-    panic("minute " + str(minute) + " is out of range (0-59)");
-  }
-  if (second < 0 || second > 59) {
-    panic("second " + str(second) + " is out of range (0-59)");
-  }
+    if (hour < 0 || hour > 23) {
+        panic("hour " + str(hour) + " is out of range (0-23)");
+    }
+    if (minute < 0 || minute > 59) {
+        panic("minute " + str(minute) + " is out of range (0-59)");
+    }
+    if (second < 0 || second > 59) {
+        panic("second " + str(second) + " is out of range (0-59)");
+    }
 }
 
 // --- constructors ----------------------------------------------------------
@@ -167,27 +167,27 @@ fn _checkTime(hour: int, minute: int, second: int): void {
 /** Builds a `Date`; out-of-range fields raise. */
 @MustUse
 fn date(year: int, month: int, day: int): Date {
-  _checkDate(year, month, day);
-  return Date { year: year, month: month, day: day };
+    _checkDate(year, month, day);
+    return Date { year: year, month: month, day: day };
 }
 
 /** Builds a `DateTime`; the time components follow the date. */
 @MustUse
 fn datetime(year: int, month: int, day: int, rest: int...): DateTime {
-  var hour = 0;
-  var minute = 0;
-  var second = 0;
-  var offset = 0;
-  if (len(rest) >= 1) { hour = rest[0]; }
-  if (len(rest) >= 2) { minute = rest[1]; }
-  if (len(rest) >= 3) { second = rest[2]; }
-  if (len(rest) >= 4) { offset = rest[3]; }
-  _checkDate(year, month, day);
-  _checkTime(hour, minute, second);
-  return DateTime {
-    year: year, month: month, day: day,
-    hour: hour, minute: minute, second: second, offset: offset,
-  };
+    var hour = 0;
+    var minute = 0;
+    var second = 0;
+    var offset = 0;
+    if (len(rest) >= 1) { hour = rest[0]; }
+    if (len(rest) >= 2) { minute = rest[1]; }
+    if (len(rest) >= 3) { second = rest[2]; }
+    if (len(rest) >= 4) { offset = rest[3]; }
+    _checkDate(year, month, day);
+    _checkTime(hour, minute, second);
+    return DateTime {
+        year: year, month: month, day: day,
+        hour: hour, minute: minute, second: second, offset: offset,
+    };
 }
 
 // --- conversion between dates and day counts ------------------------------
@@ -195,13 +195,13 @@ fn datetime(year: int, month: int, day: int, rest: int...): DateTime {
 /** Returns the day number since 1970-01-01. */
 @MustUse
 fn toDays(d: any): int {
-  return _daysFromCivil(d.year, d.month, d.day);
+    return _daysFromCivil(d.year, d.month, d.day);
 }
 
 /** Builds a `Date` from a day number since 1970-01-01. */
 @MustUse
 fn fromDays(days: int): Date {
-  return _civilFromDays(days);
+    return _civilFromDays(days);
 }
 
 // --- seconds since the Unix epoch -----------------------------------------
@@ -211,8 +211,8 @@ fn fromDays(days: int): Date {
 /** Returns the seconds since 1970-01-01 00:00:00. */
 @MustUse
 fn toSeconds(dt: any): int {
-  return toDays(dt) * _SECONDS_PER_DAY + dt.hour * _SECONDS_PER_HOUR +
-  dt.minute * _SECONDS_PER_MINUTE + dt.second;
+    return toDays(dt) * _SECONDS_PER_DAY + dt.hour * _SECONDS_PER_HOUR +
+    dt.minute * _SECONDS_PER_MINUTE + dt.second;
 }
 
 // The seconds since the epoch for the *instant* `dt` names, applying its UTC
@@ -220,7 +220,7 @@ fn toSeconds(dt: any): int {
 /** Returns the Unix epoch seconds of a date or date-time. */
 @MustUse
 fn toEpoch(dt: any): int {
-  return toSeconds(dt) - dt.offset * _SECONDS_PER_MINUTE;
+    return toSeconds(dt) - dt.offset * _SECONDS_PER_MINUTE;
 }
 
 // A `DateTime` at `offset` minutes from UTC for `seconds` since the epoch. The
@@ -229,20 +229,20 @@ fn toEpoch(dt: any): int {
 /** Builds a `DateTime` from Unix epoch seconds (an optional offset follows). */
 @MustUse
 fn fromEpoch(seconds: int, rest: int...): DateTime {
-  var offset = 0;
-  if (len(rest) >= 1) { offset = rest[0]; }
-  let local = seconds + offset * _SECONDS_PER_MINUTE;
-  let days = _floorDiv(local, _SECONDS_PER_DAY);
-  var rem = _floorMod(local, _SECONDS_PER_DAY);
-  let date = _civilFromDays(days);
-  let hour = rem / _SECONDS_PER_HOUR;
-  rem = rem % _SECONDS_PER_HOUR;
-  let minute = rem / _SECONDS_PER_MINUTE;
-  let second = rem % _SECONDS_PER_MINUTE;
-  return DateTime {
-    year: date.year, month: date.month, day: date.day,
-    hour: hour, minute: minute, second: second, offset: offset,
-  };
+    var offset = 0;
+    if (len(rest) >= 1) { offset = rest[0]; }
+    let local = seconds + offset * _SECONDS_PER_MINUTE;
+    let days = _floorDiv(local, _SECONDS_PER_DAY);
+    var rem = _floorMod(local, _SECONDS_PER_DAY);
+    let date = _civilFromDays(days);
+    let hour = rem / _SECONDS_PER_HOUR;
+    rem = rem % _SECONDS_PER_HOUR;
+    let minute = rem / _SECONDS_PER_MINUTE;
+    let second = rem % _SECONDS_PER_MINUTE;
+    return DateTime {
+        year: date.year, month: date.month, day: date.day,
+        hour: hour, minute: minute, second: second, offset: offset,
+    };
 }
 
 // --- the clock -------------------------------------------------------------
@@ -251,19 +251,19 @@ fn fromEpoch(seconds: int, rest: int...): DateTime {
 /** Returns the current local date and time (an optional offset follows). */
 @MustUse
 fn now(rest: int...): DateTime {
-  var offset = 0;
-  if (len(rest) >= 1) { offset = rest[0]; }
-  return fromEpoch(time(), offset);
+    var offset = 0;
+    if (len(rest) >= 1) { offset = rest[0]; }
+    return fromEpoch(time(), offset);
 }
 
 // The current civil day at `offset` minutes from UTC (0 by default).
 /** Returns the current local date. */
 @MustUse
 fn today(rest: int...): Date {
-  var offset = 0;
-  if (len(rest) >= 1) { offset = rest[0]; }
-  let dt = fromEpoch(time(), offset);
-  return Date { year: dt.year, month: dt.month, day: dt.day };
+    var offset = 0;
+    if (len(rest) >= 1) { offset = rest[0]; }
+    let dt = fromEpoch(time(), offset);
+    return Date { year: dt.year, month: dt.month, day: dt.day };
 }
 
 // --- zone conversion -------------------------------------------------------
@@ -273,13 +273,13 @@ fn today(rest: int...): Date {
 /** Returns `dt` in the fixed UTC offset `offset`, in minutes. */
 @MustUse
 fn toOffset(dt: any, offset: int): DateTime {
-  return fromEpoch(toEpoch(dt), offset);
+    return fromEpoch(toEpoch(dt), offset);
 }
 
 /** Returns `dt` in UTC. */
 @MustUse
 fn toUtc(dt: any): DateTime {
-  return toOffset(dt, 0);
+    return toOffset(dt, 0);
 }
 
 // --- arithmetic ------------------------------------------------------------
@@ -290,60 +290,60 @@ fn toUtc(dt: any): DateTime {
 /** Returns `d` shifted by `count` days. */
 @MustUse
 fn addDays(d: any, count: int): any {
-  let shifted = _civilFromDays(toDays(d) + count);
-  if (d.hour == nil) {
-    return shifted;
-  }
-  return _withDate(d, shifted);
+    let shifted = _civilFromDays(toDays(d) + count);
+    if (d.hour == nil) {
+        return shifted;
+    }
+    return _withDate(d, shifted);
 }
 
 fn _withDate(dt: any, date: Date): DateTime {
-  return DateTime {
-    year: date.year, month: date.month, day: date.day,
-    hour: dt.hour, minute: dt.minute, second: dt.second, offset: dt.offset,
-  };
+    return DateTime {
+        year: date.year, month: date.month, day: date.day,
+        hour: dt.hour, minute: dt.minute, second: dt.second, offset: dt.offset,
+    };
 }
 
 /** Returns `d` shifted by `count` months, clamping the day to the target month. */
 @MustUse
 fn addMonths(d: any, count: int): any {
-  let total = d.year * 12 + (d.month - 1) + count;
-  let year = _floorDiv(total, 12);
-  let month = _floorMod(total, 12) + 1;
-  var day = d.day;
-  let last = daysInMonth(year, month);
-  if (day > last) {
-    day = last;
-  }
-  let moved = Date { year: year, month: month, day: day };
-  if (d.hour == nil) {
-    return moved;
-  }
-  return _withDate(d, moved);
+    let total = d.year * 12 + (d.month - 1) + count;
+    let year = _floorDiv(total, 12);
+    let month = _floorMod(total, 12) + 1;
+    var day = d.day;
+    let last = daysInMonth(year, month);
+    if (day > last) {
+        day = last;
+    }
+    let moved = Date { year: year, month: month, day: day };
+    if (d.hour == nil) {
+        return moved;
+    }
+    return _withDate(d, moved);
 }
 
 /** Returns `d` shifted by `count` years, clamping the day to the target month. */
 @MustUse
 fn addYears(d: any, count: int): any {
-  return addMonths(d, count * 12);
+    return addMonths(d, count * 12);
 }
 
 /** Returns `dt` shifted by `count` seconds. */
 @MustUse
 fn addSeconds(dt: any, count: int): DateTime {
-  return fromEpoch(toEpoch(dt) + count, dt.offset);
+    return fromEpoch(toEpoch(dt) + count, dt.offset);
 }
 
 /** Returns `dt` shifted by `count` minutes. */
 @MustUse
 fn addMinutes(dt: any, count: int): DateTime {
-  return addSeconds(dt, count * _SECONDS_PER_MINUTE);
+    return addSeconds(dt, count * _SECONDS_PER_MINUTE);
 }
 
 /** Returns `dt` shifted by `count` hours. */
 @MustUse
 fn addHours(dt: any, count: int): DateTime {
-  return addSeconds(dt, count * _SECONDS_PER_HOUR);
+    return addSeconds(dt, count * _SECONDS_PER_HOUR);
 }
 
 // --- differences -----------------------------------------------------------
@@ -353,13 +353,13 @@ fn addHours(dt: any, count: int): DateTime {
 /** Returns the signed number of days from `a` to `b`. */
 @MustUse
 fn daysBetween(a: any, b: any): int {
-  return toDays(b) - toDays(a);
+    return toDays(b) - toDays(a);
 }
 
 /** Returns the signed number of seconds from `a` to `b`. */
 @MustUse
 fn secondsBetween(a: any, b: any): int {
-  return toEpoch(b) - toEpoch(a);
+    return toEpoch(b) - toEpoch(a);
 }
 
 // Compares two values of the same kind (`Date` by day, `DateTime` by instant):
@@ -367,33 +367,33 @@ fn secondsBetween(a: any, b: any): int {
 /** Returns `-1`, `0` or `1` by instant order. */
 @MustUse
 fn compare(a: any, b: any): int {
-  let x = a.hour == nil ? toDays(a) : toEpoch(a);
-  let y = b.hour == nil ? toDays(b) : toEpoch(b);
-  if (x < y) {
-    return -1;
-  }
-  if (x > y) {
-    return 1;
-  }
-  return 0;
+    let x = a.hour == nil ? toDays(a) : toEpoch(a);
+    let y = b.hour == nil ? toDays(b) : toEpoch(b);
+    if (x < y) {
+        return -1;
+    }
+    if (x > y) {
+        return 1;
+    }
+    return 0;
 }
 
 /** True when `a` is before `b`. */
 @MustUse
 fn isBefore(a: any, b: any): bool {
-  return compare(a, b) < 0;
+    return compare(a, b) < 0;
 }
 
 /** True when `a` is after `b`. */
 @MustUse
 fn isAfter(a: any, b: any): bool {
-  return compare(a, b) > 0;
+    return compare(a, b) > 0;
 }
 
 /** True when both instants fall on the same civil day. */
 @MustUse
 fn isSameDay(a: any, b: any): bool {
-  return toDays(a) == toDays(b);
+    return toDays(a) == toDays(b);
 }
 
 // --- components ------------------------------------------------------------
@@ -401,98 +401,98 @@ fn isSameDay(a: any, b: any): bool {
 // 1 (Monday) through 7 (Sunday). 1970-01-01 was a Thursday.
 /** Returns the ISO weekday of `d` (1 is Monday, 7 is Sunday). */
 fn weekday(d: any): int {
-  return _floorMod(toDays(d) + 3, 7) + 1;
+    return _floorMod(toDays(d) + 3, 7) + 1;
 }
 
 /** Returns the English name of the weekday of `d`. */
 fn weekdayName(d: any): string {
-  return _WEEKDAY_NAMES[weekday(d) - 1];
+    return _WEEKDAY_NAMES[weekday(d) - 1];
 }
 
 /** Returns the English name of the month of `d`. */
 fn monthName(d: any): string {
-  return _MONTH_NAMES[d.month - 1];
+    return _MONTH_NAMES[d.month - 1];
 }
 
 // The day of the year, 1 through 366.
 /** Returns `dt` at midnight at the same offset. */
 @MustUse
 fn startOfDay(dt: any): DateTime {
-  return datetime(dt.year, dt.month, dt.day, 0, 0, 0, dt.offset);
+    return datetime(dt.year, dt.month, dt.day, 0, 0, 0, dt.offset);
 }
 
 /** Returns `dt` at 23:59:59 on the same day, at the same offset. */
 @MustUse
 fn endOfDay(dt: any): DateTime {
-  return datetime(dt.year, dt.month, dt.day, 23, 59, 59, dt.offset);
+    return datetime(dt.year, dt.month, dt.day, 23, 59, 59, dt.offset);
 }
 
 /** Returns the first day of the month, keeping the time for a `DateTime`. */
 @MustUse
 fn startOfMonth(d: any): any {
-  let first = Date { year: d.year, month: d.month, day: 1 };
-  if (d.hour == nil) {
-    return first;
-  }
-  return _withDate(d, first);
+    let first = Date { year: d.year, month: d.month, day: 1 };
+    if (d.hour == nil) {
+        return first;
+    }
+    return _withDate(d, first);
 }
 
 /** Returns the last day of the month, keeping the time for a `DateTime`. */
 @MustUse
 fn endOfMonth(d: any): any {
-  let last = Date { year: d.year, month: d.month, day: daysInMonth(d.year, d.month) };
-  if (d.hour == nil) {
-    return last;
-  }
-  return _withDate(d, last);
+    let last = Date { year: d.year, month: d.month, day: daysInMonth(d.year, d.month) };
+    if (d.hour == nil) {
+        return last;
+    }
+    return _withDate(d, last);
 }
 
 /** Returns the 1-based day of the year of `d`. */
 fn dayOfYear(d: any): int {
-  return toDays(d) - _daysFromCivil(d.year, 1, 1) + 1;
+    return toDays(d) - _daysFromCivil(d.year, 1, 1) + 1;
 }
 
 // The ISO-8601 week number, 1 through 53. A week belongs to the year that holds
 // its Thursday, so the week of a late-December day may be 1 of the next year.
 /** Returns the ISO-8601 week number of `d`. */
 fn isoWeek(d: any): int {
-  let wd = weekday(d);
-  let thursday = toDays(d) + (4 - wd);
-  let year = _civilFromDays(thursday).year;
-  let jan1 = _daysFromCivil(year, 1, 1);
-  return (thursday - jan1) / 7 + 1;
+    let wd = weekday(d);
+    let thursday = toDays(d) + (4 - wd);
+    let year = _civilFromDays(thursday).year;
+    let jan1 = _daysFromCivil(year, 1, 1);
+    return (thursday - jan1) / 7 + 1;
 }
 
 // The ISO-8601 week-numbering year, which differs from `d.year` around New
 // Year.
 /** Returns the ISO-8601 week-numbering year of `d`. */
 fn isoWeekYear(d: any): int {
-  let wd = weekday(d);
-  let thursday = toDays(d) + (4 - wd);
-  return _civilFromDays(thursday).year;
+    let wd = weekday(d);
+    let thursday = toDays(d) + (4 - wd);
+    return _civilFromDays(thursday).year;
 }
 
 // --- formatting ------------------------------------------------------------
 
 fn _formatDate(d: any): string {
-  return _padYear(d.year) + "-" + _pad2(d.month) + "-" + _pad2(d.day);
+    return _padYear(d.year) + "-" + _pad2(d.month) + "-" + _pad2(d.day);
 }
 
 fn _formatOffset(offset: int): string {
-  if (offset == 0) {
-    return "Z";
-  }
-  let sign = offset < 0 ? "-" : "+";
-  let magnitude = offset < 0 ? -offset : offset;
-  return sign + _pad2(magnitude / 60) + ":" + _pad2(magnitude % 60);
+    if (offset == 0) {
+        return "Z";
+    }
+    let sign = offset < 0 ? "-" : "+";
+    let magnitude = offset < 0 ? -offset : offset;
+    return sign + _pad2(magnitude / 60) + ":" + _pad2(magnitude % 60);
 }
 
 fn _formatTime(dt: any, withOffset: bool): string {
-  var text = _pad2(dt.hour) + ":" + _pad2(dt.minute) + ":" + _pad2(dt.second);
-  if (withOffset) {
-    text = text + _formatOffset(dt.offset);
-  }
-  return text;
+    var text = _pad2(dt.hour) + ":" + _pad2(dt.minute) + ":" + _pad2(dt.second);
+    if (withOffset) {
+        text = text + _formatOffset(dt.offset);
+    }
+    return text;
 }
 
 // ISO-8601. A `Date` is `YYYY-MM-DD`; a `DateTime` is
@@ -500,17 +500,17 @@ fn _formatTime(dt: any, withOffset: bool): string {
 /** Returns the ISO-8601 text of a date or date-time. */
 @MustUse
 fn iso(value: any): string {
-  if (value.hour == nil) {
-    return _formatDate(value);
-  }
-  return _formatDate(value) + "T" + _formatTime(value, true);
+    if (value.hour == nil) {
+        return _formatDate(value);
+    }
+    return _formatDate(value) + "T" + _formatTime(value, true);
 }
 
 // `iso` without the offset suffix, for the wall clock alone.
 /** Returns the ISO-8601 text of `dt` without a zone suffix. */
 @MustUse
 fn isoLocal(dt: any): string {
-  return _formatDate(dt) + "T" + _formatTime(dt, false);
+    return _formatDate(dt) + "T" + _formatTime(dt, false);
 }
 
 // A `strftime`-like template. The directives are `%Y` (4-digit year), `%m`,
@@ -520,185 +520,185 @@ fn isoLocal(dt: any): string {
 /** Formats `value` with the `pattern` tokens (`yyyy`, `MM`, `dd`, `HH`, `mm`, `ss`). */
 @MustUse
 fn format(value: any, pattern: string): string {
-  var out = "";
-  var i = 0;
-  while (i < len(pattern)) {
-    let c = pattern[i];
-    if (c != "%" || i + 1 >= len(pattern)) {
-      out = out + c;
-      i = i + 1;
-    } else {
-      let code = pattern[i + 1];
-      if (code == "Y") {
-        out = out + _padYear(value.year);
-      } else if (code == "m") {
-        out = out + _pad2(value.month);
-      } else if (code == "d") {
-        out = out + _pad2(value.day);
-      } else if (code == "H") {
-        out = out + _pad2(value.hour);
-      } else if (code == "M") {
-        out = out + _pad2(value.minute);
-      } else if (code == "S") {
-        out = out + _pad2(value.second);
-      } else if (code == "j") {
-        var day = _pad2(dayOfYear(value));
-        while (len(day) < 3) {
-          day = "0" + day;
+    var out = "";
+    var i = 0;
+    while (i < len(pattern)) {
+        let c = pattern[i];
+        if (c != "%" || i + 1 >= len(pattern)) {
+            out = out + c;
+            i = i + 1;
+        } else {
+            let code = pattern[i + 1];
+            if (code == "Y") {
+                out = out + _padYear(value.year);
+            } else if (code == "m") {
+                out = out + _pad2(value.month);
+            } else if (code == "d") {
+                out = out + _pad2(value.day);
+            } else if (code == "H") {
+                out = out + _pad2(value.hour);
+            } else if (code == "M") {
+                out = out + _pad2(value.minute);
+            } else if (code == "S") {
+                out = out + _pad2(value.second);
+            } else if (code == "j") {
+                var day = _pad2(dayOfYear(value));
+                while (len(day) < 3) {
+                    day = "0" + day;
+                }
+                out = out + day;
+            } else if (code == "a") {
+                out = out + weekdayName(value)[0: 3];
+            } else if (code == "A") {
+                out = out + weekdayName(value);
+            } else if (code == "b") {
+                out = out + monthName(value)[0: 3];
+            } else if (code == "B") {
+                out = out + monthName(value);
+            } else if (code == "z") {
+                out = out + _formatOffset(value.offset);
+            } else if (code == "%") {
+                out = out + "%";
+            } else {
+                out = out + "%" + code;
+            }
+            i = i + 2;
         }
-        out = out + day;
-      } else if (code == "a") {
-        out = out + weekdayName(value)[0: 3];
-      } else if (code == "A") {
-        out = out + weekdayName(value);
-      } else if (code == "b") {
-        out = out + monthName(value)[0: 3];
-      } else if (code == "B") {
-        out = out + monthName(value);
-      } else if (code == "z") {
-        out = out + _formatOffset(value.offset);
-      } else if (code == "%") {
-        out = out + "%";
-      } else {
-        out = out + "%" + code;
-      }
-      i = i + 2;
     }
-  }
-  return out;
+    return out;
 }
 
 // --- parsing ---------------------------------------------------------------
 
 // The digit value of `c`, or -1 when it is not a decimal digit.
 fn _digitValue(c: string): int {
-  let n = ord(c);
-  if (n >= 48 && n <= 57) {
-    return n - 48;
-  }
-  return -1;
+    let n = ord(c);
+    if (n >= 48 && n <= 57) {
+        return n - 48;
+    }
+    return -1;
 }
 
 // Records the first error the scanner meets, so the caller can keep going
 // without indexing past the end. Returns -1 so a digit reader can `return` it.
 fn _parseFail(state: map, message: string): int {
-  if (state.error == nil) {
-    state.error = message + " (at position " + str(state.pos) + ")";
-  }
-  return -1;
+    if (state.error == nil) {
+        state.error = message + " (at position " + str(state.pos) + ")";
+    }
+    return -1;
 }
 
 // Reads exactly `count` digits from `state.pos`, advancing past them. Records an
 // error and returns -1 when the run is not all digits or the input ends first.
 fn _readInt(state: map, count: int): int {
-  var value = 0;
-  var i = 0;
-  while (i < count) {
-    if (state.pos >= len(state.text)) {
-      return _parseFail(state, "unexpected end of input");
+    var value = 0;
+    var i = 0;
+    while (i < count) {
+        if (state.pos >= len(state.text)) {
+            return _parseFail(state, "unexpected end of input");
+        }
+        let digit = _digitValue(state.text[state.pos]);
+        if (digit < 0) {
+            return _parseFail(state, "expected a digit");
+        }
+        value = value * 10 + digit;
+        state.pos = state.pos + 1;
+        i = i + 1;
     }
-    let digit = _digitValue(state.text[state.pos]);
-    if (digit < 0) {
-      return _parseFail(state, "expected a digit");
-    }
-    value = value * 10 + digit;
-    state.pos = state.pos + 1;
-    i = i + 1;
-  }
-  return value;
+    return value;
 }
 
 // Consumes the literal `c`, or records an error.
 fn _expect(state: map, c: string): int {
-  if (state.pos >= len(state.text) || state.text[state.pos] != c) {
-    return _parseFail(state, "expected '" + c + "'");
-  }
-  state.pos = state.pos + 1;
-  return 0;
+    if (state.pos >= len(state.text) || state.text[state.pos] != c) {
+        return _parseFail(state, "expected '" + c + "'");
+    }
+    state.pos = state.pos + 1;
+    return 0;
 }
 
 fn _dateValid(year: int, month: int, day: int): bool {
-  if (month < 1 || month > 12) {
-    return false;
-  }
-  return day >= 1 && day <= daysInMonth(year, month);
+    if (month < 1 || month > 12) {
+        return false;
+    }
+    return day >= 1 && day <= daysInMonth(year, month);
 }
 
 fn _timeValid(hour: int, minute: int, second: int): bool {
-  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 &&
-  second >= 0 && second <= 59;
+    return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 &&
+    second >= 0 && second <= 59;
 }
 
 // Scans the offset after the seconds: `Z`, `+HH:MM`, `-HH:MM`, or nothing (UTC).
 fn _scanOffset(state: map): int {
-  if (state.pos >= len(state.text)) {
-    return 0;
-  }
-  let sign = state.text[state.pos];
-  if (sign == "Z") {
+    if (state.pos >= len(state.text)) {
+        return 0;
+    }
+    let sign = state.text[state.pos];
+    if (sign == "Z") {
+        state.pos = state.pos + 1;
+        return 0;
+    }
+    if (sign != "+" && sign != "-") {
+        return _parseFail(state, "expected 'Z', '+' or '-'");
+    }
     state.pos = state.pos + 1;
-    return 0;
-  }
-  if (sign != "+" && sign != "-") {
-    return _parseFail(state, "expected 'Z', '+' or '-'");
-  }
-  state.pos = state.pos + 1;
-  let hours = _readInt(state, 2);
-  _expect(state, ":");
-  let minutes = _readInt(state, 2);
-  if (state.error != nil) {
-    return 0;
-  }
-  if (hours > 23 || minutes > 59) {
-    return _parseFail(state, "offset out of range");
-  }
-  let total = hours * 60 + minutes;
-  return sign == "-" ? -total : total;
+    let hours = _readInt(state, 2);
+    _expect(state, ":");
+    let minutes = _readInt(state, 2);
+    if (state.error != nil) {
+        return 0;
+    }
+    if (hours > 23 || minutes > 59) {
+        return _parseFail(state, "offset out of range");
+    }
+    let total = hours * 60 + minutes;
+    return sign == "-" ? -total : total;
 }
 
 // Scans an ISO-8601 date, or a date and time with an optional offset. A bare
 // date yields a `Date`; a date with a time yields a `DateTime`. On failure the
 // returned state carries an `error` message and a nil `value`.
 fn _scan(text: string): map {
-  let state = {text: text, pos: 0, error: nil, value: nil};
-  let year = _readInt(state, 4);
-  _expect(state, "-");
-  let month = _readInt(state, 2);
-  _expect(state, "-");
-  let day = _readInt(state, 2);
-  if (state.error != nil) {
+    let state = {text: text, pos: 0, error: nil, value: nil};
+    let year = _readInt(state, 4);
+    _expect(state, "-");
+    let month = _readInt(state, 2);
+    _expect(state, "-");
+    let day = _readInt(state, 2);
+    if (state.error != nil) {
+        return state;
+    }
+    if (!_dateValid(year, month, day)) {
+        _parseFail(state, "date out of range");
+        return state;
+    }
+    if (state.pos >= len(state.text)) {
+        state.value = Date { year: year, month: month, day: day };
+        return state;
+    }
+    _expect(state, "T");
+    let hour = _readInt(state, 2);
+    _expect(state, ":");
+    let minute = _readInt(state, 2);
+    _expect(state, ":");
+    let second = _readInt(state, 2);
+    if (state.error != nil) {
+        return state;
+    }
+    if (!_timeValid(hour, minute, second)) {
+        _parseFail(state, "time out of range");
+        return state;
+    }
+    let offset = _scanOffset(state);
+    if (state.error != nil) {
+        return state;
+    }
+    state.value = DateTime {
+        year: year, month: month, day: day,
+        hour: hour, minute: minute, second: second, offset: offset,
+    };
     return state;
-  }
-  if (!_dateValid(year, month, day)) {
-    _parseFail(state, "date out of range");
-    return state;
-  }
-  if (state.pos >= len(state.text)) {
-    state.value = Date { year: year, month: month, day: day };
-    return state;
-  }
-  _expect(state, "T");
-  let hour = _readInt(state, 2);
-  _expect(state, ":");
-  let minute = _readInt(state, 2);
-  _expect(state, ":");
-  let second = _readInt(state, 2);
-  if (state.error != nil) {
-    return state;
-  }
-  if (!_timeValid(hour, minute, second)) {
-    _parseFail(state, "time out of range");
-    return state;
-  }
-  let offset = _scanOffset(state);
-  if (state.error != nil) {
-    return state;
-  }
-  state.value = DateTime {
-    year: year, month: month, day: day,
-    hour: hour, minute: minute, second: second, offset: offset,
-  };
-  return state;
 }
 
 // Parses an ISO-8601 date or date-time. A malformed string is a runtime error
@@ -707,19 +707,19 @@ fn _scan(text: string): map {
 /** Parses an ISO-8601 date or date-time; invalid text raises. */
 @MustUse
 fn parse(text: string): any {
-  let state = _scan(text);
-  if (state.error != nil) {
-    panic("datetime.parse: " + state.error);
-  }
-  return state.value;
+    let state = _scan(text);
+    if (state.error != nil) {
+        panic("datetime.parse: " + state.error);
+    }
+    return state.value;
 }
 
 // True when `text` is a complete, well-formed ISO-8601 date or date-time.
 /** True when `text` is an accepted ISO-8601 date or date-time. */
 @MustUse
 fn isValid(text: string): bool {
-  let state = _scan(text);
-  return state.error == nil && state.pos >= len(text);
+    let state = _scan(text);
+    return state.error == nil && state.pos >= len(text);
 }
 
 // Parses without aborting: `{ok, value, error}` where `ok` is a bool, `value`
@@ -728,12 +728,12 @@ fn isValid(text: string): bool {
 /** Returns `{ok, value, error}` instead of raising on invalid text. */
 @MustUse
 fn tryParse(text: string): map {
-  let state = _scan(text);
-  if (state.error == nil && state.pos < len(text)) {
-    state.error = "unexpected trailing characters (at position " + str(state.pos) + ")";
-  }
-  if (state.error != nil) {
-    return {ok: false, value: nil, error: state.error};
-  }
-  return {ok: true, value: state.value, error: nil};
+    let state = _scan(text);
+    if (state.error == nil && state.pos < len(text)) {
+        state.error = "unexpected trailing characters (at position " + str(state.pos) + ")";
+    }
+    if (state.error != nil) {
+        return {ok: false, value: nil, error: state.error};
+    }
+    return {ok: true, value: state.value, error: nil};
 }

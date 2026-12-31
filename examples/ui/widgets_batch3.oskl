@@ -19,11 +19,11 @@ let accordion = ui.Accordion([
 ], [0, 1], (open: array) => nil).withMultiple(true);
 let timeline = ui.Timeline([
 {title: "Build", description: "Static image ready", time: "09:12",
-  status: "done"},
+    status: "done"},
 {title: "Test", description: "Running the full suite", time: "09:18",
-  status: "active"},
+    status: "active"},
 {title: "Publish", description: "Waiting for the tag", time: "09:24",
-  status: "pending"},
+    status: "pending"},
 ]);
 let drawer = ui.Drawer(
 ui.Column(8, [
@@ -60,13 +60,13 @@ ui.layout(root, WIDTH, HEIGHT);
 
 let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel widget batch 3", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel widget batch 3", root, WIDTH, HEIGHT, 0);
 }

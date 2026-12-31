@@ -18,7 +18,7 @@ const ROWS = 20000;
 
 let nodes = [];
 for index in range(0, ROWS) {
-  nodes[len(nodes)] = { label: "Row " + str(index) };
+    nodes[len(nodes)] = { label: "Row " + str(index) };
 }
 let tree = ui.TreeView(nodes, nil).withRowHeight(24);
 let scroll = ui.Scroll(220, tree);
@@ -33,19 +33,19 @@ ui.layout(root, WIDTH, HEIGHT);
 let argv = args();
 var dumpOffset = 0;
 if (len(argv) > 1) {
-  dumpOffset = int(argv[1]);
+    dumpOffset = int(argv[1]);
 }
 _ = scroll.scrollTo(dumpOffset);
 ui.layout(root, WIDTH, HEIGHT);
 
 if (len(argv) > 0 && argv[0] == "--dump") {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel virtual tree", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel virtual tree", root, WIDTH, HEIGHT, 0);
 }

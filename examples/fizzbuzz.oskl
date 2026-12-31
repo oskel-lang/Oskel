@@ -1,15 +1,15 @@
 // FizzBuzz from 1 to 100.
 
 for n in 1..=100 {
-  var out = "";
-  if (n % 3 == 0) {
-    out += "Fizz";
-  }
-  if (n % 5 == 0) {
-    out += "Buzz";
-  }
-  if (out == "") {
-    out = str(n);
-  }
-  print(out);
+    var out = "";
+    if (n % 3 == 0) {
+        out += "Fizz";
+    }
+    if (n % 5 == 0) {
+        out += "Buzz";
+    }
+    if (out == "") {
+        out = str(n);
+    }
+    print(out);
 }

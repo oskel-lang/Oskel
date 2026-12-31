@@ -10,40 +10,40 @@ import std.ui.widgets.Text as Text;
  * action widget. It is a Column, so it lays out and focus-walks like one.
  */
 class EmptyState extends Column {
-  title: string;
-  message: string;
-  action;
+    title: string;
+    message: string;
+    action;
 
-  /** Creates the widget. */
-  fn init(title: string, message: string, action) {
-    self.title = title;
-    self.message = message;
-    self.action = action;
-    let children = [
-    Text(title, 18),
-    Text(message, 14).withColor(0xFF6B7280),
-    ];
-    if (action != nil) {
-      children[len(children)] = action;
+    /** Creates the widget. */
+    fn init(title: string, message: string, action) {
+        self.title = title;
+        self.message = message;
+        self.action = action;
+        let children = [
+        Text(title, 18),
+        Text(message, 14).withColor(0xFF6B7280),
+        ];
+        if (action != nil) {
+            children[len(children)] = action;
+        }
+        super (8, children);
     }
-    super (8, children);
-  }
 
-  /** Returns the widget with `gap` pixels between children. */
-  fn withGap(gap: int) {
-    self.gap = gap > 0 ? gap : 0;
-    return self;
-  }
+    /** Returns the widget with `gap` pixels between children. */
+    fn withGap(gap: int) {
+        self.gap = gap > 0 ? gap : 0;
+        return self;
+    }
 
-  /** Returns the widget with `color` title colour. */
-  fn withTitleColor(color: int) {
-    _ = self.children[0].withColor(color);
-    return self;
-  }
+    /** Returns the widget with `color` title colour. */
+    fn withTitleColor(color: int) {
+        _ = self.children[0].withColor(color);
+        return self;
+    }
 
-  /** Returns the widget with `color` message colour. */
-  fn withMessageColor(color: int) {
-    _ = self.children[1].withColor(color);
-    return self;
-  }
+    /** Returns the widget with `color` message colour. */
+    fn withMessageColor(color: int) {
+        _ = self.children[1].withColor(color);
+        return self;
+    }
 }

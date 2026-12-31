@@ -17,22 +17,22 @@ import std.path as pathlib;
 // with, so a renamed or relocated engine still works.
 /** Runs `oskel --docs-json` on `path` for `target` and returns the parsed model. */
 fn load(path: string, target: string): any {
-  let engine = process.envOr("OSKEL", "oskel");
-  let status = process.execArgs(engine, ["--docs-json", path, "-o", target]);
-  if (status != 0) {
-    // The compiler has already said why on stderr (a parse error, or an image
-    // that was not compiled with `--emit-docs`), so its status is the tool's:
-    // a caller reads the same code it would read from `oskel --docs-json`.
-    // A child the kernel killed said nothing, though, and its status is the
-    // only thing that names the module -- a bare `exit(139)` costs a session.
-    if (status >= 128) {
-      eprint("oskeldoc: ${path}: oskel --docs-json was killed by signal ${status - 128}");
-    } else {
-      eprint("oskeldoc: ${path}: oskel --docs-json exited with status ${status}");
+    let engine = process.envOr("OSKEL", "oskel");
+    let status = process.execArgs(engine, ["--docs-json", path, "-o", target]);
+    if (status != 0) {
+        // The compiler has already said why on stderr (a parse error, or an image
+        // that was not compiled with `--emit-docs`), so its status is the tool's:
+        // a caller reads the same code it would read from `oskel --docs-json`.
+        // A child the kernel killed said nothing, though, and its status is the
+        // only thing that names the module -- a bare `exit(139)` costs a session.
+        if (status >= 128) {
+            eprint("oskeldoc: ${path}: oskel --docs-json was killed by signal ${status - 128}");
+        } else {
+            eprint("oskeldoc: ${path}: oskel --docs-json exited with status ${status}");
+        }
+        exit(status);
     }
-    exit(status);
-  }
-  return json.parse(_readModel(target));
+    return json.parse(_readModel(target));
 }
 
 // Reads the model the compiler just wrote. Windows can still hold the file for
@@ -41,23 +41,23 @@ fn load(path: string, target: string): any {
 // same window `_discard` retries the delete in, and it made `std_docs` fail
 // once and pass the next run. Everything else succeeds on the first attempt.
 fn _readModel(target: string): string {
-  var attempt = 0;
-  while (attempt < 20) {
-    let read = pcall(() => fs.readText(target));
-    if (read.ok) {
-      return read.value;
+    var attempt = 0;
+    while (attempt < 20) {
+        let read = pcall(() => fs.readText(target));
+        if (read.ok) {
+            return read.value;
+        }
+        _pause(10);
+        attempt = attempt + 1;
     }
-    _pause(10);
-    attempt = attempt + 1;
-  }
-  return fs.readText(target);
+    return fs.readText(target);
 }
 
 // Busy-waits, so a retry needs no dependency: this loop is the only thing
 // running, and every engine's `clock()` advances while it does.
 fn _pause(ms: int): void {
-  let start = clock();
-  while ((clock() - start) * 1000.0 < double(ms)) {}
+    let start = clock();
+    while ((clock() - start) * 1000.0 < double(ms)) {}
 }
 
 // The declarations of a model, or an empty array when the shape is wrong. A
@@ -65,21 +65,21 @@ fn _pause(ms: int): void {
 // of crashing.
 /** Returns the declarations of `model`. */
 fn declarations(model: any): array {
-  let value = model["declarations"];
-  if (type(value) != "array") {
-    return [];
-  }
-  return value;
+    let value = model["declarations"];
+    if (type(value) != "array") {
+        return [];
+    }
+    return value;
 }
 
 // A JSON string field as text; `nil` and a missing field are empty, so a
 // renderer never prints `nil`.
 /** Returns `value` as a string, or an empty string when it is `nil`. */
 fn text(value: any): string {
-  if (value == nil) {
-    return "";
-  }
-  return str(value);
+    if (value == nil) {
+        return "";
+    }
+    return str(value);
 }
 
 // The module name of a path: the extension dropped and the directories joined
@@ -87,58 +87,58 @@ fn text(value: any): string {
 // name, because the directories above it are the machine's, not the module's.
 /** Derives the module name from `file` (`std/mem.oskl` -> `std.mem`). */
 fn moduleName(file: string): string {
-  var name = pathlib.toSlashes(pathlib.withExtension(file, ""));
-  if (pathlib.isAbsolute(name)) {
-    name = pathlib.basename(name);
-  }
-  while (name.startsWith("./")) {
-    name = name[2: len(name)];
-  }
-  return name.replace("/", ".");
+    var name = pathlib.toSlashes(pathlib.withExtension(file, ""));
+    if (pathlib.isAbsolute(name)) {
+        name = pathlib.basename(name);
+    }
+    while (name.startsWith("./")) {
+        name = name[2: len(name)];
+    }
+    return name.replace("/", ".");
 }
 
 // The declaration's signature as the source would spell it: `add(a: int, b:
 // int): int`. A method drops the return when it has none.
 /** Returns the signature line of `decl`. */
 fn signature(decl: any): string {
-  var result = text(decl["name"]) + "(" + paramsText(decl["params"]) + ")";
-  let returns = text(decl["returnType"]);
-  if (returns != "") {
-    result = result + ": " + returns;
-  }
-  return result;
+    var result = text(decl["name"]) + "(" + paramsText(decl["params"]) + ")";
+    let returns = text(decl["returnType"]);
+    if (returns != "") {
+        result = result + ": " + returns;
+    }
+    return result;
 }
 
 /** Renders `params` as `name: type, ...`. */
 fn paramsText(params: any): string {
-  if (type(params) != "array") {
-    return "";
-  }
-  let parts = [];
-  for param in params {
-    var part = text(param["name"]);
-    if (param["variadic"] == true) {
-      part = part + "...";
+    if (type(params) != "array") {
+        return "";
     }
-    let t = text(param["type"]);
-    if (t != "") {
-      part = part + ": " + t;
+    let parts = [];
+    for param in params {
+        var part = text(param["name"]);
+        if (param["variadic"] == true) {
+            part = part + "...";
+        }
+        let t = text(param["type"]);
+        if (t != "") {
+            part = part + ": " + t;
+        }
+        parts.push(part);
     }
-    parts.push(part);
-  }
-  return parts.join(", ");
+    return parts.join(", ");
 }
 
 // The declarations of one kind, in source order.
 /** Returns the declarations of `decls` whose kind is `kind`. */
 fn ofKind(decls: array, kind: string): array {
-  let out = [];
-  for decl in decls {
-    if (decl["kind"] == kind) {
-      out.push(decl);
+    let out = [];
+    for decl in decls {
+        if (decl["kind"] == kind) {
+            out.push(decl);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // A leading underscore marks a binding private (docs/language.md §18.6). The
@@ -146,30 +146,30 @@ fn ofKind(decls: array, kind: string): array {
 // whole module.
 /** True when `item` is private (its name starts with `_`). */
 fn isPrivate(item: any): bool {
-  return text(item["name"]).startsWith("_");
+    return text(item["name"]).startsWith("_");
 }
 
 /** Returns the public declarations of `document`. */
 fn publicDeclarations(document: any): array {
-  let out = [];
-  for decl in declarations(document) {
-    if (!isPrivate(decl)) {
-      out.push(decl);
+    let out = [];
+    for decl in declarations(document) {
+        if (!isPrivate(decl)) {
+            out.push(decl);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 /** Returns the public members of `items`. */
 fn publicMembers(items: any): array {
-  let out = [];
-  if (type(items) != "array") {
-    return out;
-  }
-  for item in items {
-    if (!isPrivate(item)) {
-      out.push(item);
+    let out = [];
+    if (type(items) != "array") {
+        return out;
     }
-  }
-  return out;
+    for item in items {
+        if (!isPrivate(item)) {
+            out.push(item);
+        }
+    }
+    return out;
 }

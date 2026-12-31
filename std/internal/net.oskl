@@ -52,20 +52,20 @@ const SOCKLEN_BYTES = 4;
 const SOCKET_ERROR = -1;
 
 extern "C" {
-  fn socket(domain: int32, kind: int32, protocol: int32): int32;
-  fn bind(fd: int32, addr: ptr, len: uint32): int32;
-  fn listen(fd: int32, backlog: int32): int32;
-  fn accept(fd: int32, addr: ptr, len: ptr): int32;
-  fn connect(fd: int32, addr: ptr, len: uint32): int32;
-  fn send(fd: int32, data: ptr, len: uint64, flags: int32): int64;
-  fn recv(fd: int32, data: ptr, len: uint64, flags: int32): int64;
-  fn setsockopt(fd: int32, level: int32, name: int32, value: ptr, len: uint32): int32;
-  fn getsockname(fd: int32, addr: ptr, len: ptr): int32;
-  fn shutdown(fd: int32, how: int32): int32;
-  fn close(fd: int32): int32;
-  fn getaddrinfo(node: cstring, service: cstring, hints: ptr, res: ptr): int32;
-  fn freeaddrinfo(res: ptr): void;
-  fn memcpy(dst: ptr, src: ptr, n: uint64): ptr;
+    fn socket(domain: int32, kind: int32, protocol: int32): int32;
+    fn bind(fd: int32, addr: ptr, len: uint32): int32;
+    fn listen(fd: int32, backlog: int32): int32;
+    fn accept(fd: int32, addr: ptr, len: ptr): int32;
+    fn connect(fd: int32, addr: ptr, len: uint32): int32;
+    fn send(fd: int32, data: ptr, len: uint64, flags: int32): int64;
+    fn recv(fd: int32, data: ptr, len: uint64, flags: int32): int64;
+    fn setsockopt(fd: int32, level: int32, name: int32, value: ptr, len: uint32): int32;
+    fn getsockname(fd: int32, addr: ptr, len: ptr): int32;
+    fn shutdown(fd: int32, how: int32): int32;
+    fn close(fd: int32): int32;
+    fn getaddrinfo(node: cstring, service: cstring, hints: ptr, res: ptr): int32;
+    fn freeaddrinfo(res: ptr): void;
+    fn memcpy(dst: ptr, src: ptr, n: uint64): ptr;
 }
 
 // `setsockopt`'s socket level and `SO_RCVTIMEO`'s number both differ between
@@ -76,149 +76,149 @@ extern "C" {
 // the arm64 macOS runner on its first `serveNTimeout`. `timeval` is two 64-bit
 // fields on every 64-bit target this engine emits for.
 fn _solSocket(): int {
-  if (platform() == "macos") {
-    return 0xFFFF;
-  }
-  return 1;
+    if (platform() == "macos") {
+        return 0xFFFF;
+    }
+    return 1;
 }
 
 fn _soRcvTimeo(): int {
-  if (platform() == "macos") {
-    return 0x1006;
-  }
-  return 20;
+    if (platform() == "macos") {
+        return 0x1006;
+    }
+    return 20;
 }
 
 fn _storeI64LE(ptr: ptr, offset: int, value: int): void {
-  var i = 0;
-  while (i < 8) {
-    byteStore(ptr, offset + i, (value >> (8 * i)) & 255);
-    i = i + 1;
-  }
+    var i = 0;
+    while (i < 8) {
+        byteStore(ptr, offset + i, (value >> (8 * i)) & 255);
+        i = i + 1;
+    }
 }
 
 // Set the receive timeout of `fd` to `ms` milliseconds; 0 clears it. A later
 // `recv` returns -1 with `EAGAIN` once the timeout expires.
 /** Sets the receive timeout of a socket. */
 fn setRecvTimeout(fd: int, ms: int): int {
-  if (ms < 0) {
-    ms = 0;
-  }
-  let tv = buffer(16);
-  _storeI64LE(tv, 0, ms / 1000);
-  _storeI64LE(tv, 8, (ms % 1000) * 1000);
-  let status = setsockopt(fd, _solSocket(), _soRcvTimeo(), tv, 16);
-  // A timeout that could not be installed is a blocked read later, never a
-  // shorter wait, so it is reported here instead of hanging the caller.
-  if (status != 0) {
-    panic("std.internal.net.setRecvTimeout: the socket refused a timeout of " +
-    str(ms) + " ms");
-  }
-  return status;
+    if (ms < 0) {
+        ms = 0;
+    }
+    let tv = buffer(16);
+    _storeI64LE(tv, 0, ms / 1000);
+    _storeI64LE(tv, 8, (ms % 1000) * 1000);
+    let status = setsockopt(fd, _solSocket(), _soRcvTimeo(), tv, 16);
+    // A timeout that could not be installed is a blocked read later, never a
+    // shorter wait, so it is reported here instead of hanging the caller.
+    if (status != 0) {
+        panic("std.internal.net.setRecvTimeout: the socket refused a timeout of " +
+        str(ms) + " ms");
+    }
+    return status;
 }
 
 // A new IPv4 TCP socket, or `SOCKET_ERROR`.
 /** Creates a TCP socket. */
 fn tcpSocket(): int {
-  return socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    return socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 }
 
 // The `sockaddr_in` bytes for `host:port`. The caller passes the pointer to
 // `bind` or `connect` and does not need to keep it afterwards.
 /** Packs `host:port` into a `sockaddr_in` buffer. */
 fn ipv4Address(host: string, port: int): ptr {
-  return ipv4AddressValue(address.parseIPv4(host), port);
+    return ipv4AddressValue(address.parseIPv4(host), port);
 }
 
 // The `sockaddr_in` bytes for an address already parsed by `std.net` (or
 // returned by `resolveIPv4`).
 /** Packs an address and port into a `sockaddr_in` value. */
 fn ipv4AddressValue(value: int, port: int): ptr {
-  if (port < 0 || port > 65535) {
-    panic("std.internal.net.ipv4Address: port must be in 0..65535, got " + str(port));
-  }
-  let bytes = buffer(SOCKADDR_IN_BYTES);
-  if (platform() == "macos") {
-    byteStore(bytes, 0, SOCKADDR_IN_BYTES);
-    byteStore(bytes, 1, AF_INET);
-  } else {
-    byteStore(bytes, 0, AF_INET & 255);
-    byteStore(bytes, 1, (AF_INET >> 8) & 255);
-  }
-  byteStore(bytes, 2, (port >> 8) & 255);
-  byteStore(bytes, 3, port & 255);
-  byteStore(bytes, 4, (value >> 24) & 255);
-  byteStore(bytes, 5, (value >> 16) & 255);
-  byteStore(bytes, 6, (value >> 8) & 255);
-  byteStore(bytes, 7, value & 255);
-  return bytes;
+    if (port < 0 || port > 65535) {
+        panic("std.internal.net.ipv4Address: port must be in 0..65535, got " + str(port));
+    }
+    let bytes = buffer(SOCKADDR_IN_BYTES);
+    if (platform() == "macos") {
+        byteStore(bytes, 0, SOCKADDR_IN_BYTES);
+        byteStore(bytes, 1, AF_INET);
+    } else {
+        byteStore(bytes, 0, AF_INET & 255);
+        byteStore(bytes, 1, (AF_INET >> 8) & 255);
+    }
+    byteStore(bytes, 2, (port >> 8) & 255);
+    byteStore(bytes, 3, port & 255);
+    byteStore(bytes, 4, (value >> 24) & 255);
+    byteStore(bytes, 5, (value >> 16) & 255);
+    byteStore(bytes, 6, (value >> 8) & 255);
+    byteStore(bytes, 7, value & 255);
+    return bytes;
 }
 
 // The port in a `sockaddr_in`, in host order.
 /** Returns the port of a packed `sockaddr_in`. */
 fn addressPort(addr: ptr): int {
-  return byteLoad(addr, 2) * 256 + byteLoad(addr, 3);
+    return byteLoad(addr, 2) * 256 + byteLoad(addr, 3);
 }
 
 // The port `fd` is bound to, or `SOCKET_ERROR` when the query fails.
 /** Returns the local port bound to `fd`. */
 fn localPort(fd: int): int {
-  let addr = buffer(SOCKADDR_IN_BYTES);
-  let length = buffer(SOCKLEN_BYTES);
-  byteStore(length, 0, SOCKADDR_IN_BYTES);
-  if (getsockname(fd, addr, length) != 0) {
-    return SOCKET_ERROR;
-  }
-  return addressPort(addr);
+    let addr = buffer(SOCKADDR_IN_BYTES);
+    let length = buffer(SOCKLEN_BYTES);
+    byteStore(length, 0, SOCKADDR_IN_BYTES);
+    if (getsockname(fd, addr, length) != 0) {
+        return SOCKET_ERROR;
+    }
+    return addressPort(addr);
 }
 
 // Bind `fd` to `host:port` (port 0 asks the kernel for an ephemeral port).
 /** Binds `fd` to `host:port`. */
 fn bindIPv4(fd: int, host: string, port: int): int {
-  return bind(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
+    return bind(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
 }
 
 // Connect `fd` to `host:port`, which must be a dotted quad.
 /** Connects `fd` to `host:port`. */
 fn connectIPv4(fd: int, host: string, port: int): int {
-  return connect(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
+    return connect(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
 }
 
 // Connect `fd` to an address already parsed by `std.net` or `resolveIPv4`.
 /** Connects `fd` to a packed address. */
 fn connectAddress(fd: int, value: int, port: int): int {
-  return connect(fd, ipv4AddressValue(value, port), SOCKADDR_IN_BYTES);
+    return connect(fd, ipv4AddressValue(value, port), SOCKADDR_IN_BYTES);
 }
 
 // Resolve `host` (a name or a dotted quad) and connect `fd` to it. A host that
 // does not resolve is `SOCKET_ERROR`, before any connect is attempted.
 /** Resolves `host` and connects `fd`. */
 fn connectHost(fd: int, host: string, port: int): int {
-  let value = resolveIPv4(host);
-  if (value < 0) {
-    return SOCKET_ERROR;
-  }
-  return connectAddress(fd, value, port);
+    let value = resolveIPv4(host);
+    if (value < 0) {
+        return SOCKET_ERROR;
+    }
+    return connectAddress(fd, value, port);
 }
 
 // One little-endian 32-bit field of a C struct, read byte by byte.
 fn _readInt32(p: ptr, at: int): int {
-  return byteLoad(p, at) | (byteLoad(p, at + 1) << 8) | (byteLoad(p, at + 2) << 16) |
-  (byteLoad(p, at + 3) << 24);
+    return byteLoad(p, at) | (byteLoad(p, at + 1) << 8) | (byteLoad(p, at + 2) << 16) |
+    (byteLoad(p, at + 3) << 24);
 }
 
 // One 64-bit pointer field of a C struct, read byte by byte. The Oskel `int`
 // is 64 bits, so the full handle survives.
 fn _readPtr(p: ptr, at: int): int {
-  var value = 0;
-  var shift = 0;
-  var i = 0;
-  while (i < 8) {
-    value = value | (byteLoad(p, at + i) << shift);
-    shift = shift + 8;
-    i = i + 1;
-  }
-  return value;
+    var value = 0;
+    var shift = 0;
+    var i = 0;
+    while (i < 8) {
+        value = value | (byteLoad(p, at + i) << shift);
+        shift = shift + 8;
+        i = i + 1;
+    }
+    return value;
 }
 
 // Resolve `host` to an IPv4 address in the `std.net` representation, or
@@ -229,52 +229,52 @@ fn _readPtr(p: ptr, at: int): int {
 // Windows (the two order `ai_canonname` before `ai_addr`).
 /** Resolves `host` to an IPv4 address string. */
 fn resolveIPv4(host: string): int {
-  let res = buffer(8);
-  for i in 0..8 {
-    byteStore(res, i, 0);
-  }
-  if (getaddrinfo(host, nil, nil, res) != 0) {
-    return SOCKET_ERROR;
-  }
-  let head = _readPtr(res, 0);
-  var current = head;
-  var value = SOCKET_ERROR;
-  let node = buffer(48);
-  let sockaddr = buffer(SOCKADDR_IN_BYTES);
-  while (current != 0) {
-    memcpy(node, intToPtr(current), 48);
-    if (_readInt32(node, 4) == AF_INET) {
-      let addrAt = platform() == "linux" ? 24 : 32;
-      memcpy(sockaddr, intToPtr(_readPtr(node, addrAt)), SOCKADDR_IN_BYTES);
-      value = (byteLoad(sockaddr, 4) << 24) | (byteLoad(sockaddr, 5) << 16) |
-      (byteLoad(sockaddr, 6) << 8) | byteLoad(sockaddr, 7);
-      break;
+    let res = buffer(8);
+    for i in 0..8 {
+        byteStore(res, i, 0);
     }
-    current = _readPtr(node, 40);
-  }
-  if (head != 0) {
-    freeaddrinfo(intToPtr(head));
-  }
-  return value;
+    if (getaddrinfo(host, nil, nil, res) != 0) {
+        return SOCKET_ERROR;
+    }
+    let head = _readPtr(res, 0);
+    var current = head;
+    var value = SOCKET_ERROR;
+    let node = buffer(48);
+    let sockaddr = buffer(SOCKADDR_IN_BYTES);
+    while (current != 0) {
+        memcpy(node, intToPtr(current), 48);
+        if (_readInt32(node, 4) == AF_INET) {
+            let addrAt = platform() == "linux" ? 24 : 32;
+            memcpy(sockaddr, intToPtr(_readPtr(node, addrAt)), SOCKADDR_IN_BYTES);
+            value = (byteLoad(sockaddr, 4) << 24) | (byteLoad(sockaddr, 5) << 16) |
+            (byteLoad(sockaddr, 6) << 8) | byteLoad(sockaddr, 7);
+            break;
+        }
+        current = _readPtr(node, 40);
+    }
+    if (head != 0) {
+        freeaddrinfo(intToPtr(head));
+    }
+    return value;
 }
 
 // A listening TCP socket on `host:port`, as `{fd, port}`. On failure both
 // fields are `SOCKET_ERROR` and the descriptor is already closed.
 /** Binds and listens on `host:port`. */
 fn listenIPv4(host: string, port: int, backlog: int): map {
-  let fd = tcpSocket();
-  if (fd == SOCKET_ERROR) {
-    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
-  }
-  if (bindIPv4(fd, host, port) != 0) {
-    close(fd);
-    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
-  }
-  if (listen(fd, backlog) != 0) {
-    close(fd);
-    return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
-  }
-  return {fd: fd, port: localPort(fd)};
+    let fd = tcpSocket();
+    if (fd == SOCKET_ERROR) {
+        return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+    }
+    if (bindIPv4(fd, host, port) != 0) {
+        close(fd);
+        return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+    }
+    if (listen(fd, backlog) != 0) {
+        close(fd);
+        return {fd: SOCKET_ERROR, port: SOCKET_ERROR};
+    }
+    return {fd: fd, port: localPort(fd)};
 }
 
 // Send all of `text`, or `SOCKET_ERROR` when the peer closes or a call fails.
@@ -282,36 +282,36 @@ fn listenIPv4(host: string, port: int, backlog: int): map {
 // whole instead of being cut at its code-point count.
 /** Writes all of `text` to `fd`. */
 fn sendAll(fd: int, text: string): int {
-  let data = mem.fromString(text);
-  defer { data.close(); }
-  let size = data.length();
-  var sent = 0;
-  while (sent < size) {
-    let n = send(fd, data.ptrAt(sent), size - sent, 0);
-    if (n <= 0) {
-      return SOCKET_ERROR;
+    let data = mem.fromString(text);
+    defer { data.close(); }
+    let size = data.length();
+    var sent = 0;
+    while (sent < size) {
+        let n = send(fd, data.ptrAt(sent), size - sent, 0);
+        if (n <= 0) {
+            return SOCKET_ERROR;
+        }
+        sent = sent + n;
     }
-    sent = sent + n;
-  }
-  return sent;
+    return sent;
 }
 
 // Send every byte in `values`, or `SOCKET_ERROR` when the peer closes or a call
 // fails. A binary frame goes out whole, without a text encoding in between.
 /** Writes all of `bytes` to `fd`. */
 fn sendAllBytes(fd: int, values: array): int {
-  let data = mem.fromBytes(values);
-  defer { data.close(); }
-  let size = data.length();
-  var sent = 0;
-  while (sent < size) {
-    let n = send(fd, data.ptrAt(sent), size - sent, 0);
-    if (n <= 0) {
-      return SOCKET_ERROR;
+    let data = mem.fromBytes(values);
+    defer { data.close(); }
+    let size = data.length();
+    var sent = 0;
+    while (sent < size) {
+        let n = send(fd, data.ptrAt(sent), size - sent, 0);
+        if (n <= 0) {
+            return SOCKET_ERROR;
+        }
+        sent = sent + n;
     }
-    sent = sent + n;
-  }
-  return sent;
+    return sent;
 }
 
 // Read exactly `count` bytes and decode them as UTF-8. A peer that closes
@@ -319,20 +319,20 @@ fn sendAllBytes(fd: int, values: array): int {
 // `len` of the result may be smaller.
 /** Reads exactly `count` bytes. */
 fn recvExact(fd: int, count: int): string {
-  if (count <= 0) {
-    return "";
-  }
-  let values = [];
-  while (len(values) < count) {
-    let part = recvSomeBytes(fd, count - len(values));
-    if (len(part) == 0) {
-      return _decodeBytes(values, "std.internal.net.recvExact");
+    if (count <= 0) {
+        return "";
     }
-    for value in part {
-      values.push(value);
+    let values = [];
+    while (len(values) < count) {
+        let part = recvSomeBytes(fd, count - len(values));
+        if (len(part) == 0) {
+            return _decodeBytes(values, "std.internal.net.recvExact");
+        }
+        for value in part {
+            values.push(value);
+        }
     }
-  }
-  return _decodeBytes(values, "std.internal.net.recvExact");
+    return _decodeBytes(values, "std.internal.net.recvExact");
 }
 
 // Read up to `maxBytes` once as raw byte values. An empty array means EOF or a
@@ -341,21 +341,21 @@ fn recvExact(fd: int, count: int): string {
 // sequence split across two reads is not decoded half at a time.
 /** Reads whatever is available, as bytes. */
 fn recvSomeBytes(fd: int, maxBytes: int): array {
-  if (maxBytes <= 0) {
-    return [];
-  }
-  let data = buffer(maxBytes);
-  let n = recv(fd, data, maxBytes, 0);
-  if (n <= 0) {
-    return [];
-  }
-  let values = [];
-  var i = 0;
-  while (i < n) {
-    values.push(byteLoad(data, i));
-    i = i + 1;
-  }
-  return values;
+    if (maxBytes <= 0) {
+        return [];
+    }
+    let data = buffer(maxBytes);
+    let n = recv(fd, data, maxBytes, 0);
+    if (n <= 0) {
+        return [];
+    }
+    let values = [];
+    var i = 0;
+    while (i < n) {
+        values.push(byteLoad(data, i));
+        i = i + 1;
+    }
+    return values;
 }
 
 // Read up to `maxBytes` once and say why it stopped, as `{ok, data, error}`.
@@ -364,33 +364,33 @@ fn recvSomeBytes(fd: int, maxBytes: int): array {
 // connection from a dead one uses this; `recvSomeBytes` folds both into `[]`.
 /** Reads whatever is available, reporting timeout or close. */
 fn recvSomeBytesResult(fd: int, maxBytes: int): map {
-  if (maxBytes <= 0) {
-    return {ok: true, data: [], error: nil};
-  }
-  let data = buffer(maxBytes);
-  while (true) {
-    let n = recv(fd, data, maxBytes, 0);
-    if (n > 0) {
-      let values = [];
-      var i = 0;
-      while (i < n) {
-        values.push(byteLoad(data, i));
-        i = i + 1;
-      }
-      return {ok: true, data: values, error: nil};
+    if (maxBytes <= 0) {
+        return {ok: true, data: [], error: nil};
     }
-    if (n == 0) {
-      return {ok: false, data: [], error: "closed"};
+    let data = buffer(maxBytes);
+    while (true) {
+        let n = recv(fd, data, maxBytes, 0);
+        if (n > 0) {
+            let values = [];
+            var i = 0;
+            while (i < n) {
+                values.push(byteLoad(data, i));
+                i = i + 1;
+            }
+            return {ok: true, data: values, error: nil};
+        }
+        if (n == 0) {
+            return {ok: false, data: [], error: "closed"};
+        }
+        let code = cErrno();
+        if (code == 4) {
+            continue;
+        }
+        if (code == 11 || code == 35) {
+            return {ok: false, data: [], error: "timeout"};
+        }
+        return {ok: false, data: [], error: "failed"};
     }
-    let code = cErrno();
-    if (code == 4) {
-      continue;
-    }
-    if (code == 11 || code == 35) {
-      return {ok: false, data: [], error: "timeout"};
-    }
-    return {ok: false, data: [], error: "failed"};
-  }
 }
 
 // Read up to `maxBytes` once and decode the bytes as UTF-8. An empty result
@@ -398,7 +398,7 @@ fn recvSomeBytesResult(fd: int, maxBytes: int): map {
 // so a caller that needs an exact count loops.
 /** Reads whatever is available, as text. */
 fn recvSome(fd: int, maxBytes: int): string {
-  return _decodeBytes(recvSomeBytes(fd, maxBytes), "std.internal.net.recvSome");
+    return _decodeBytes(recvSomeBytes(fd, maxBytes), "std.internal.net.recvSome");
 }
 
 // Read until the peer closes, accumulating at most `limit` bytes, and decode
@@ -411,7 +411,7 @@ fn recvSome(fd: int, maxBytes: int): string {
 // returning the bytes so far would hand it a half-parsed response.
 /** Reads text until the peer closes, up to `limit`. */
 fn recvUntilClose(fd: int, limit: int, who: string): string {
-  return _decodeBytes(recvUntilCloseBytes(fd, limit, who), who);
+    return _decodeBytes(recvUntilCloseBytes(fd, limit, who), who);
 }
 
 // The raw bytes of a reply read until the peer closes. `recvUntilClose`
@@ -419,47 +419,47 @@ fn recvUntilClose(fd: int, limit: int, who: string): string {
 // the bytes as they arrived.
 /** Reads bytes until the peer closes, up to `limit`. */
 fn recvUntilCloseBytes(fd: int, limit: int, who: string): array {
-  if (limit <= 0) {
-    return [];
-  }
-  let data = buffer(4096);
-  let values = [];
-  var total = 0;
-  while (true) {
-    let n = recv(fd, data, 4096, 0);
-    if (n < 0) {
-      panic(who + ": the connection failed while reading");
+    if (limit <= 0) {
+        return [];
     }
-    if (n == 0) {
-      break;
+    let data = buffer(4096);
+    let values = [];
+    var total = 0;
+    while (true) {
+        let n = recv(fd, data, 4096, 0);
+        if (n < 0) {
+            panic(who + ": the connection failed while reading");
+        }
+        if (n == 0) {
+            break;
+        }
+        if (total + n > limit) {
+            panic(who + ": the reply exceeds " + str(limit) + " bytes");
+        }
+        var i = 0;
+        while (i < n) {
+            values.push(byteLoad(data, i));
+            i = i + 1;
+        }
+        total = total + n;
     }
-    if (total + n > limit) {
-      panic(who + ": the reply exceeds " + str(limit) + " bytes");
-    }
-    var i = 0;
-    while (i < n) {
-      values.push(byteLoad(data, i));
-      i = i + 1;
-    }
-    total = total + n;
-  }
-  return values;
+    return values;
 }
 
 // Decode received bytes as UTF-8. A stream that is not valid UTF-8 is a
 // runtime error naming the helper that read it, never a silently rewritten
 // string.
 fn _decodeBytes(values: array, who: string): string {
-  let attempt = pcall(() => bytes.toString(values));
-  if (!attempt.ok) {
-    panic(who + ": the bytes are not valid UTF-8");
-  }
-  return attempt.value;
+    let attempt = pcall(() => bytes.toString(values));
+    if (!attempt.ok) {
+        panic(who + ": the bytes are not valid UTF-8");
+    }
+    return attempt.value;
 }
 
 // Half-close both directions, then release the descriptor.
 /** Closes `fd`. */
 fn closeSocket(fd: int): int {
-  shutdown(fd, SHUT_RDWR);
-  return close(fd);
+    shutdown(fd, SHUT_RDWR);
+    return close(fd);
 }

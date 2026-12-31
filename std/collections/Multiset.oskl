@@ -22,84 +22,84 @@ import std.collections.Bag;
 
 /** A multiset that counts each distinct value. */
 class Multiset {
-  _bag: Bag;
+    _bag: Bag;
 
-  /** Creates an empty multiset. */
-  fn init(): void {
-    self._bag = Bag();
-  }
+    /** Creates an empty multiset. */
+    fn init(): void {
+        self._bag = Bag();
+    }
 
-  /** Adds one `value` and returns the multiset. */
-  fn add(value: any): Multiset {
-    self._bag.add(value);
-    return self;
-  }
+    /** Adds one `value` and returns the multiset. */
+    fn add(value: any): Multiset {
+        self._bag.add(value);
+        return self;
+    }
 
-  /** Adds `n` copies of `value` and returns the multiset. */
-  fn addN(value: any, n: int): Multiset {
-    self._bag.addN(value, n);
-    return self;
-  }
+    /** Adds `n` copies of `value` and returns the multiset. */
+    fn addN(value: any, n: int): Multiset {
+        self._bag.addN(value, n);
+        return self;
+    }
 
-  /** How many copies of `value` the multiset holds. */
-  fn count(value: any): int {
-    return self._bag.count(value);
-  }
+    /** How many copies of `value` the multiset holds. */
+    fn count(value: any): int {
+        return self._bag.count(value);
+    }
 
-  /** True when the multiset holds at least one `value`. */
-  fn contains(value: any): bool {
-    return self._bag.contains(value);
-  }
+    /** True when the multiset holds at least one `value`. */
+    fn contains(value: any): bool {
+        return self._bag.contains(value);
+    }
 
-  /** Removes one copy of `value`; returns whether it was present. */
-  fn remove(value: any): bool {
-    return self._bag.remove(value);
-  }
+    /** Removes one copy of `value`; returns whether it was present. */
+    fn remove(value: any): bool {
+        return self._bag.remove(value);
+    }
 
-  /** Removes every copy of `value`; returns whether it was present. */
-  fn removeAll(value: any): bool {
-    return self._bag.removeAll(value);
-  }
+    /** Removes every copy of `value`; returns whether it was present. */
+    fn removeAll(value: any): bool {
+        return self._bag.removeAll(value);
+    }
 
-  /** The total number of additions still live. */
-  fn size(): int {
-    return self._bag.size();
-  }
+    /** The total number of additions still live. */
+    fn size(): int {
+        return self._bag.size();
+    }
 
-  /** How many distinct values the multiset holds. */
-  fn uniqueSize(): int {
-    return self._bag.uniqueSize();
-  }
+    /** How many distinct values the multiset holds. */
+    fn uniqueSize(): int {
+        return self._bag.uniqueSize();
+    }
 
-  /** True when the multiset holds nothing. */
-  fn isEmpty(): bool {
-    return self._bag.isEmpty();
-  }
+    /** True when the multiset holds nothing. */
+    fn isEmpty(): bool {
+        return self._bag.isEmpty();
+    }
 
-  /** Empties the multiset and returns it. */
-  fn clear(): Multiset {
-    self._bag.clear();
-    return self;
-  }
+    /** Empties the multiset and returns it. */
+    fn clear(): Multiset {
+        self._bag.clear();
+        return self;
+    }
 
-  /** Every occurrence, first-seen order. */
-  fn toArray(): array {
-    return self._bag.toArray();
-  }
+    /** Every occurrence, first-seen order. */
+    fn toArray(): array {
+        return self._bag.toArray();
+    }
 
-  /** One copy of each distinct value, first-seen order. */
-  fn unique(): array {
-    return self._bag.unique();
-  }
+    /** One copy of each distinct value, first-seen order. */
+    fn unique(): array {
+        return self._bag.unique();
+    }
 
-  /** A map from the multiset's type-tagged key to how many copies it holds. */
-  fn toMap(): map {
-    return self._bag.toMap();
-  }
+    /** A map from the multiset's type-tagged key to how many copies it holds. */
+    fn toMap(): map {
+        return self._bag.toMap();
+    }
 
-  /** Calls `f(element)` once per occurrence, first-seen order. */
-  fn each(f: function): Multiset {
-    self._bag.each(f);
-    return self;
-  }
+    /** Calls `f(element)` once per occurrence, first-seen order. */
+    fn each(f: function): Multiset {
+        self._bag.each(f);
+        return self;
+    }
 }

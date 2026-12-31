@@ -20,31 +20,31 @@ let StringWriter = writer.StringWriter;
 /** Splits `s` into lines on `\n`, dropping a trailing `\r` from each. */
 @MustUse
 fn splitLines(s: string): array {
-  return text.splitLines(s);
+    return text.splitLines(s);
 }
 
 /** Joins `lines` with `\n`, appending one final newline. */
 @MustUse
 fn joinLines(lines: array): string {
-  return text.joinLines(lines);
+    return text.joinLines(lines);
 }
 
 /** Splits `s` at the first `separator` into `{head, tail}`; `tail` is empty when the separator is absent. */
 @MustUse
 fn splitOnce(s: string, separator: string): map {
-  return text.splitOnce(s, separator);
+    return text.splitOnce(s, separator);
 }
 
 /** Prefixes every non-empty line of `s` with `prefix`. */
 @MustUse
 fn indent(s: string, prefix: string): string {
-  return text.indent(s, prefix);
+    return text.indent(s, prefix);
 }
 
 /** Removes the longest common leading whitespace from every line of `s`. */
 @MustUse
 fn dedent(s: string): string {
-  return text.dedent(s);
+    return text.dedent(s);
 }
 
 // Copies the rest of `reader` into `writer` and answers the number of code
@@ -53,7 +53,7 @@ fn dedent(s: string): string {
 /** Copies every character from `reader` to `writer` and returns the count. */
 @MustUse
 fn copy(reader: any, writer: any): int {
-  let chunk = reader.readAll();
-  writer.write(chunk);
-  return len(chunk);
+    let chunk = reader.readAll();
+    writer.write(chunk);
+    return len(chunk);
 }

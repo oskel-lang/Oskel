@@ -16,197 +16,197 @@ var defaultFamily: string = "";
 var defaultFile: string = "";
 
 fn setDefaultFont(family: string, file: string): void {
-  defaultFamily = family;
-  defaultFile = file;
+    defaultFamily = family;
+    defaultFile = file;
 }
 
 fn defaultFontFamily(): string {
-  return defaultFamily;
+    return defaultFamily;
 }
 
 fn defaultFontFile(): string {
-  return defaultFile;
+    return defaultFile;
 }
 
 fn isTextInput(node: any): bool {
-  let kind = type(node);
-  return kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
+    let kind = type(node);
+    return kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
 }
 
 fn max(a: any, b: any): any {
-  if (a > b) {
-    return a;
-  }
-  return b;
+    if (a > b) {
+        return a;
+    }
+    return b;
 }
 
 fn min(a: any, b: any): any {
-  if (a < b) {
-    return a;
-  }
-  return b;
+    if (a < b) {
+        return a;
+    }
+    return b;
 }
 
 // Passes the clipping ancestor's visible range down to a child. A container
 // that does not clip propagates its own range unchanged; the root carries
 // `0, 0`, which clears a stale range from an earlier placement.
 fn inheritViewport(parent: any, child: any): void {
-  _ = child.withVisibleRange(parent.visibleY, parent.visibleH);
+    _ = child.withVisibleRange(parent.visibleY, parent.visibleH);
 }
 
 // Stable paint order for a container's children: ascending `zIndex`, with
 // insertion order as the tie-break. Painting walks it forward and hit testing
 // walks it backward, so a higher layer paints later and wins the pointer.
 fn paintOrder(children: array): array {
-  let order = [];
-  var index = 0;
-  while (index < len(children)) {
-    order[len(order)] = index;
-    index = index + 1;
-  }
-  var current = 1;
-  while (current < len(order)) {
-    let key = order[current];
-    let z = children[key].zIndex;
-    var probe = current - 1;
-    while (probe >= 0 && children[order[probe]].zIndex > z) {
-      order[probe + 1] = order[probe];
-      probe = probe - 1;
+    let order = [];
+    var index = 0;
+    while (index < len(children)) {
+        order[len(order)] = index;
+        index = index + 1;
     }
-    order[probe + 1] = key;
-    current = current + 1;
-  }
-  return order;
+    var current = 1;
+    while (current < len(order)) {
+        let key = order[current];
+        let z = children[key].zIndex;
+        var probe = current - 1;
+        while (probe >= 0 && children[order[probe]].zIndex > z) {
+            order[probe + 1] = order[probe];
+            probe = probe - 1;
+        }
+        order[probe + 1] = key;
+        current = current + 1;
+    }
+    return order;
 }
 
 // The children a routed event can descend through. A container exposes
 // `children`, a single-child widget `child`, and a `Window` adds its overlay
 // and menu bar.
 fn _eventChildren(node: any): array {
-  let kids = [];
-  if (node.children != nil) {
-    for child in node.children {
-      kids[len(kids)] = child;
+    let kids = [];
+    if (node.children != nil) {
+        for child in node.children {
+            kids[len(kids)] = child;
+        }
     }
-  }
-  if (node.child != nil) {
-    kids[len(kids)] = node.child;
-  }
-  if (node.overlay != nil) {
-    kids[len(kids)] = node.overlay;
-  }
-  if (node.menuBar != nil) {
-    kids[len(kids)] = node.menuBar;
-  }
-  return kids;
+    if (node.child != nil) {
+        kids[len(kids)] = node.child;
+    }
+    if (node.overlay != nil) {
+        kids[len(kids)] = node.overlay;
+    }
+    if (node.menuBar != nil) {
+        kids[len(kids)] = node.menuBar;
+    }
+    return kids;
 }
 
 fn _eventPath(node: any, target: any, path: array): bool {
-  if (node == target) {
-    path[len(path)] = node;
-    return true;
-  }
-  for child in _eventChildren(node) {
-    if (_eventPath(child, target, path)) {
-      path[len(path)] = node;
-      return true;
+    if (node == target) {
+        path[len(path)] = node;
+        return true;
     }
-  }
-  return false;
+    for child in _eventChildren(node) {
+        if (_eventPath(child, target, path)) {
+            path[len(path)] = node;
+            return true;
+        }
+    }
+    return false;
 }
 
 // The root-to-target chain for `target`, or an empty array when the widget is
 // not part of `root`.
 fn eventPath(root: any, target: any): array {
-  let path = [];
-  if (target == nil || !_eventPath(root, target, path)) {
-    return [];
-  }
-  let reversed = [];
-  var index = len(path) - 1;
-  while (index >= 0) {
-    reversed[len(reversed)] = path[index];
-    index = index - 1;
-  }
-  return reversed;
+    let path = [];
+    if (target == nil || !_eventPath(root, target, path)) {
+        return [];
+    }
+    let reversed = [];
+    var index = len(path) - 1;
+    while (index >= 0) {
+        reversed[len(reversed)] = path[index];
+        index = index - 1;
+    }
+    return reversed;
 }
 
 // Capture from the root down, run the target, then bubble back up. A handler
 // that calls `stopPropagation` ends the walk; `preventDefault` only marks the
 // event handled.
 fn dispatchEvent(root: any, target: any, event: any): bool {
-  if (target == nil) {
-    return false;
-  }
-  var path = eventPath(root, target);
-  if (len(path) == 0) {
-    path = [target];
-  }
-  event.target = target;
-  event.phase = "capture";
-  var index = 0;
-  while (index < len(path) - 1) {
-    event.currentTarget = path[index];
-    _ = path[index].emit(event);
-    if (event.propagationStopped) {
-      return true;
+    if (target == nil) {
+        return false;
     }
-    index = index + 1;
-  }
-  event.phase = "target";
-  event.currentTarget = target;
-  _ = target.emit(event);
-  if (!event.bubbles || event.propagationStopped) {
+    var path = eventPath(root, target);
+    if (len(path) == 0) {
+        path = [target];
+    }
+    event.target = target;
+    event.phase = "capture";
+    var index = 0;
+    while (index < len(path) - 1) {
+        event.currentTarget = path[index];
+        _ = path[index].emit(event);
+        if (event.propagationStopped) {
+            return true;
+        }
+        index = index + 1;
+    }
+    event.phase = "target";
+    event.currentTarget = target;
+    _ = target.emit(event);
+    if (!event.bubbles || event.propagationStopped) {
+        return event.handled;
+    }
+    event.phase = "bubble";
+    index = len(path) - 2;
+    while (index >= 0) {
+        event.currentTarget = path[index];
+        _ = path[index].emit(event);
+        if (event.propagationStopped) {
+            return true;
+        }
+        index = index - 1;
+    }
     return event.handled;
-  }
-  event.phase = "bubble";
-  index = len(path) - 2;
-  while (index >= 0) {
-    event.currentTarget = path[index];
-    _ = path[index].emit(event);
-    if (event.propagationStopped) {
-      return true;
-    }
-    index = index - 1;
-  }
-  return event.handled;
 }
 
 fn dispatchNamed(root: any, kind: string, x: int, y: int, bubbles: bool): bool {
-  let target = root.hitTest(x, y);
-  let event = Event(kind, x, y, bubbles);
-  return dispatchEvent(root, target, event);
+    let target = root.hitTest(x, y);
+    let event = Event(kind, x, y, bubbles);
+    return dispatchEvent(root, target, event);
 }
 
 fn dispatchWheel(root: any, x: int, y: int, delta: int): bool {
-  let target = root.hitTest(x, y);
-  let event = Event("wheel", x, y, true);
-  event.delta = delta;
-  return dispatchEvent(root, target, event);
+    let target = root.hitTest(x, y);
+    let event = Event("wheel", x, y, true);
+    event.delta = delta;
+    return dispatchEvent(root, target, event);
 }
 
 // A key event starts at the focused widget, or at the root when nothing is
 // focused, so a window-level shortcut still works with no field selected.
 fn dispatchKey(root: any, key: string, ctrl: bool, shift: bool,
 alt: bool): bool {
-  var target = focusedNode(root);
-  if (target == nil) {
-    target = root;
-  }
-  let event = Event("keydown", target.x, target.y, true);
-  event.key = key;
-  event.ctrl = ctrl;
-  event.shift = shift;
-  event.alt = alt;
-  _ = dispatchEvent(root, target, event);
-  return event.defaultPrevented;
+    var target = focusedNode(root);
+    if (target == nil) {
+        target = root;
+    }
+    let event = Event("keydown", target.x, target.y, true);
+    event.key = key;
+    event.ctrl = ctrl;
+    event.shift = shift;
+    event.alt = alt;
+    _ = dispatchEvent(root, target, event);
+    return event.defaultPrevented;
 }
 
 // The default advance used when no renderer supplies a font metric. The
 // optional third argument is a font weight; the fixed advance ignores it, so a
 // headless layout stays deterministic.
 fn fixedAdvance(text: string, size: int, rest: any...): int {
-  return int(len(text) * size * 0.6);
+    return int(len(text) * size * 0.6);
 }
 
 // Splits `content` into lines no wider than `maxWidth`. Explicit newlines stay
@@ -214,97 +214,97 @@ fn fixedAdvance(text: string, size: int, rest: any...): int {
 // never overflows. The optional fifth argument is a font weight, forwarded to
 // a measurer that accepts one.
 fn wrapText(content: string, size: int, maxWidth: int, measure: function, rest: any...): array {
-  let weight = len(rest) > 0 ? rest[0] : 400;
-  let metric = (text: any, fontSize: any) => {
-    if (weight == 400) {
-      return measure(text, fontSize);
-    }
-    return measure(text, fontSize, weight);
-  };
-  let lines = [];
-  for paragraph in content.split("\n") {
-    if (paragraph == "") {
-      lines[len(lines)] = "";
-      continue;
-    }
-    var current = "";
-    for word in paragraph.split(" ") {
-      if (word == "") {
-        continue;
-      }
-      let candidate = current == "" ? word : current + " " + word;
-      if (metric(candidate, size) <= maxWidth) {
-        current = candidate;
-        continue;
-      }
-      if (current != "") {
-        lines[len(lines)] = current;
-        current = "";
-      }
-      if (metric(word, size) <= maxWidth) {
-        current = word;
-        continue;
-      }
-      var piece = "";
-      for ch in word {
-        let next = piece + ch;
-        if (piece != "" && metric(next, size) > maxWidth) {
-          lines[len(lines)] = piece;
-          piece = ch;
-        } else {
-          piece = next;
+    let weight = len(rest) > 0 ? rest[0] : 400;
+    let metric = (text: any, fontSize: any) => {
+        if (weight == 400) {
+            return measure(text, fontSize);
         }
-      }
-      current = piece;
+        return measure(text, fontSize, weight);
+    };
+    let lines = [];
+    for paragraph in content.split("\n") {
+        if (paragraph == "") {
+            lines[len(lines)] = "";
+            continue;
+        }
+        var current = "";
+        for word in paragraph.split(" ") {
+            if (word == "") {
+                continue;
+            }
+            let candidate = current == "" ? word : current + " " + word;
+            if (metric(candidate, size) <= maxWidth) {
+                current = candidate;
+                continue;
+            }
+            if (current != "") {
+                lines[len(lines)] = current;
+                current = "";
+            }
+            if (metric(word, size) <= maxWidth) {
+                current = word;
+                continue;
+            }
+            var piece = "";
+            for ch in word {
+                let next = piece + ch;
+                if (piece != "" && metric(next, size) > maxWidth) {
+                    lines[len(lines)] = piece;
+                    piece = ch;
+                } else {
+                    piece = next;
+                }
+            }
+            current = piece;
+        }
+        if (current != "") {
+            lines[len(lines)] = current;
+        }
     }
-    if (current != "") {
-      lines[len(lines)] = current;
+    if (len(lines) == 0) {
+        lines[len(lines)] = "";
     }
-  }
-  if (len(lines) == 0) {
-    lines[len(lines)] = "";
-  }
-  return lines;
+    return lines;
 }
 
 fn contains(node: any, x: int, y: int): bool {
-  return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
+    return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
 }
 
 fn clampUnit(value: double): double {
-  if (value < 0.0) {
-    return 0.0;
-  }
-  if (value > 1.0) {
-    return 1.0;
-  }
-  return value;
+    if (value < 0.0) {
+        return 0.0;
+    }
+    if (value > 1.0) {
+        return 1.0;
+    }
+    return value;
 }
 
 // Blends two `0xAARRGGBB` colours channel by channel, rounding to the nearest
 // step so the two ends are exact: a progress of 0 answers `from` and 1 answers
 // `to`, byte for byte.
 fn lerpColor(from: int, to: int, progress: double): int {
-  let p = clampUnit(progress);
-  if (p <= 0.0) {
-    return from;
-  }
-  if (p >= 1.0) {
-    return to;
-  }
-  let fa = (from >> 24) & 0xFF;
-  let fr = (from >> 16) & 0xFF;
-  let fg = (from >> 8) & 0xFF;
-  let fb = from & 0xFF;
-  let ta = (to >> 24) & 0xFF;
-  let tr = (to >> 16) & 0xFF;
-  let tg = (to >> 8) & 0xFF;
-  let tb = to & 0xFF;
-  let a = int(double(fa) + double(ta - fa) * p + 0.5);
-  let r = int(double(fr) + double(tr - fr) * p + 0.5);
-  let g = int(double(fg) + double(tg - fg) * p + 0.5);
-  let b = int(double(fb) + double(tb - fb) * p + 0.5);
-  return (a << 24) | (r << 16) | (g << 8) | b;
+    let p = clampUnit(progress);
+    if (p <= 0.0) {
+        return from;
+    }
+    if (p >= 1.0) {
+        return to;
+    }
+    let fa = (from >> 24) & 0xFF;
+    let fr = (from >> 16) & 0xFF;
+    let fg = (from >> 8) & 0xFF;
+    let fb = from & 0xFF;
+    let ta = (to >> 24) & 0xFF;
+    let tr = (to >> 16) & 0xFF;
+    let tg = (to >> 8) & 0xFF;
+    let tb = to & 0xFF;
+    let a = int(double(fa) + double(ta - fa) * p + 0.5);
+    let r = int(double(fr) + double(tr - fr) * p + 0.5);
+    let g = int(double(fg) + double(tg - fg) * p + 0.5);
+    let b = int(double(fb) + double(tb - fb) * p + 0.5);
+    return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
 // The fill of a control in the state it is in, with the hover and press fades
@@ -312,54 +312,54 @@ fn lerpColor(from: int, to: int, progress: double): int {
 // off is not a hover -- and a tree nobody ticks snaps, so a headless render is
 // deterministic.
 fn stateFill(node: any, base: int, hover: int, pressed: int, disabled: int): int {
-  if (node.disabled) {
-    return disabled;
-  }
-  if (node._tickAt < 0.0) {
-    if (node.pressed) {
-      return pressed;
+    if (node.disabled) {
+        return disabled;
     }
-    if (node.hover) {
-      return hover;
+    if (node._tickAt < 0.0) {
+        if (node.pressed) {
+            return pressed;
+        }
+        if (node.hover) {
+            return hover;
+        }
+        return base;
     }
-    return base;
-  }
-  let hovered = lerpColor(base, hover, node.hoverT);
-  return lerpColor(hovered, pressed, node.pressT);
+    let hovered = lerpColor(base, hover, node.hoverT);
+    return lerpColor(hovered, pressed, node.pressT);
 }
 
 // The children a widget query descends through: a container's `children`, a
 // single-child widget's `child`, and a `Window`'s overlay and menu bar.
 fn _widgetChildren(node: any): array {
-  let kids = [];
-  if (node.children != nil) {
-    for child in node.children {
-      kids[len(kids)] = child;
+    let kids = [];
+    if (node.children != nil) {
+        for child in node.children {
+            kids[len(kids)] = child;
+        }
     }
-  }
-  if (node.child != nil) {
-    kids[len(kids)] = node.child;
-  }
-  if (node.overlay != nil) {
-    kids[len(kids)] = node.overlay;
-  }
-  if (node.menuBar != nil) {
-    kids[len(kids)] = node.menuBar;
-  }
-  return kids;
+    if (node.child != nil) {
+        kids[len(kids)] = node.child;
+    }
+    if (node.overlay != nil) {
+        kids[len(kids)] = node.overlay;
+    }
+    if (node.menuBar != nil) {
+        kids[len(kids)] = node.menuBar;
+    }
+    return kids;
 }
 
 fn findById(node: any, id: string): any {
-  if (node.id == id) {
-    return node;
-  }
-  for child in _widgetChildren(node) {
-    let hit = findById(child, id);
-    if (hit != nil) {
-      return hit;
+    if (node.id == id) {
+        return node;
     }
-  }
-  return nil;
+    for child in _widgetChildren(node) {
+        let hit = findById(child, id);
+        if (hit != nil) {
+            return hit;
+        }
+    }
+    return nil;
 }
 
 // Advances the hover and press fade of every widget in the tree, without
@@ -371,76 +371,76 @@ fn findById(node: any, id: string): any {
 // every command, gradient and shadow included, and a nested layer multiplies
 // because the inner fade has already run.
 fn collectLayer(node: any, out: array): void {
-  let alpha = node.opacity;
-  if (alpha == nil || alpha >= 1.0) {
+    let alpha = node.opacity;
+    if (alpha == nil || alpha >= 1.0) {
+        node.collect(out);
+        return;
+    }
+    if (alpha <= 0.0) {
+        return;
+    }
+    let from = len(out);
     node.collect(out);
-    return;
-  }
-  if (alpha <= 0.0) {
-    return;
-  }
-  let from = len(out);
-  node.collect(out);
-  fadeRange(out, from, len(out), alpha);
+    fadeRange(out, from, len(out), alpha);
 }
 
 // Scales the alpha of every colour in `out[from..to)`.
 fn fadeRange(out: array, from: int, to: int, alpha: double): void {
-  var i = from;
-  while (i < to) {
-    let command = out[i];
-    if (command.color != nil && command.color != 0) {
-      command.color = fadeColor(command.color, alpha);
+    var i = from;
+    while (i < to) {
+        let command = out[i];
+        if (command.color != nil && command.color != 0) {
+            command.color = fadeColor(command.color, alpha);
+        }
+        if (command.style != nil) {
+            let style = command.style;
+            if (style.gradientTo != nil && style.gradientTo != 0) {
+                style.gradientTo = fadeColor(style.gradientTo, alpha);
+            }
+            if (style.shadowColor != nil && style.shadowColor != 0) {
+                style.shadowColor = fadeColor(style.shadowColor, alpha);
+            }
+        }
+        i = i + 1;
     }
-    if (command.style != nil) {
-      let style = command.style;
-      if (style.gradientTo != nil && style.gradientTo != 0) {
-        style.gradientTo = fadeColor(style.gradientTo, alpha);
-      }
-      if (style.shadowColor != nil && style.shadowColor != 0) {
-        style.shadowColor = fadeColor(style.shadowColor, alpha);
-      }
-    }
-    i = i + 1;
-  }
 }
 
 // The row fade, driven from the walk rather than from the widget: only a row
 // widget has a `hoverIndex`, and the walk already visits every node. A missing
 // field reads as nil, so a node that paints no rows is skipped.
 fn tickRow(node: any): bool {
-  if (node.hoverIndex == nil) {
-    return false;
-  }
-  if (node.rowTracked != node.hoverIndex) {
-    node.rowPrev = node.rowTracked;
-    node.rowTracked = node.hoverIndex;
-    if (node.transitionMs <= 0) {
-      node.rowT = 1.0;
-      node.rowPrev = -1;
-      return true;
+    if (node.hoverIndex == nil) {
+        return false;
     }
-    node.rowT = 0.0;
-    node.rowAt = clock();
+    if (node.rowTracked != node.hoverIndex) {
+        node.rowPrev = node.rowTracked;
+        node.rowTracked = node.hoverIndex;
+        if (node.transitionMs <= 0) {
+            node.rowT = 1.0;
+            node.rowPrev = -1;
+            return true;
+        }
+        node.rowT = 0.0;
+        node.rowAt = clock();
+        return true;
+    }
+    if (node.rowT >= 1.0) {
+        return false;
+    }
+    let now = clock();
+    let elapsed = now - node.rowAt;
+    node.rowAt = now;
+    if (node.transitionMs <= 0) {
+        node.rowT = 1.0;
+        node.rowPrev = -1;
+        return true;
+    }
+    node.rowT = node.rowT + elapsed * 1000.0 / double(node.transitionMs);
+    if (node.rowT >= 1.0) {
+        node.rowT = 1.0;
+        node.rowPrev = -1;
+    }
     return true;
-  }
-  if (node.rowT >= 1.0) {
-    return false;
-  }
-  let now = clock();
-  let elapsed = now - node.rowAt;
-  node.rowAt = now;
-  if (node.transitionMs <= 0) {
-    node.rowT = 1.0;
-    node.rowPrev = -1;
-    return true;
-  }
-  node.rowT = node.rowT + elapsed * 1000.0 / double(node.transitionMs);
-  if (node.rowT >= 1.0) {
-    node.rowT = 1.0;
-    node.rowPrev = -1;
-  }
-  return true;
 }
 
 // How much of a row's hover colour to paint: the row under the pointer fades
@@ -448,123 +448,123 @@ fn tickRow(node: any): bool {
 // tree answers 1 for the hovered row and 0 for the rest, which is exactly what
 // the painters did before the fade existed.
 fn rowHoverAlpha(node: any, index: int): double {
-  if (index == node.hoverIndex) {
-    return node.rowT;
-  }
-  if (node.rowT < 1.0 && index == node.rowPrev) {
-    return 1.0 - node.rowT;
-  }
-  return 0.0;
+    if (index == node.hoverIndex) {
+        return node.rowT;
+    }
+    if (node.rowT < 1.0 && index == node.rowPrev) {
+        return 1.0 - node.rowT;
+    }
+    return 0.0;
 }
 
 // `color` with its alpha scaled by `alpha`, so a fading row is a translucent
 // rect over whatever the row already has instead of a second opaque colour.
 fn fadeColor(color: int, alpha: double): int {
-  if (alpha >= 1.0) {
-    return color;
-  }
-  let a = int(double((color >> 24) & 0xFF) * clampUnit(alpha));
-  return (a << 24) | (color & 0x00FFFFFF);
+    if (alpha >= 1.0) {
+        return color;
+    }
+    let a = int(double((color >> 24) & 0xFF) * clampUnit(alpha));
+    return (a << 24) | (color & 0x00FFFFFF);
 }
 
 fn tickTransitions(node: any): bool {
-  var changed = node.tickTransition();
-  if (tickRow(node)) {
-    changed = true;
-  }
-  if (node.children != nil) {
-    for child in node.children {
-      if (tickTransitions(child)) {
+    var changed = node.tickTransition();
+    if (tickRow(node)) {
         changed = true;
-      }
     }
-  }
-  if (node.child != nil && tickTransitions(node.child)) {
-    changed = true;
-  }
-  if (node.overlay != nil && tickTransitions(node.overlay)) {
-    changed = true;
-  }
-  if (node.menuBar != nil && tickTransitions(node.menuBar)) {
-    changed = true;
-  }
-  return changed;
+    if (node.children != nil) {
+        for child in node.children {
+            if (tickTransitions(child)) {
+                changed = true;
+            }
+        }
+    }
+    if (node.child != nil && tickTransitions(node.child)) {
+        changed = true;
+    }
+    if (node.overlay != nil && tickTransitions(node.overlay)) {
+        changed = true;
+    }
+    if (node.menuBar != nil && tickTransitions(node.menuBar)) {
+        changed = true;
+    }
+    return changed;
 }
 
 fn collectWhere(node: any, predicate: function, out: array): void {
-  if (predicate(node)) {
-    out[len(out)] = node;
-  }
-  for child in _widgetChildren(node) {
-    collectWhere(child, predicate, out);
-  }
+    if (predicate(node)) {
+        out[len(out)] = node;
+    }
+    for child in _widgetChildren(node) {
+        collectWhere(child, predicate, out);
+    }
 }
 
 fn _widgetPath(node: any, target: any, path: array): bool {
-  if (node == target) {
-    path[len(path)] = node;
-    return true;
-  }
-  for child in _widgetChildren(node) {
-    if (_widgetPath(child, target, path)) {
-      path[len(path)] = node;
-      return true;
+    if (node == target) {
+        path[len(path)] = node;
+        return true;
     }
-  }
-  return false;
+    for child in _widgetChildren(node) {
+        if (_widgetPath(child, target, path)) {
+            path[len(path)] = node;
+            return true;
+        }
+    }
+    return false;
 }
 
 // The root-to-target chain, or an empty array when `target` is not in `root`.
 fn widgetPath(root: any, target: any): array {
-  let path = [];
-  if (target == nil || !_widgetPath(root, target, path)) {
-    return [];
-  }
-  let reversed = [];
-  var index = len(path) - 1;
-  while (index >= 0) {
-    reversed[len(reversed)] = path[index];
-    index = index - 1;
-  }
-  return reversed;
+    let path = [];
+    if (target == nil || !_widgetPath(root, target, path)) {
+        return [];
+    }
+    let reversed = [];
+    var index = len(path) - 1;
+    while (index >= 0) {
+        reversed[len(reversed)] = path[index];
+        index = index - 1;
+    }
+    return reversed;
 }
 
 // Moves every `Scroll` on the chain so `target` is inside its viewport. The
 // inner scroll runs first, so an outer adjustment does not invalidate it.
 fn scrollIntoView(root: any, target: any): bool {
-  let path = widgetPath(root, target);
-  if (len(path) == 0) {
-    return false;
-  }
-  var changed = false;
-  var index = len(path) - 1;
-  while (index >= 0) {
-    let node = path[index];
-    if (type(node) == "Scroll") {
-      if (target.y < node.y) {
-        if (node.scrollTo(node.offset - (node.y - target.y))) {
-          changed = true;
-        }
-      } else if (target.y + target.h > node.y + node.h) {
-        if (node.scrollTo(node.offset + target.y + target.h - (node.y + node.h))) {
-          changed = true;
-        }
-      }
-      if (node.horizontal) {
-        if (target.x < node.x) {
-          if (node.scrollToX(node.offsetX - (node.x - target.x))) {
-            changed = true;
-          }
-        } else if (target.x + target.w > node.x + node.w) {
-          if (node.scrollToX(node.offsetX + target.x + target.w - (node.x + node.w))) {
-            changed = true;
-          }
-        }
-      }
+    let path = widgetPath(root, target);
+    if (len(path) == 0) {
+        return false;
     }
-    index = index - 1;
-  }
-  return changed;
+    var changed = false;
+    var index = len(path) - 1;
+    while (index >= 0) {
+        let node = path[index];
+        if (type(node) == "Scroll") {
+            if (target.y < node.y) {
+                if (node.scrollTo(node.offset - (node.y - target.y))) {
+                    changed = true;
+                }
+            } else if (target.y + target.h > node.y + node.h) {
+                if (node.scrollTo(node.offset + target.y + target.h - (node.y + node.h))) {
+                    changed = true;
+                }
+            }
+            if (node.horizontal) {
+                if (target.x < node.x) {
+                    if (node.scrollToX(node.offsetX - (node.x - target.x))) {
+                        changed = true;
+                    }
+                } else if (target.x + target.w > node.x + node.w) {
+                    if (node.scrollToX(node.offsetX + target.x + target.w - (node.x + node.w))) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        index = index - 1;
+    }
+    return changed;
 }
 
 // Frame cost: a renderer rebuilds the display list on every frame, and a fresh
@@ -582,31 +582,31 @@ var _reusingCommands: bool = false;
 // The buffer the next `collect` fills. Its commands are valid until the call
 // after the next one.
 fn beginReusedCommands(): array {
-  _commandBuffer = 1 - _commandBuffer;
-  _commandCursor = 0;
-  _reusingCommands = true;
-  return _commandBuffers[_commandBuffer];
+    _commandBuffer = 1 - _commandBuffer;
+    _commandCursor = 0;
+    _reusingCommands = true;
+    return _commandBuffers[_commandBuffer];
 }
 
 // Ends a reused collection, dropping the commands the buffer's previous use
 // left past the cursor, and returns to the fresh-map path.
 fn endReusedCommands(out: array): array {
-  while (len(out) > _commandCursor) {
-    _ = out.pop();
-  }
-  _reusingCommands = false;
-  return out;
+    while (len(out) > _commandCursor) {
+        _ = out.pop();
+    }
+    _reusingCommands = false;
+    return out;
 }
 
 // A fresh list for `commands`, which keeps the historical contract: every call
 // allocates its own commands and a caller may hold the result indefinitely.
 fn beginFreshCommands(): array {
-  _reusingCommands = false;
-  return [];
+    _reusingCommands = false;
+    return [];
 }
 
 fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): map {
-  return pushRound(out, kind, x, y, w, h, color, content, size, 0);
+    return pushRound(out, kind, x, y, w, h, color, content, size, 0);
 }
 
 // A command whose rectangle has rounded corners of `radius` pixels. A radius
@@ -623,843 +623,843 @@ fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, co
 //   shadowColor, shadowBlur, shadowDy  an elevation (see `withShadow`)
 fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 color: int, content: string, size: int, radius: int): map {
-  var command: any = nil;
-  if (_reusingCommands && _commandCursor < len(out)) {
-    command = out[_commandCursor];
-    // A style map belongs to one command, so a reused one must not keep the
-    // previous frame's weight, shadow or gradient.
-    if (command.style != nil) {
-      command.delete("style");
+    var command: any = nil;
+    if (_reusingCommands && _commandCursor < len(out)) {
+        command = out[_commandCursor];
+        // A style map belongs to one command, so a reused one must not keep the
+        // previous frame's weight, shadow or gradient.
+        if (command.style != nil) {
+            command.delete("style");
+        }
+    } else {
+        command = {};
+        out[len(out)] = command;
     }
-  } else {
-    command = {};
-    out[len(out)] = command;
-  }
-  command.kind = kind;
-  command.x = x;
-  command.y = y;
-  command.w = w;
-  command.h = h;
-  command.color = color;
-  command.text = content;
-  command.size = size;
-  command.radius = radius;
-  command.family = defaultFamily;
-  command.fontFile = defaultFile;
-  _commandCursor = _commandCursor + 1;
-  return command;
+    command.kind = kind;
+    command.x = x;
+    command.y = y;
+    command.w = w;
+    command.h = h;
+    command.color = color;
+    command.text = content;
+    command.size = size;
+    command.radius = radius;
+    command.family = defaultFamily;
+    command.fontFile = defaultFile;
+    _commandCursor = _commandCursor + 1;
+    return command;
 }
 
 // The command's style map, created on first use.
 fn styleOf(cmd: map): map {
-  if (cmd.style == nil) {
-    cmd.style = {};
-  }
-  return cmd.style;
+    if (cmd.style == nil) {
+        cmd.style = {};
+    }
+    return cmd.style;
 }
 
 // A `weight` (100..900), `align` (0 left, 1 center, 2 right) and
 // `letterSpacing` (extra pixels between code points) for a text command.
 fn withTextStyle(cmd: map, weight: int, align: int, letterSpacing: int): map {
-  let style = styleOf(cmd);
-  style.weight = weight;
-  style.align = align;
-  style.letterSpacing = letterSpacing;
-  return cmd;
+    let style = styleOf(cmd);
+    style.weight = weight;
+    style.align = align;
+    style.letterSpacing = letterSpacing;
+    return cmd;
 }
 
 // A radius mask: bit 0 top-left, bit 1 top-right, bit 2 bottom-right and
 // bit 3 bottom-left. A clear bit squares that corner; `radius` is the value
 // the set corners use.
 fn withCorners(cmd: map, corners: int): map {
-  styleOf(cmd).corners = corners;
-  return cmd;
+    styleOf(cmd).corners = corners;
+    return cmd;
 }
 
 // A linear fill from `color` to `to`. `direction` is 0 for top-to-bottom and
 // 1 for left-to-right.
 fn withGradient(cmd: map, to: int, direction: int): map {
-  let style = styleOf(cmd);
-  style.gradientTo = to;
-  style.gradientDir = direction;
-  return cmd;
+    let style = styleOf(cmd);
+    style.gradientTo = to;
+    style.gradientDir = direction;
+    return cmd;
 }
 
 // An elevation: a blurred copy of the command's rounded rectangle, offset
 // `dy` pixels down. `blur` is the blur radius in pixels and `color` its ARGB
 // value. A zero `color` disables the shadow.
 fn withShadow(cmd: map, color: int, blur: int, dy: int): map {
-  let style = styleOf(cmd);
-  style.shadowColor = color;
-  style.shadowBlur = blur;
-  style.shadowDy = dy;
-  return cmd;
+    let style = styleOf(cmd);
+    style.shadowColor = color;
+    style.shadowBlur = blur;
+    style.shadowDy = dy;
+    return cmd;
 }
 
 // Reads a style integer without requiring the key.
 fn styleInt(cmd: map, key: string, fallback: int): int {
-  if (cmd.style == nil) {
-    return fallback;
-  }
-  let value = cmd.style[key];
-  if (value == nil) {
-    return fallback;
-  }
-  return value;
+    if (cmd.style == nil) {
+        return fallback;
+    }
+    let value = cmd.style[key];
+    if (value == nil) {
+        return fallback;
+    }
+    return value;
 }
 
 // Reads a style boolean without requiring the key.
 fn styleBool(cmd: map, key: string, fallback: bool): bool {
-  if (cmd.style == nil) {
-    return fallback;
-  }
-  let value = cmd.style[key];
-  if (value == nil) {
-    return fallback;
-  }
-  return value;
+    if (cmd.style == nil) {
+        return fallback;
+    }
+    let value = cmd.style[key];
+    if (value == nil) {
+        return fallback;
+    }
+    return value;
 }
 
 // A stroked line: the icon vocabulary is built from these segments, so a
 // renderer needs one primitive instead of a glyph font or an image asset.
 fn pushLine(out: array, x1: int, y1: int, x2: int, y2: int, color: int, width: int): void {
-  push(out, "line", x1, y1, x2, y2, color, "", width);
+    push(out, "line", x1, y1, x2, y2, color, "", width);
 }
 
 // True when `name` is one of the vector icons `icon` draws.
 fn isIcon(name: string): bool {
-  return name == "chevron-right" || name == "chevron-left" ||
-  name == "chevron-down" || name == "chevron-up" || name == "check" ||
-  name == "plus" || name == "minus" || name == "x" ||
-  name == "arrow-left" || name == "arrow-right" ||
-  name == "chevrons-left" || name == "chevrons-right" || name == "file";
+    return name == "chevron-right" || name == "chevron-left" ||
+    name == "chevron-down" || name == "chevron-up" || name == "check" ||
+    name == "plus" || name == "minus" || name == "x" ||
+    name == "arrow-left" || name == "arrow-right" ||
+    name == "chevrons-left" || name == "chevrons-right" || name == "file";
 }
 
 // Draws a named vector icon inside the `size` square at `x, y`. The geometry
 // is deliberately simple: chevrons, checks, plus/minus, crosses and arrows.
 fn icon(out: array, name: string, x: int, y: int, size: int, color: int): void {
-  let stroke = max(1, size / 6);
-  let a = x + max(2, size / 5);
-  let b = x + size / 2;
-  let c = x + size - max(2, size / 5);
-  let d = y + max(2, size / 5);
-  let e = y + size / 2;
-  let f = y + size - max(2, size / 5);
-  if (name == "chevron-right") {
-    pushLine(out, a, d, b, e, color, stroke);
-    pushLine(out, b, e, a, f, color, stroke);
-  } else if (name == "chevron-left") {
-    pushLine(out, c, d, b, e, color, stroke);
-    pushLine(out, b, e, c, f, color, stroke);
-  } else if (name == "chevron-down") {
-    pushLine(out, a, d, b, f, color, stroke);
-    pushLine(out, b, f, c, d, color, stroke);
-  } else if (name == "chevron-up") {
-    pushLine(out, a, f, b, d, color, stroke);
-    pushLine(out, b, d, c, f, color, stroke);
-  } else if (name == "check") {
-    pushLine(out, a, e, b, f, color, stroke);
-    pushLine(out, b, f, c, d, color, stroke);
-  } else if (name == "plus") {
-    pushLine(out, a, e, c, e, color, stroke);
-    pushLine(out, b, d, b, f, color, stroke);
-  } else if (name == "minus") {
-    pushLine(out, a, e, c, e, color, stroke);
-  } else if (name == "x") {
-    pushLine(out, a, d, c, f, color, stroke);
-    pushLine(out, c, d, a, f, color, stroke);
-  } else if (name == "arrow-left") {
-    pushLine(out, c, e, a, e, color, stroke);
-    pushLine(out, a, e, b, d, color, stroke);
-    pushLine(out, a, e, b, f, color, stroke);
-  } else if (name == "arrow-right") {
-    pushLine(out, a, e, c, e, color, stroke);
-    pushLine(out, c, e, b, d, color, stroke);
-    pushLine(out, c, e, b, f, color, stroke);
-  } else if (name == "chevrons-right") {
-    pushLine(out, a, d, b, e, color, stroke);
-    pushLine(out, b, e, a, f, color, stroke);
-    pushLine(out, b, d, c, e, color, stroke);
-    pushLine(out, c, e, b, f, color, stroke);
-  } else if (name == "chevrons-left") {
-    pushLine(out, c, d, b, e, color, stroke);
-    pushLine(out, b, e, c, f, color, stroke);
-    pushLine(out, b, d, a, e, color, stroke);
-    pushLine(out, a, e, b, f, color, stroke);
-  } else if (name == "file") {
-    pushLine(out, a, d, c, d, color, stroke);
-    pushLine(out, c, d, c, f, color, stroke);
-    pushLine(out, c, f, a, f, color, stroke);
-    pushLine(out, a, f, a, d, color, stroke);
-    pushLine(out, a + 2, d + 3, c - 2, d + 3, color, stroke);
-    pushLine(out, a + 2, d + 6, c - 2, d + 6, color, stroke);
-  }
+    let stroke = max(1, size / 6);
+    let a = x + max(2, size / 5);
+    let b = x + size / 2;
+    let c = x + size - max(2, size / 5);
+    let d = y + max(2, size / 5);
+    let e = y + size / 2;
+    let f = y + size - max(2, size / 5);
+    if (name == "chevron-right") {
+        pushLine(out, a, d, b, e, color, stroke);
+        pushLine(out, b, e, a, f, color, stroke);
+    } else if (name == "chevron-left") {
+        pushLine(out, c, d, b, e, color, stroke);
+        pushLine(out, b, e, c, f, color, stroke);
+    } else if (name == "chevron-down") {
+        pushLine(out, a, d, b, f, color, stroke);
+        pushLine(out, b, f, c, d, color, stroke);
+    } else if (name == "chevron-up") {
+        pushLine(out, a, f, b, d, color, stroke);
+        pushLine(out, b, d, c, f, color, stroke);
+    } else if (name == "check") {
+        pushLine(out, a, e, b, f, color, stroke);
+        pushLine(out, b, f, c, d, color, stroke);
+    } else if (name == "plus") {
+        pushLine(out, a, e, c, e, color, stroke);
+        pushLine(out, b, d, b, f, color, stroke);
+    } else if (name == "minus") {
+        pushLine(out, a, e, c, e, color, stroke);
+    } else if (name == "x") {
+        pushLine(out, a, d, c, f, color, stroke);
+        pushLine(out, c, d, a, f, color, stroke);
+    } else if (name == "arrow-left") {
+        pushLine(out, c, e, a, e, color, stroke);
+        pushLine(out, a, e, b, d, color, stroke);
+        pushLine(out, a, e, b, f, color, stroke);
+    } else if (name == "arrow-right") {
+        pushLine(out, a, e, c, e, color, stroke);
+        pushLine(out, c, e, b, d, color, stroke);
+        pushLine(out, c, e, b, f, color, stroke);
+    } else if (name == "chevrons-right") {
+        pushLine(out, a, d, b, e, color, stroke);
+        pushLine(out, b, e, a, f, color, stroke);
+        pushLine(out, b, d, c, e, color, stroke);
+        pushLine(out, c, e, b, f, color, stroke);
+    } else if (name == "chevrons-left") {
+        pushLine(out, c, d, b, e, color, stroke);
+        pushLine(out, b, e, c, f, color, stroke);
+        pushLine(out, b, d, a, e, color, stroke);
+        pushLine(out, a, e, b, f, color, stroke);
+    } else if (name == "file") {
+        pushLine(out, a, d, c, d, color, stroke);
+        pushLine(out, c, d, c, f, color, stroke);
+        pushLine(out, c, f, a, f, color, stroke);
+        pushLine(out, a, f, a, d, color, stroke);
+        pushLine(out, a + 2, d + 3, c - 2, d + 3, color, stroke);
+        pushLine(out, a + 2, d + 6, c - 2, d + 6, color, stroke);
+    }
 }
 
 // A check box: a one-pixel outline plus a check when `checked`.
 fn checkBox(out: array, x: int, y: int, size: int, color: int, checked: bool): void {
-  let edge = max(1, size / 10);
-  let right = x + size;
-  let bottom = y + size;
-  pushLine(out, x, y, right, y, color, edge);
-  pushLine(out, right, y, right, bottom, color, edge);
-  pushLine(out, right, bottom, x, bottom, color, edge);
-  pushLine(out, x, bottom, x, y, color, edge);
-  if (checked) {
-    icon(out, "check", x + 2, y + 2, size - 4, color);
-  }
+    let edge = max(1, size / 10);
+    let right = x + size;
+    let bottom = y + size;
+    pushLine(out, x, y, right, y, color, edge);
+    pushLine(out, right, y, right, bottom, color, edge);
+    pushLine(out, right, bottom, x, bottom, color, edge);
+    pushLine(out, x, bottom, x, y, color, edge);
+    if (checked) {
+        icon(out, "check", x + 2, y + 2, size - 4, color);
+    }
 }
 
 // Container kinds that hold an array of children. `RadioGroup` and `FormField`
 // extend `Column`, `TabView` owns a header and a body, and the layout
 // containers walk the same way.
 fn isColumnLike(kind: string): bool {
-  return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-  kind == "FormField" || kind == "ToastStack" ||
-  kind == "DateRangePicker" ||
-  kind == "Carousel" ||
-  kind == "TagInput" ||
-  kind == "FlexLayout" ||
-  kind == "GridLayout" || kind == "StackLayout" ||
-  kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
-  kind == "EmptyState" || kind == "Toolbar" || kind == "StatusBar";
+    return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
+    kind == "FormField" || kind == "ToastStack" ||
+    kind == "DateRangePicker" ||
+    kind == "Carousel" ||
+    kind == "TagInput" ||
+    kind == "FlexLayout" ||
+    kind == "GridLayout" || kind == "StackLayout" ||
+    kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
+    kind == "EmptyState" || kind == "Toolbar" || kind == "StatusBar";
 }
 
 // Container kinds that hold one child. `Card` extends `Panel`; `Expander` and
 // `Modal` hide their child while collapsed or invisible, which `visibleChild`
 // answers.
 fn isSingleChild(kind: string): bool {
-  return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
-  kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
-  kind == "Modal" || kind == "Dialog" || kind == "Animated" ||
-  kind == "Drawer" || kind == "Popover";
+    return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
+    kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
+    kind == "Modal" || kind == "Dialog" || kind == "Animated" ||
+    kind == "Drawer" || kind == "Popover";
 }
 
 fn visibleChild(node: any): any {
-  if (type(node) == "Expander" && !node.expanded) {
-    return nil;
-  }
-  if ((type(node) == "Modal" || type(node) == "Dialog") && !node.visible) {
-    return nil;
-  }
-  if (type(node) == "Drawer" && !node.open) {
-    return nil;
-  }
-  if (type(node) == "Popover") {
-    return node.open ? node.content : nil;
-  }
-  return node.child;
+    if (type(node) == "Expander" && !node.expanded) {
+        return nil;
+    }
+    if ((type(node) == "Modal" || type(node) == "Dialog") && !node.visible) {
+        return nil;
+    }
+    if (type(node) == "Drawer" && !node.open) {
+        return nil;
+    }
+    if (type(node) == "Popover") {
+        return node.open ? node.content : nil;
+    }
+    return node.child;
 }
 
 // Visits every widget in paint order, including the window's menu bar and
 // overlay and every submenu a menu owns, open or not. `applyTheme` is the
 // reason it exists: a theme must reach the popups a menu creates at run time.
 fn walk(node: any, visit: function): void {
-  if (node == nil) {
-    return;
-  }
-  visit(node);
-  let kind = type(node);
-  if (kind == "Window") {
-    if (node.menuBar != nil) {
-      walk(node.menuBar, visit);
+    if (node == nil) {
+        return;
     }
-    walk(node.child, visit);
-    if (node.overlay != nil) {
-      walk(node.overlay, visit);
+    visit(node);
+    let kind = type(node);
+    if (kind == "Window") {
+        if (node.menuBar != nil) {
+            walk(node.menuBar, visit);
+        }
+        walk(node.child, visit);
+        if (node.overlay != nil) {
+            walk(node.overlay, visit);
+        }
+        return;
     }
-    return;
-  }
-  if (kind == "Menu" || kind == "ContextMenu") {
-    for key in node.submenus {
-      walk(node.submenus[key], visit);
+    if (kind == "Menu" || kind == "ContextMenu") {
+        for key in node.submenus {
+            walk(node.submenus[key], visit);
+        }
+        return;
     }
-    return;
-  }
-  if (kind == "SplitButton") {
-    walk(node.menu, visit);
-    return;
-  }
-  if (kind == "MenuBar") {
-    for menu in node.menus {
-      walk(menu, visit);
+    if (kind == "SplitButton") {
+        walk(node.menu, visit);
+        return;
     }
-    return;
-  }
-  if (kind == "Accordion") {
-    for item in node.items {
-      walk(item.child, visit);
+    if (kind == "MenuBar") {
+        for menu in node.menus {
+            walk(menu, visit);
+        }
+        return;
     }
-    return;
-  }
-  if (kind == "Popover") {
-    walk(node.content, visit);
-    return;
-  }
-  if (kind == "TransferList") {
-    for child in node.children {
-      walk(child, visit);
+    if (kind == "Accordion") {
+        for item in node.items {
+            walk(item.child, visit);
+        }
+        return;
     }
-    return;
-  }
-  if (isSingleChild(kind)) {
-    // `visibleChild` hides a collapsed Expander's content from layout, but a
-    // theme must reach it before the user expands the section.
-    walk(node.child, visit);
-    return;
-  }
-  if (isColumnLike(kind)) {
-    for child in node.children {
-      walk(child, visit);
+    if (kind == "Popover") {
+        walk(node.content, visit);
+        return;
     }
-  }
+    if (kind == "TransferList") {
+        for child in node.children {
+            walk(child, visit);
+        }
+        return;
+    }
+    if (isSingleChild(kind)) {
+        // `visibleChild` hides a collapsed Expander's content from layout, but a
+        // theme must reach it before the user expands the section.
+        walk(node.child, visit);
+        return;
+    }
+    if (isColumnLike(kind)) {
+        for child in node.children {
+            walk(child, visit);
+        }
+    }
 }
 
 // The visible `Modal` inside an overlay tree, or nil. An overlay may be the
 // modal itself or a container that composes several layers.
 fn visibleModal(node: any): any {
-  let kind = type(node);
-  if (kind == "Modal" || kind == "Dialog") {
-    return node.visible ? node : nil;
-  }
-  if (kind == "CommandPalette") {
-    return node.open ? node : nil;
-  }
-  if (isSingleChild(kind)) {
-    let child = visibleChild(node);
-    if (child != nil) {
-      return visibleModal(child);
+    let kind = type(node);
+    if (kind == "Modal" || kind == "Dialog") {
+        return node.visible ? node : nil;
+    }
+    if (kind == "CommandPalette") {
+        return node.open ? node : nil;
+    }
+    if (isSingleChild(kind)) {
+        let child = visibleChild(node);
+        if (child != nil) {
+            return visibleModal(child);
+        }
+        return nil;
+    }
+    if (isColumnLike(kind)) {
+        for child in node.children {
+            let found = visibleModal(child);
+            if (found != nil) {
+                return found;
+            }
+        }
     }
     return nil;
-  }
-  if (isColumnLike(kind)) {
-    for child in node.children {
-      let found = visibleModal(child);
-      if (found != nil) {
-        return found;
-      }
-    }
-  }
-  return nil;
 }
 
 // Interactive widgets in tree order. Focus traversal is deliberately a free
 // helper over the class names, so adding a widget does not widen `Widget` with
 // a method every container has to forward.
 fn collectFocusable(node: any, out: array): void {
-  let kind = type(node);
-  // An overlay that hid itself (a closed Modal, Drawer or Toast) keeps its
-  // children in the tree, but none of them is reachable by Tab. A widget
-  // without a `visible` field reads nil here, so nothing else changes.
-  if (node.visible == false) {
-    return;
-  }
-  if (kind == "SplitButton") {
-    if (!node.disabled) {
-      out[len(out)] = node;
-    }
-    if (node.open) {
-      collectFocusable(node.menu, out);
-    }
-    return;
-  }
-  if (kind == "Menu" || kind == "ContextMenu") {
-    if (node.open != false && !node.disabled) {
-      out[len(out)] = node;
-    }
-    let popup = node.popupChild();
-    if (popup != nil) {
-      collectFocusable(popup, out);
-    }
-    return;
-  }
-  if (kind == "MenuBar") {
-    if (!node.disabled) {
-      out[len(out)] = node;
-    }
-    if (node.openIndex >= 0 && node.openIndex < len(node.menus)) {
-      collectFocusable(node.menus[node.openIndex], out);
-    }
-    return;
-  }
-  if (kind == "Table") {
-    if (!node.disabled && node.selectable) {
-      out[len(out)] = node;
-    }
-    return;
-  }
-  if (kind == "CommandPalette" && !node.open) {
-    return;
-  }
-  if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-  kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" ||
-  kind == "NumberField" || kind == "TimePicker" ||
-  kind == "Slider" || kind == "DoubleSlider" ||
-  kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
-  kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
-  kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
-  kind == "Stepper" || kind == "Select" || kind == "IconButton" ||
-  kind == "ToggleButton" || kind == "Link" ||
-  kind == "SegmentedControl" || kind == "Combobox" ||
-  kind == "Calendar" || kind == "DatePicker" ||
-  kind == "ColorPicker" || kind == "FilePicker" ||
-  kind == "CodeEditor" || kind == "CommandPalette" ||
-  kind == "Accordion") {
-    if (!node.disabled) {
-      out[len(out)] = node;
-    }
-    return;
-  }
-  if (kind == "Expander") {
-    if (!node.disabled) {
-      out[len(out)] = node;
-      if (node.expanded) {
-        collectFocusable(node.child, out);
-      }
-    }
-    return;
-  }
-  if (kind == "Accordion") {
-    if (!node.disabled) {
-      out[len(out)] = node;
-      var i = 0;
-      while (i < len(node.items)) {
-        let child = node.items[i].child;
-        if (node.isOpen(i) && child != nil) {
-          collectFocusable(child, out);
-        }
-        i = i + 1;
-      }
-    }
-    return;
-  }
-  if (kind == "Window") {
-    if (node.overlay != nil) {
-      let modal = visibleModal(node.overlay);
-      if (modal != nil) {
-        collectFocusable(modal, out);
+    let kind = type(node);
+    // An overlay that hid itself (a closed Modal, Drawer or Toast) keeps its
+    // children in the tree, but none of them is reachable by Tab. A widget
+    // without a `visible` field reads nil here, so nothing else changes.
+    if (node.visible == false) {
         return;
-      }
     }
-    if (node.menuBar != nil) {
-      collectFocusable(node.menuBar, out);
+    if (kind == "SplitButton") {
+        if (!node.disabled) {
+            out[len(out)] = node;
+        }
+        if (node.open) {
+            collectFocusable(node.menu, out);
+        }
+        return;
     }
-    collectFocusable(node.child, out);
-    if (node.overlay != nil &&
-    !(type(node.overlay) == "Modal" && !node.overlay.visible)) {
-      collectFocusable(node.overlay, out);
+    if (kind == "Menu" || kind == "ContextMenu") {
+        if (node.open != false && !node.disabled) {
+            out[len(out)] = node;
+        }
+        let popup = node.popupChild();
+        if (popup != nil) {
+            collectFocusable(popup, out);
+        }
+        return;
     }
-    return;
-  }
-  if (isSingleChild(kind)) {
-    let child = visibleChild(node);
-    if (child != nil) {
-      collectFocusable(child, out);
+    if (kind == "MenuBar") {
+        if (!node.disabled) {
+            out[len(out)] = node;
+        }
+        if (node.openIndex >= 0 && node.openIndex < len(node.menus)) {
+            collectFocusable(node.menus[node.openIndex], out);
+        }
+        return;
     }
-    return;
-  }
-  if (isColumnLike(kind)) {
-    for child in node.children {
-      collectFocusable(child, out);
+    if (kind == "Table") {
+        if (!node.disabled && node.selectable) {
+            out[len(out)] = node;
+        }
+        return;
     }
-  }
+    if (kind == "CommandPalette" && !node.open) {
+        return;
+    }
+    if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
+    kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" ||
+    kind == "NumberField" || kind == "TimePicker" ||
+    kind == "Slider" || kind == "DoubleSlider" ||
+    kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
+    kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
+    kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
+    kind == "Stepper" || kind == "Select" || kind == "IconButton" ||
+    kind == "ToggleButton" || kind == "Link" ||
+    kind == "SegmentedControl" || kind == "Combobox" ||
+    kind == "Calendar" || kind == "DatePicker" ||
+    kind == "ColorPicker" || kind == "FilePicker" ||
+    kind == "CodeEditor" || kind == "CommandPalette" ||
+    kind == "Accordion") {
+        if (!node.disabled) {
+            out[len(out)] = node;
+        }
+        return;
+    }
+    if (kind == "Expander") {
+        if (!node.disabled) {
+            out[len(out)] = node;
+            if (node.expanded) {
+                collectFocusable(node.child, out);
+            }
+        }
+        return;
+    }
+    if (kind == "Accordion") {
+        if (!node.disabled) {
+            out[len(out)] = node;
+            var i = 0;
+            while (i < len(node.items)) {
+                let child = node.items[i].child;
+                if (node.isOpen(i) && child != nil) {
+                    collectFocusable(child, out);
+                }
+                i = i + 1;
+            }
+        }
+        return;
+    }
+    if (kind == "Window") {
+        if (node.overlay != nil) {
+            let modal = visibleModal(node.overlay);
+            if (modal != nil) {
+                collectFocusable(modal, out);
+                return;
+            }
+        }
+        if (node.menuBar != nil) {
+            collectFocusable(node.menuBar, out);
+        }
+        collectFocusable(node.child, out);
+        if (node.overlay != nil &&
+        !(type(node.overlay) == "Modal" && !node.overlay.visible)) {
+            collectFocusable(node.overlay, out);
+        }
+        return;
+    }
+    if (isSingleChild(kind)) {
+        let child = visibleChild(node);
+        if (child != nil) {
+            collectFocusable(child, out);
+        }
+        return;
+    }
+    if (isColumnLike(kind)) {
+        for child in node.children {
+            collectFocusable(child, out);
+        }
+    }
 }
 
 fn focusAt(list: array, index: int): any {
-  var i = 0;
-  while (i < len(list)) {
-    if (i != index && list[i].focus && isTextInput(list[i])) {
-      _ = list[i].clearComposition();
+    var i = 0;
+    while (i < len(list)) {
+        if (i != index && list[i].focus && isTextInput(list[i])) {
+            _ = list[i].clearComposition();
+        }
+        list[i].focus = i == index;
+        i = i + 1;
     }
-    list[i].focus = i == index;
-    i = i + 1;
-  }
-  return list[index];
+    return list[index];
 }
 
 fn focusedIndex(list: array): int {
-  var i = 0;
-  while (i < len(list)) {
-    if (list[i].focus) {
-      return i;
+    var i = 0;
+    while (i < len(list)) {
+        if (list[i].focus) {
+            return i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return -1;
+    return -1;
 }
 
 fn focusWidget(root: any, target: any): bool {
-  let list = [];
-  collectFocusable(root, list);
-  for i in 0..len(list) {
-    if (list[i] == target) {
-      _ = focusAt(list, i);
-      return true;
+    let list = [];
+    collectFocusable(root, list);
+    for i in 0..len(list) {
+        if (list[i] == target) {
+            _ = focusAt(list, i);
+            return true;
+        }
     }
-  }
-  return false;
+    return false;
 }
 
 // Focus the interactive widget under the pointer, if there is one. Returns
 // whether the focused widget changed.
 fn focusHit(root: any, x: int, y: int): bool {
-  let hit = root.hitTest(x, y);
-  if (hit == nil) {
-    return clearFocus(root);
-  }
-  let kind = type(hit);
-  if (kind == "Scroll") {
-    return false;
-  }
-  if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
-  kind != "Input" && kind != "Slider" && kind != "DoubleSlider" &&
-  kind != "List" && kind != "Table" && kind != "TreeView" &&
-  kind != "Breadcrumb" && kind != "Menu" && kind != "MenuBar" &&
-  kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
-  kind != "Expander" && kind != "Rating" && kind != "Chip" &&
-  kind != "Pagination" && kind != "Stepper" && kind != "Select" &&
-  kind != "IconButton" && kind != "ToggleButton" && kind != "Link" &&
-  kind != "SegmentedControl" && kind != "Combobox" &&
-  kind != "Calendar" && kind != "DatePicker" &&
-  kind != "ColorPicker" && kind != "FilePicker" &&
-  kind != "CodeEditor" && kind != "CommandPalette" &&
-  kind != "Accordion") {
-    return clearFocus(root);
-  }
-  let list = [];
-  collectFocusable(root, list);
-  let index = focusedIndex(list);
-  var next = -1;
-  var i = 0;
-  while (i < len(list)) {
-    if (list[i].x == hit.x && list[i].y == hit.y) {
-      next = i;
+    let hit = root.hitTest(x, y);
+    if (hit == nil) {
+        return clearFocus(root);
     }
-    i = i + 1;
-  }
-  if (next < 0 || next == index) {
-    return false;
-  }
-  _ = focusAt(list, next);
-  return true;
+    let kind = type(hit);
+    if (kind == "Scroll") {
+        return false;
+    }
+    if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
+    kind != "Input" && kind != "Slider" && kind != "DoubleSlider" &&
+    kind != "List" && kind != "Table" && kind != "TreeView" &&
+    kind != "Breadcrumb" && kind != "Menu" && kind != "MenuBar" &&
+    kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+    kind != "Expander" && kind != "Rating" && kind != "Chip" &&
+    kind != "Pagination" && kind != "Stepper" && kind != "Select" &&
+    kind != "IconButton" && kind != "ToggleButton" && kind != "Link" &&
+    kind != "SegmentedControl" && kind != "Combobox" &&
+    kind != "Calendar" && kind != "DatePicker" &&
+    kind != "ColorPicker" && kind != "FilePicker" &&
+    kind != "CodeEditor" && kind != "CommandPalette" &&
+    kind != "Accordion") {
+        return clearFocus(root);
+    }
+    let list = [];
+    collectFocusable(root, list);
+    let index = focusedIndex(list);
+    var next = -1;
+    var i = 0;
+    while (i < len(list)) {
+        if (list[i].x == hit.x && list[i].y == hit.y) {
+            next = i;
+        }
+        i = i + 1;
+    }
+    if (next < 0 || next == index) {
+        return false;
+    }
+    _ = focusAt(list, next);
+    return true;
 }
 
 // The deepest Scroll under `(x, y)`, or nil. Coordinates are translated into
 // the child's content space at every Scroll boundary.
 fn scrollHit(node: any, x: int, y: int): any {
-  let kind = type(node);
-  if (kind == "Scroll") {
-    if (!contains(node, x, y)) {
-      return nil;
+    let kind = type(node);
+    if (kind == "Scroll") {
+        if (!contains(node, x, y)) {
+            return nil;
+        }
+        let hit = scrollHit(node.child, x + node.offsetX, y + node.offset);
+        if (hit != nil) {
+            return hit;
+        }
+        return node;
     }
-    let hit = scrollHit(node.child, x + node.offsetX, y + node.offset);
-    if (hit != nil) {
-      return hit;
+    if (kind == "Window") {
+        if (node.menuBar != nil && node.menuBar.hitTest(x, y) != nil) {
+            return nil;
+        }
+        if (node.overlay != nil) {
+            let hit = scrollHit(node.overlay, x, y);
+            if (hit != nil) {
+                return hit;
+            }
+            if (node.overlay.hitTest(x, y) != nil) {
+                return nil;
+            }
+        }
+        return scrollHit(node.child, x, y);
     }
-    return node;
-  }
-  if (kind == "Window") {
-    if (node.menuBar != nil && node.menuBar.hitTest(x, y) != nil) {
-      return nil;
+    if (kind == "Padding" || kind == "Panel" || kind == "CenterLayout" ||
+    kind == "Modal") {
+        let child = visibleChild(node);
+        if (child == nil) {
+            return nil;
+        }
+        return scrollHit(child, x, y);
     }
-    if (node.overlay != nil) {
-      let hit = scrollHit(node.overlay, x, y);
-      if (hit != nil) {
-        return hit;
-      }
-      if (node.overlay.hitTest(x, y) != nil) {
-        return nil;
-      }
+    if (kind == "Column" || kind == "Row" || kind == "FlexLayout" ||
+    kind == "GridLayout" || kind == "StackLayout" ||
+    kind == "SplitLayout" || kind == "TabView" || kind == "Overlay") {
+        for child in node.children {
+            let hit = scrollHit(child, x, y);
+            if (hit != nil) {
+                return hit;
+            }
+        }
     }
-    return scrollHit(node.child, x, y);
-  }
-  if (kind == "Padding" || kind == "Panel" || kind == "CenterLayout" ||
-  kind == "Modal") {
-    let child = visibleChild(node);
-    if (child == nil) {
-      return nil;
-    }
-    return scrollHit(child, x, y);
-  }
-  if (kind == "Column" || kind == "Row" || kind == "FlexLayout" ||
-  kind == "GridLayout" || kind == "StackLayout" ||
-  kind == "SplitLayout" || kind == "TabView" || kind == "Overlay") {
-    for child in node.children {
-      let hit = scrollHit(child, x, y);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-  }
-  return nil;
+    return nil;
 }
 
 // The `Scroll`, `Slider`, `TextField` or `Input` whose drag is active, or nil.
 // A drag continues after the pointer leaves the widget, so this walks the whole
 // tree instead of asking the hit test.
 fn draggingControl(node: any): any {
-  let kind = type(node);
-  if (kind == "Scroll") {
-    if (node.dragging || node.draggingX) {
-      return node;
+    let kind = type(node);
+    if (kind == "Scroll") {
+        if (node.dragging || node.draggingX) {
+            return node;
+        }
+        return draggingControl(node.child);
     }
-    return draggingControl(node.child);
-  }
-  if (kind == "Slider" || kind == "DoubleSlider" || kind == "TextField" ||
-  kind == "Input") {
-    if (node.dragging) {
-      return node;
+    if (kind == "Slider" || kind == "DoubleSlider" || kind == "TextField" ||
+    kind == "Input") {
+        if (node.dragging) {
+            return node;
+        }
+        return nil;
+    }
+    if (kind == "Table") {
+        if (node.resizing) {
+            return node;
+        }
+        return nil;
+    }
+    if (kind == "TreeView") {
+        if (node.dragging) {
+            return node;
+        }
+        return nil;
+    }
+    if (kind == "Window") {
+        let hit = draggingControl(node.child);
+        if (hit != nil) {
+            return hit;
+        }
+        if (node.menuBar != nil) {
+            let bar = draggingControl(node.menuBar);
+            if (bar != nil) {
+                return bar;
+            }
+        }
+        if (node.overlay != nil) {
+            return draggingControl(node.overlay);
+        }
+        return nil;
+    }
+    if (isSingleChild(kind)) {
+        let child = visibleChild(node);
+        if (child != nil) {
+            return draggingControl(child);
+        }
+        return nil;
+    }
+    if (isColumnLike(kind)) {
+        for child in node.children {
+            let hit = draggingControl(child);
+            if (hit != nil) {
+                return hit;
+            }
+        }
     }
     return nil;
-  }
-  if (kind == "Table") {
-    if (node.resizing) {
-      return node;
-    }
-    return nil;
-  }
-  if (kind == "TreeView") {
-    if (node.dragging) {
-      return node;
-    }
-    return nil;
-  }
-  if (kind == "Window") {
-    let hit = draggingControl(node.child);
-    if (hit != nil) {
-      return hit;
-    }
-    if (node.menuBar != nil) {
-      let bar = draggingControl(node.menuBar);
-      if (bar != nil) {
-        return bar;
-      }
-    }
-    if (node.overlay != nil) {
-      return draggingControl(node.overlay);
-    }
-    return nil;
-  }
-  if (isSingleChild(kind)) {
-    let child = visibleChild(node);
-    if (child != nil) {
-      return draggingControl(child);
-    }
-    return nil;
-  }
-  if (isColumnLike(kind)) {
-    for child in node.children {
-      let hit = draggingControl(child);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-  }
-  return nil;
 }
 
 fn containsNode(node: any, target: any): bool {
-  if (node == target) {
-    return true;
-  }
-  let kind = type(node);
-  if (kind == "Window") {
-    if (node.menuBar != nil && containsNode(node.menuBar, target)) {
-      return true;
-    }
-    if (containsNode(node.child, target)) {
-      return true;
-    }
-    if (node.overlay != nil) {
-      return containsNode(node.overlay, target);
-    }
-    return false;
-  }
-  if (isSingleChild(kind)) {
-    let child = visibleChild(node);
-    if (child != nil) {
-      return containsNode(child, target);
-    }
-    return false;
-  }
-  if (isColumnLike(kind)) {
-    for child in node.children {
-      if (containsNode(child, target)) {
+    if (node == target) {
         return true;
-      }
     }
-  }
-  return false;
+    let kind = type(node);
+    if (kind == "Window") {
+        if (node.menuBar != nil && containsNode(node.menuBar, target)) {
+            return true;
+        }
+        if (containsNode(node.child, target)) {
+            return true;
+        }
+        if (node.overlay != nil) {
+            return containsNode(node.overlay, target);
+        }
+        return false;
+    }
+    if (isSingleChild(kind)) {
+        let child = visibleChild(node);
+        if (child != nil) {
+            return containsNode(child, target);
+        }
+        return false;
+    }
+    if (isColumnLike(kind)) {
+        for child in node.children {
+            if (containsNode(child, target)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // The nearest Scroll that contains `target`, or nil. Nested Scrolls win over
 // their parent, so PageUp/PageDown move the viewport the focused widget lives
 // in rather than the outer one.
 fn scrollAncestor(node: any, target: any): any {
-  let kind = type(node);
-  if (kind == "Scroll") {
-    let inner = scrollAncestor(node.child, target);
-    if (inner != nil) {
-      return inner;
+    let kind = type(node);
+    if (kind == "Scroll") {
+        let inner = scrollAncestor(node.child, target);
+        if (inner != nil) {
+            return inner;
+        }
+        if (containsNode(node.child, target)) {
+            return node;
+        }
+        return nil;
     }
-    if (containsNode(node.child, target)) {
-      return node;
+    if (kind == "Window") {
+        if (node.menuBar != nil) {
+            let bar = scrollAncestor(node.menuBar, target);
+            if (bar != nil) {
+                return bar;
+            }
+        }
+        let inner = scrollAncestor(node.child, target);
+        if (inner != nil) {
+            return inner;
+        }
+        if (node.overlay != nil) {
+            return scrollAncestor(node.overlay, target);
+        }
+        return nil;
+    }
+    if (isSingleChild(kind)) {
+        let child = visibleChild(node);
+        if (child != nil) {
+            return scrollAncestor(child, target);
+        }
+        return nil;
+    }
+    if (isColumnLike(kind)) {
+        for child in node.children {
+            let hit = scrollAncestor(child, target);
+            if (hit != nil) {
+                return hit;
+            }
+        }
     }
     return nil;
-  }
-  if (kind == "Window") {
-    if (node.menuBar != nil) {
-      let bar = scrollAncestor(node.menuBar, target);
-      if (bar != nil) {
-        return bar;
-      }
-    }
-    let inner = scrollAncestor(node.child, target);
-    if (inner != nil) {
-      return inner;
-    }
-    if (node.overlay != nil) {
-      return scrollAncestor(node.overlay, target);
-    }
-    return nil;
-  }
-  if (isSingleChild(kind)) {
-    let child = visibleChild(node);
-    if (child != nil) {
-      return scrollAncestor(child, target);
-    }
-    return nil;
-  }
-  if (isColumnLike(kind)) {
-    for child in node.children {
-      let hit = scrollAncestor(child, target);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-  }
-  return nil;
 }
 
 fn focusedNode(root: any): any {
-  let list = [];
-  collectFocusable(root, list);
-  let index = focusedIndex(list);
-  if (index < 0) {
-    return nil;
-  }
-  return list[index];
+    let list = [];
+    collectFocusable(root, list);
+    let index = focusedIndex(list);
+    if (index < 0) {
+        return nil;
+    }
+    return list[index];
 }
 
 fn dismissPopups(node: any): bool {
-  let kind = type(node);
-  if (kind == "Select") {
-    return node.collapse();
-  }
-  if (kind == "Modal" || kind == "Dialog") {
-    if (!node.visible) {
-      return false;
+    let kind = type(node);
+    if (kind == "Select") {
+        return node.collapse();
     }
-    if (node.dismissible) {
-      _ = node.close();
+    if (kind == "Modal" || kind == "Dialog") {
+        if (!node.visible) {
+            return false;
+        }
+        if (node.dismissible) {
+            _ = node.close();
+        }
+        return true;
     }
-    return true;
-  }
-  if (kind == "Menu") {
-    return node.dismissPopups();
-  }
-  if (kind == "SplitButton") {
-    return node.dismissPopups();
-  }
-  if (kind == "ContextMenu") {
-    if (!node.open) {
-      return false;
+    if (kind == "Menu") {
+        return node.dismissPopups();
     }
-    if (node.dismissible) {
-      _ = node.close();
+    if (kind == "SplitButton") {
+        return node.dismissPopups();
     }
-    return true;
-  }
-  if (kind == "MenuBar") {
-    return node.dismissPopups();
-  }
-  if (kind == "Breadcrumb") {
-    return node.closeOverflow();
-  }
-  if (kind == "CommandPalette") {
-    if (!node.open) {
-      return false;
+    if (kind == "ContextMenu") {
+        if (!node.open) {
+            return false;
+        }
+        if (node.dismissible) {
+            _ = node.close();
+        }
+        return true;
     }
-    if (node.dismissible) {
-      _ = node.close();
+    if (kind == "MenuBar") {
+        return node.dismissPopups();
     }
-    return true;
-  }
-  if (kind == "Drawer") {
-    if (!node.open) {
-      return false;
+    if (kind == "Breadcrumb") {
+        return node.closeOverflow();
     }
-    if (node.dismissible) {
-      _ = node.dismiss();
+    if (kind == "CommandPalette") {
+        if (!node.open) {
+            return false;
+        }
+        if (node.dismissible) {
+            _ = node.close();
+        }
+        return true;
     }
-    return true;
-  }
-  if (kind == "Popover") {
-    if (!node.open) {
-      return false;
+    if (kind == "Drawer") {
+        if (!node.open) {
+            return false;
+        }
+        if (node.dismissible) {
+            _ = node.dismiss();
+        }
+        return true;
     }
-    if (node.dismissOnOutside) {
-      _ = node.close();
+    if (kind == "Popover") {
+        if (!node.open) {
+            return false;
+        }
+        if (node.dismissOnOutside) {
+            _ = node.close();
+        }
+        return true;
     }
-    return true;
-  }
-  if (kind == "Window") {
-    var changed = dismissPopups(node.child);
-    if (node.menuBar != nil && dismissPopups(node.menuBar)) {
-      changed = true;
+    if (kind == "Window") {
+        var changed = dismissPopups(node.child);
+        if (node.menuBar != nil && dismissPopups(node.menuBar)) {
+            changed = true;
+        }
+        if (node.overlay != nil && dismissPopups(node.overlay)) {
+            changed = true;
+        }
+        return changed;
     }
-    if (node.overlay != nil && dismissPopups(node.overlay)) {
-      changed = true;
+    if (isColumnLike(kind)) {
+        var changed = false;
+        for child in node.children {
+            if (dismissPopups(child)) {
+                changed = true;
+            }
+        }
+        return changed;
     }
-    return changed;
-  }
-  if (isColumnLike(kind)) {
-    var changed = false;
-    for child in node.children {
-      if (dismissPopups(child)) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-  if (isSingleChild(kind)) {
-    let child = visibleChild(node);
-    if (child != nil) {
-      return dismissPopups(child);
+    if (isSingleChild(kind)) {
+        let child = visibleChild(node);
+        if (child != nil) {
+            return dismissPopups(child);
+        }
+        return false;
     }
     return false;
-  }
-  return false;
 }
 
 // A text command's `y` is the baseline; the glyphs sit above it. A command
 // with a shadow also paints outside its rectangle, so its damage bounds grow
 // by the blur radius and the vertical offset.
 fn commandBounds(cmd: map): array {
-  let bounds = [cmd.x, cmd.y, cmd.w, cmd.h];
-  if (cmd.kind == "text") {
-    bounds[1] = cmd.y - cmd.size;
-  }
-  let blur = styleInt(cmd, "shadowBlur", 0);
-  if (blur > 0 && styleInt(cmd, "shadowColor", 0) != 0) {
-    let pad = blur * 2;
-    let dy = styleInt(cmd, "shadowDy", 0);
-    bounds[0] = bounds[0] - pad;
-    bounds[1] = bounds[1] - pad;
-    bounds[2] = bounds[2] + pad * 2;
-    bounds[3] = bounds[3] + pad * 2 + (dy > 0 ? dy : -dy);
-  }
-  return bounds;
+    let bounds = [cmd.x, cmd.y, cmd.w, cmd.h];
+    if (cmd.kind == "text") {
+        bounds[1] = cmd.y - cmd.size;
+    }
+    let blur = styleInt(cmd, "shadowBlur", 0);
+    if (blur > 0 && styleInt(cmd, "shadowColor", 0) != 0) {
+        let pad = blur * 2;
+        let dy = styleInt(cmd, "shadowDy", 0);
+        bounds[0] = bounds[0] - pad;
+        bounds[1] = bounds[1] - pad;
+        bounds[2] = bounds[2] + pad * 2;
+        bounds[3] = bounds[3] + pad * 2 + (dy > 0 ? dy : -dy);
+    }
+    return bounds;
 }
 
 // The visible part of every `webview` command: the command's rectangle
@@ -1474,241 +1474,241 @@ fn commandBounds(cmd: map): array {
 // rectangle, exactly as a renderer clips every other command. Sizing the page
 // to the intersection instead would reflow it on every scroll step.
 fn webviewRects(commands: array, width: int, height: int): array {
-  let out = [];
-  let clips = [];
-  for cmd in commands {
-    if (cmd.kind == "clip") {
-      clips.push([cmd.x, cmd.y, cmd.w, cmd.h]);
-      continue;
+    let out = [];
+    let clips = [];
+    for cmd in commands {
+        if (cmd.kind == "clip") {
+            clips.push([cmd.x, cmd.y, cmd.w, cmd.h]);
+            continue;
+        }
+        if (cmd.kind == "clipEnd") {
+            if (len(clips) > 0) {
+                _ = clips.pop();
+            }
+            continue;
+        }
+        if (cmd.kind != "webview") {
+            continue;
+        }
+        let contentX = cmd.x;
+        let contentY = cmd.y;
+        let contentW = cmd.w;
+        let contentH = cmd.h;
+        var x = cmd.x;
+        var y = cmd.y;
+        var w = cmd.w;
+        var h = cmd.h;
+        for clip in clips {
+            let left = max(x, clip[0]);
+            let top = max(y, clip[1]);
+            let right = min(x + w, clip[0] + clip[2]);
+            let bottom = min(y + h, clip[1] + clip[3]);
+            x = left;
+            y = top;
+            w = right - left;
+            h = bottom - top;
+        }
+        if (x < 0) {
+            w = w + x;
+            x = 0;
+        }
+        if (y < 0) {
+            h = h + y;
+            y = 0;
+        }
+        if (x + w > width) {
+            w = width - x;
+        }
+        if (y + h > height) {
+            h = height - y;
+        }
+        if (w <= 0 || h <= 0) {
+            continue;
+        }
+        out.push({x: x, y: y, w: w, h: h,
+            cx: contentX, cy: contentY, cw: contentW, ch: contentH,
+            text: cmd.text, size: cmd.size, radius: cmd.radius, style: cmd.style});
     }
-    if (cmd.kind == "clipEnd") {
-      if (len(clips) > 0) {
-        _ = clips.pop();
-      }
-      continue;
-    }
-    if (cmd.kind != "webview") {
-      continue;
-    }
-    let contentX = cmd.x;
-    let contentY = cmd.y;
-    let contentW = cmd.w;
-    let contentH = cmd.h;
-    var x = cmd.x;
-    var y = cmd.y;
-    var w = cmd.w;
-    var h = cmd.h;
-    for clip in clips {
-      let left = max(x, clip[0]);
-      let top = max(y, clip[1]);
-      let right = min(x + w, clip[0] + clip[2]);
-      let bottom = min(y + h, clip[1] + clip[3]);
-      x = left;
-      y = top;
-      w = right - left;
-      h = bottom - top;
-    }
-    if (x < 0) {
-      w = w + x;
-      x = 0;
-    }
-    if (y < 0) {
-      h = h + y;
-      y = 0;
-    }
-    if (x + w > width) {
-      w = width - x;
-    }
-    if (y + h > height) {
-      h = height - y;
-    }
-    if (w <= 0 || h <= 0) {
-      continue;
-    }
-    out.push({x: x, y: y, w: w, h: h,
-      cx: contentX, cy: contentY, cw: contentW, ch: contentH,
-      text: cmd.text, size: cmd.size, radius: cmd.radius, style: cmd.style});
-  }
-  return out;
+    return out;
 }
 
 fn unionDamage(state: array, bounds: array): void {
-  if (bounds[0] < state[0]) {
-    state[0] = bounds[0];
-  }
-  if (bounds[1] < state[1]) {
-    state[1] = bounds[1];
-  }
-  if (bounds[0] + bounds[2] > state[2]) {
-    state[2] = bounds[0] + bounds[2];
-  }
-  if (bounds[1] + bounds[3] > state[3]) {
-    state[3] = bounds[1] + bounds[3];
-  }
-  state[4] = true;
+    if (bounds[0] < state[0]) {
+        state[0] = bounds[0];
+    }
+    if (bounds[1] < state[1]) {
+        state[1] = bounds[1];
+    }
+    if (bounds[0] + bounds[2] > state[2]) {
+        state[2] = bounds[0] + bounds[2];
+    }
+    if (bounds[1] + bounds[3] > state[3]) {
+        state[3] = bounds[1] + bounds[3];
+    }
+    state[4] = true;
 }
 
 @MustUse
 fn clearFocus(root: any): bool {
-  let list = [];
-  collectFocusable(root, list);
-  var changed = false;
-  for node in list {
-    if (node.focus) {
-      if (isTextInput(node)) {
-        _ = node.clearComposition();
-      }
-      node.focus = false;
-      changed = true;
+    let list = [];
+    collectFocusable(root, list);
+    var changed = false;
+    for node in list {
+        if (node.focus) {
+            if (isTextInput(node)) {
+                _ = node.clearComposition();
+            }
+            node.focus = false;
+            changed = true;
+        }
     }
-  }
-  return changed;
+    return changed;
 }
 
 fn _a11yChildren(node: any): array {
-  let kids = [];
-  if (node.children != nil) {
-    for child in node.children {
-      kids[len(kids)] = child;
+    let kids = [];
+    if (node.children != nil) {
+        for child in node.children {
+            kids[len(kids)] = child;
+        }
     }
-  }
-  if (node.child != nil) {
-    kids[len(kids)] = node.child;
-  }
-  if (node.overlay != nil) {
-    kids[len(kids)] = node.overlay;
-  }
-  if (node.menuBar != nil) {
-    kids[len(kids)] = node.menuBar;
-  }
-  return kids;
+    if (node.child != nil) {
+        kids[len(kids)] = node.child;
+    }
+    if (node.overlay != nil) {
+        kids[len(kids)] = node.overlay;
+    }
+    if (node.menuBar != nil) {
+        kids[len(kids)] = node.menuBar;
+    }
+    return kids;
 }
 
 // The standard widgets already carry a meaning; only a widget with no role at
 // all is decorative. `withAccessibility` overrides both fields.
 fn defaultA11yRole(kind: string): string {
-  if (kind == "Button" || kind == "IconButton" || kind == "SplitButton" ||
-  kind == "Chip" || kind == "FilePicker") {
-    return "button";
-  }
-  if (kind == "Checkbox" || kind == "Switch" || kind == "ToggleButton") {
-    return "checkbox";
-  }
-  if (kind == "Radio") {
-    return "radio";
-  }
-  if (kind == "RadioGroup") {
-    return "radiogroup";
-  }
-  if (kind == "TextField" || kind == "Input" || kind == "SearchField" ||
-  kind == "PasswordField" || kind == "NumberField" || kind == "OtpInput" ||
-  kind == "CodeEditor" || kind == "TagInput") {
-    return "textbox";
-  }
-  if (kind == "Combobox" || kind == "Select" || kind == "ColorPicker") {
-    return "combobox";
-  }
-  if (kind == "Slider" || kind == "DoubleSlider" || kind == "Rating") {
-    return "slider";
-  }
-  if (kind == "Stepper") {
-    return "spinbutton";
-  }
-  if (kind == "List" || kind == "TransferList") {
-    return "list";
-  }
-  if (kind == "Table") {
-    return "table";
-  }
-  if (kind == "TreeView") {
-    return "tree";
-  }
-  if (kind == "Tabs" || kind == "SegmentedControl") {
-    return "tablist";
-  }
-  if (kind == "Menu" || kind == "MenuBar" || kind == "ContextMenu") {
-    return "menu";
-  }
-  if (kind == "Dialog" || kind == "Modal" || kind == "CommandPalette") {
-    return "dialog";
-  }
-  if (kind == "Tooltip") {
-    return "tooltip";
-  }
-  if (kind == "ProgressBar" || kind == "Spinner") {
-    return "progressbar";
-  }
-  if (kind == "Pagination" || kind == "Breadcrumb") {
-    return "navigation";
-  }
-  if (kind == "Alert" || kind == "Toast") {
-    return "alert";
-  }
-  if (kind == "Link") {
-    return "link";
-  }
-  // A page is a document, not an image: a screen reader announces its source
-  // and the program may still override the label.
-  if (kind == "WebView") {
-    return "document";
-  }
-  if (kind == "Image" || kind == "Avatar" || kind == "Sparkline") {
-    return "img";
-  }
-  if (kind == "Toolbar" || kind == "StatusBar") {
-    return "toolbar";
-  }
-  if (kind == "Drawer") {
-    return "complementary";
-  }
-  if (kind == "Expander" || kind == "Accordion" || kind == "FormField") {
-    return "group";
-  }
-  return "";
+    if (kind == "Button" || kind == "IconButton" || kind == "SplitButton" ||
+    kind == "Chip" || kind == "FilePicker") {
+        return "button";
+    }
+    if (kind == "Checkbox" || kind == "Switch" || kind == "ToggleButton") {
+        return "checkbox";
+    }
+    if (kind == "Radio") {
+        return "radio";
+    }
+    if (kind == "RadioGroup") {
+        return "radiogroup";
+    }
+    if (kind == "TextField" || kind == "Input" || kind == "SearchField" ||
+    kind == "PasswordField" || kind == "NumberField" || kind == "OtpInput" ||
+    kind == "CodeEditor" || kind == "TagInput") {
+        return "textbox";
+    }
+    if (kind == "Combobox" || kind == "Select" || kind == "ColorPicker") {
+        return "combobox";
+    }
+    if (kind == "Slider" || kind == "DoubleSlider" || kind == "Rating") {
+        return "slider";
+    }
+    if (kind == "Stepper") {
+        return "spinbutton";
+    }
+    if (kind == "List" || kind == "TransferList") {
+        return "list";
+    }
+    if (kind == "Table") {
+        return "table";
+    }
+    if (kind == "TreeView") {
+        return "tree";
+    }
+    if (kind == "Tabs" || kind == "SegmentedControl") {
+        return "tablist";
+    }
+    if (kind == "Menu" || kind == "MenuBar" || kind == "ContextMenu") {
+        return "menu";
+    }
+    if (kind == "Dialog" || kind == "Modal" || kind == "CommandPalette") {
+        return "dialog";
+    }
+    if (kind == "Tooltip") {
+        return "tooltip";
+    }
+    if (kind == "ProgressBar" || kind == "Spinner") {
+        return "progressbar";
+    }
+    if (kind == "Pagination" || kind == "Breadcrumb") {
+        return "navigation";
+    }
+    if (kind == "Alert" || kind == "Toast") {
+        return "alert";
+    }
+    if (kind == "Link") {
+        return "link";
+    }
+    // A page is a document, not an image: a screen reader announces its source
+    // and the program may still override the label.
+    if (kind == "WebView") {
+        return "document";
+    }
+    if (kind == "Image" || kind == "Avatar" || kind == "Sparkline") {
+        return "img";
+    }
+    if (kind == "Toolbar" || kind == "StatusBar") {
+        return "toolbar";
+    }
+    if (kind == "Drawer") {
+        return "complementary";
+    }
+    if (kind == "Expander" || kind == "Accordion" || kind == "FormField") {
+        return "group";
+    }
+    return "";
 }
 
 // The role a widget exposes: the explicit `withAccessibility` one, else the
 // default its type carries.
 fn roleOf(node: any): string {
-  if (node.accessibilityRole != "") {
-    return node.accessibilityRole;
-  }
-  return defaultA11yRole(type(node));
+    if (node.accessibilityRole != "") {
+        return node.accessibilityRole;
+    }
+    return defaultA11yRole(type(node));
 }
 
 // The pointer a role asks for, the way CSS derives `cursor` from the element:
 // anything that can be activated shows the hand, a text field the I-beam, and
 // everything else inherits the arrow. `withCursor` overrides it.
 fn roleCursor(role: string): string {
-  if (role == "button" || role == "link" || role == "checkbox" ||
-  role == "radio" || role == "combobox" || role == "slider" ||
-  role == "spinbutton") {
-    return "pointer";
-  }
-  if (role == "textbox") {
-    return "text";
-  }
-  return "";
+    if (role == "button" || role == "link" || role == "checkbox" ||
+    role == "radio" || role == "combobox" || role == "slider" ||
+    role == "spinbutton") {
+        return "pointer";
+    }
+    if (role == "textbox") {
+        return "text";
+    }
+    return "";
 }
 
 // The cursor a widget asks for: its own `withCursor` kind, else the one its
 // role implies. Empty means the widget does not change the pointer.
 fn cursorKindOf(node: any): string {
-  if (node.cursorKind != "") {
-    return node.cursorKind;
-  }
-  return roleCursor(roleOf(node));
+    if (node.cursorKind != "") {
+        return node.cursorKind;
+    }
+    return roleCursor(roleOf(node));
 }
 
 // The pointer kind for a point on `node`: the widget's own answer first (a
 // row widget knows which of its rows can be activated), then its explicit
 // `cursorKind`, then the one its accessibility role implies.
 fn cursorKindAt(node: any, x: int, y: int): string {
-  let own = node.cursorAt(x, y);
-  if (own != "") {
-    return own;
-  }
-  return cursorKindOf(node);
+    let own = node.cursorAt(x, y);
+    if (own != "") {
+        return own;
+    }
+    return cursorKindOf(node);
 }
 
 // The deepest disabled widget under `(x, y)` that would ask for a cursor if it
@@ -1717,68 +1717,68 @@ fn cursorKindAt(node: any, x: int, y: int): string {
 // program turned off. Bounds are clipped by every ancestor, exactly as the
 // paint is.
 fn disabledCursorTarget(node: any, x: int, y: int): any {
-  if (!contains(node, x, y)) {
-    return nil;
-  }
-  for child in _a11yChildren(node) {
-    let hit = disabledCursorTarget(child, x, y);
-    if (hit != nil) {
-      return hit;
+    if (!contains(node, x, y)) {
+        return nil;
     }
-  }
-  if (node.disabled && cursorKindOf(node) != "") {
-    return node;
-  }
-  return nil;
+    for child in _a11yChildren(node) {
+        let hit = disabledCursorTarget(child, x, y);
+        if (hit != nil) {
+            return hit;
+        }
+    }
+    if (node.disabled && cursorKindOf(node) != "") {
+        return node;
+    }
+    return nil;
 }
 
 fn defaultA11yLabel(node: any, kind: string): string {
-  if (node.accessibilityLabel != "") {
-    return node.accessibilityLabel;
-  }
-  if (node.label != nil && node.label != "") {
-    return str(node.label);
-  }
-  if (node.content != nil && type(node.content) == "string") {
-    return node.content;
-  }
-  if (node.title != nil && node.title != "") {
-    return str(node.title);
-  }
-  if (node.placeholder != nil && node.placeholder != "") {
-    return str(node.placeholder);
-  }
-  if (node.value != nil) {
-    return str(node.value);
-  }
-  return kind;
+    if (node.accessibilityLabel != "") {
+        return node.accessibilityLabel;
+    }
+    if (node.label != nil && node.label != "") {
+        return str(node.label);
+    }
+    if (node.content != nil && type(node.content) == "string") {
+        return node.content;
+    }
+    if (node.title != nil && node.title != "") {
+        return str(node.title);
+    }
+    if (node.placeholder != nil && node.placeholder != "") {
+        return str(node.placeholder);
+    }
+    if (node.value != nil) {
+        return str(node.value);
+    }
+    return kind;
 }
 
 // The semantic tree a screen reader consumes: one entry per meaningful widget,
 // in paint order, with its current bounds and state.
 fn collectAccessibility(node: any, out: array): void {
-  let kind = type(node);
-  let role = roleOf(node);
-  if (role != "") {
-    var value = "";
-    if (node.value != nil) {
-      value = str(node.value);
-    } else if (node.checked != nil) {
-      value = str(node.checked);
+    let kind = type(node);
+    let role = roleOf(node);
+    if (role != "") {
+        var value = "";
+        if (node.value != nil) {
+            value = str(node.value);
+        } else if (node.checked != nil) {
+            value = str(node.checked);
+        }
+        out[len(out)] = {
+            role: role,
+            label: defaultA11yLabel(node, kind),
+            value: value,
+            disabled: node.disabled,
+            focused: node.focus,
+            x: node.x,
+            y: node.y,
+            w: node.w,
+            h: node.h
+        };
     }
-    out[len(out)] = {
-      role: role,
-      label: defaultA11yLabel(node, kind),
-      value: value,
-      disabled: node.disabled,
-      focused: node.focus,
-      x: node.x,
-      y: node.y,
-      w: node.w,
-      h: node.h
-    };
-  }
-  for child in _a11yChildren(node) {
-    collectAccessibility(child, out);
-  }
+    for child in _a11yChildren(node) {
+        collectAccessibility(child, out);
+    }
 }

@@ -228,7 +228,7 @@ def main():
                 "method": "textDocument/formatting",
                 "params": {
                     "textDocument": {"uri": uri},
-                    "options": {"tabSize": 2, "insertSpaces": True},
+                    "options": {"tabSize": 4, "insertSpaces": True},
                 },
             }
         )
@@ -285,7 +285,7 @@ def main():
                 "method": "textDocument/formatting",
                 "params": {
                     "textDocument": {"uri": uri},
-                    "options": {"tabSize": 2, "insertSpaces": True},
+                    "options": {"tabSize": 4, "insertSpaces": True},
                 },
             }
         )
@@ -347,7 +347,7 @@ def main():
                 "method": "textDocument/formatting",
                 "params": {
                     "textDocument": {"uri": uri},
-                    "options": {"tabSize": 2, "insertSpaces": True},
+                    "options": {"tabSize": 4, "insertSpaces": True},
                 },
             }
         )
@@ -356,7 +356,10 @@ def main():
         check(isinstance(edits, list) and len(edits) == 1, "one formatting edit")
         if edits:
             formatted = edits[0]["newText"]
-            check("fn main(): void {\n  let x = 1;\n  print(x);\n}" in formatted, "formatted text")
+            check(
+                "fn main(): void {\n    let x = 1;\n    print(x);\n}" in formatted,
+                "formatted text",
+            )
             check(edits[0]["range"]["start"] == {"line": 0, "character": 0}, "edit starts at 0:0")
 
         completions = (

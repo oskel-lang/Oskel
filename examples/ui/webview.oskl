@@ -52,29 +52,29 @@ var page: any = nil;
 var status: any = nil;
 
 fn setSource(source: string): void {
-  _ = page.navigate(source);
-  status.content = source;
+    _ = page.navigate(source);
+    status.content = source;
 }
 
 fn content(): any {
-  page = WebView(SOURCE, 672, 340)
-  .withPlaceholder("example.com", 0xFFF9FAFB, 0xFF6B7280);
-  status = ui.Text(SOURCE, 12).withColor(0xFF6B7280);
-  return ui.Column(12, [
-  ui.Text("Web view", 22).withColor(0xFF111827),
-  ui.Text("The widget is a hole in the display list; a host embeds the page.",
-  13).withColor(0xFF6B7280),
-  ui.Row(8, [
-  ui.Button("Example", () => setSource("https://example.com")),
-  ui.Button("Oskel", () => setSource("https://oskel.dev")),
-  ui.Button("Inline HTML", () => {
-    _ = page.navigate("<h1>Inline</h1><p>Written in the program.</p>");
-    status.content = "inline document";
-  }),
-  ]),
-  page,
-  status,
-  ]);
+    page = WebView(SOURCE, 672, 340)
+    .withPlaceholder("example.com", 0xFFF9FAFB, 0xFF6B7280);
+    status = ui.Text(SOURCE, 12).withColor(0xFF6B7280);
+    return ui.Column(12, [
+    ui.Text("Web view", 22).withColor(0xFF111827),
+    ui.Text("The widget is a hole in the display list; a host embeds the page.",
+    13).withColor(0xFF6B7280),
+    ui.Row(8, [
+    ui.Button("Example", () => setSource("https://example.com")),
+    ui.Button("Oskel", () => setSource("https://oskel.dev")),
+    ui.Button("Inline HTML", () => {
+        _ = page.navigate("<h1>Inline</h1><p>Written in the program.</p>");
+        status.content = "inline document";
+    }),
+    ]),
+    page,
+    status,
+    ]);
 }
 
 root = ui.Window("Oskel WebView", WIDTH, HEIGHT, ui.Padding(24, content()));
@@ -84,28 +84,28 @@ var demo = false;
 var frames = 0;
 var index = 0;
 while (index < len(argv)) {
-  if (argv[index] == "--demo") {
-    demo = true;
-  } else if (argv[index] == "--frames" && index + 1 < len(argv)) {
-    frames = int(argv[index + 1]);
+    if (argv[index] == "--demo") {
+        demo = true;
+    } else if (argv[index] == "--frames" && index + 1 < len(argv)) {
+        frames = int(argv[index + 1]);
+        index = index + 1;
+    }
     index = index + 1;
-  }
-  index = index + 1;
 }
 if (demo) {
-  _ = page.navigate(DEMO);
-  status.content = "inline document";
+    _ = page.navigate(DEMO);
+    status.content = "inline document";
 }
 if (len(argv) > 0 && argv[0] == "--dump") {
-  // `tools/capture_ui_screenshots` renders this display list without SDL3.
-  ui.layout(root, WIDTH, HEIGHT);
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    // `tools/capture_ui_screenshots` renders this display list without SDL3.
+    ui.layout(root, WIDTH, HEIGHT);
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel WebView", root, WIDTH, HEIGHT, frames);
+    ui_window.run("Oskel WebView", root, WIDTH, HEIGHT, frames);
 }

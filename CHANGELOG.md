@@ -36,7 +36,6 @@ may change between minor versions.
   SHA-1, SHA-256 and SHA-512 -- and they run byte for byte on the VM, both AOT
   emitters and WebAssembly. `std.hash` gained `hmacSha1`/`hmacSha1Hex` for the
   default algorithm.
->>>>>>> origin/main
 - **`std.jwt`: JSON Web Tokens over HMAC (`HS256`, `HS384`, `HS512`).**
   `sign` writes the compact token and `tryVerify`/`verify` check it. The three
   decisions that make an HMAC JWT safe are the module's, not the caller's: the
@@ -138,6 +137,31 @@ may change between minor versions.
   the caller supplies, setting the version and variant bits, so a fixture or a
   protocol that already holds the bytes gets a valid canonical text without
   reaching for the random path. `v4()` is `v4FromBytes(randomBytes(16))`.
+
+### Changed
+- **`oskel-fmt` indents with four spaces per brace level.** The canonical
+  layout was two spaces; it is four now, and `}` still sits at the level of its
+  opening `{`. Because CTest `oskel.fmt_corpus` is the gate, the corpus the
+  formatter owns (`std`, `examples`, `tools`, `benchmarks` -- the last one was
+  outside the gate and kept the old width) is reformatted in the same change:
+  the diff is whitespace only, and every fixture still produces the same token
+  stream. Nothing about the language, the bytecode or a compiled image changes,
+  and `oskel-lsp`'s `textDocument/formatting` follows the core, so an editor
+  gets the same width with no option to set. The two generators that write an
+  Oskel module -- `bindgen` (its `extern "C"` block and the `--cxx` module) and
+  `tools/gen_unicode_case` (the property tables) -- emit the new width too, so
+  regenerating one does not reintroduce the old indentation.
+
+### Fixed
+- **A block comment's `*` gutter follows the indentation.** A multi-line
+  `/* ... */` or `/** ... */` that starts its own line had its continuation
+  lines re-emitted from the raw source, so moving the block (which is what a
+  width change does) left the gutter behind: `/**` at four spaces over
+  `   * ...` at three. The continuation lines now shift by the same amount,
+  keeping their offset from the `/*`, and only that offset moves -- the text
+  after the gutter is untouched, so an indented code sample inside a doc block
+  survives byte for byte. A trailing block comment, one that shares its first
+  line with code, is still left exactly as written.
 
 ### Fixed
 - **A nullable return type stays tight under the formatter.** `fn f(): int? {`

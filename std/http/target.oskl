@@ -25,68 +25,68 @@ import std.url as _url;
 // text a request line needs.
 /** Classifies a request target as origin, absolute, authority or asterisk. */
 fn classify(url: any): map {
-  if (type(url) != "string") {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
-      error: "std.http: expected a URL or a request-target string, got '" + str(url) + "'"};
-  }
-  if (url == "") {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
-      error: "std.http: expected a URL or a request-target string, got an empty string"};
-  }
-  if (url == "*") {
-    return {ok: true, scheme: nil, host: nil, port: nil, target: "*", error: nil};
-  }
-  if (url[0] == "/") {
-    return {ok: true, scheme: nil, host: nil, port: nil, target: url, error: nil};
-  }
-  let authority = _authority(url);
-  if (authority.ok) {
-    return authority;
-  }
-  return _absolute(url);
+    if (type(url) != "string") {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+            error: "std.http: expected a URL or a request-target string, got '" + str(url) + "'"};
+    }
+    if (url == "") {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+            error: "std.http: expected a URL or a request-target string, got an empty string"};
+    }
+    if (url == "*") {
+        return {ok: true, scheme: nil, host: nil, port: nil, target: "*", error: nil};
+    }
+    if (url[0] == "/") {
+        return {ok: true, scheme: nil, host: nil, port: nil, target: url, error: nil};
+    }
+    let authority = _authority(url);
+    if (authority.ok) {
+        return authority;
+    }
+    return _absolute(url);
 }
 
 // The authority-form (`host:port`, which is what `CONNECT` sends), or
 // `{ok: false, ...}` when `url` is not one.
 fn _authority(url: string): map {
-  let parsed = _url.tryParse("//" + url);
-  if (!parsed.ok) {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
-  }
-  let u = parsed.value;
-  if (u.host == nil || str(u.host) == "" || u.user != nil || u.port == nil ||
-  u.port == "" || str(u.path) != "" || u.query != nil || u.fragment != nil) {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
-  }
-  return {ok: true, scheme: nil, host: u.host, port: u.port, target: url, error: nil};
+    let parsed = _url.tryParse("//" + url);
+    if (!parsed.ok) {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
+    }
+    let u = parsed.value;
+    if (u.host == nil || str(u.host) == "" || u.user != nil || u.port == nil ||
+    u.port == "" || str(u.path) != "" || u.query != nil || u.fragment != nil) {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
+    }
+    return {ok: true, scheme: nil, host: u.host, port: u.port, target: url, error: nil};
 }
 
 // The absolute-form, or the error that names every form this module accepts.
 fn _absolute(url: string): map {
-  let parsed = _url.tryParse(url);
-  if (!parsed.ok) {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: parsed.error};
-  }
-  let u = parsed.value;
-  if (u.scheme == nil) {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
-      error: "std.http: expected an absolute URL, an origin-form target ('/path'), '*' " +
-      "or an authority ('host:port'), got '" + url + "'"};
-  }
-  if (u.fragment != nil) {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
-      error: "std.http: a request-target cannot carry a fragment, got '" + url + "'"};
-  }
-  if (u.host == nil || str(u.host) == "") {
-    return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
-      error: "std.http: '" + url + "' has no host"};
-  }
-  var target = str(u.path);
-  if (u.query != nil) {
-    target = target + "?" + str(u.query);
-  }
-  if (target == "") {
-    target = "/";
-  }
-  return {ok: true, scheme: u.scheme, host: u.host, port: u.port, target: target, error: nil};
+    let parsed = _url.tryParse(url);
+    if (!parsed.ok) {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: parsed.error};
+    }
+    let u = parsed.value;
+    if (u.scheme == nil) {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+            error: "std.http: expected an absolute URL, an origin-form target ('/path'), '*' " +
+            "or an authority ('host:port'), got '" + url + "'"};
+    }
+    if (u.fragment != nil) {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+            error: "std.http: a request-target cannot carry a fragment, got '" + url + "'"};
+    }
+    if (u.host == nil || str(u.host) == "") {
+        return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
+            error: "std.http: '" + url + "' has no host"};
+    }
+    var target = str(u.path);
+    if (u.query != nil) {
+        target = target + "?" + str(u.query);
+    }
+    if (target == "") {
+        target = "/";
+    }
+    return {ok: true, scheme: u.scheme, host: u.host, port: u.port, target: target, error: nil};
 }

@@ -51,72 +51,72 @@ const kModeHtml = 2;
 
 /** What a reconciliation asks of the platform: the bridge, or a recorder. */
 class Sink {
-  /**
-   * Creates an empty, hidden view and answers its handle (`nil` on failure).
-   * `sandbox` is the page's confinement policy and is an argument here rather
-   * than a later call because a backend that confines a page builds a different
-   * toolkit object for it (an ephemeral WebKit context, a non-persistent
-   * `WKWebsiteDataStore`), so the policy is part of what the view is.
-   */
-  fn create(sandbox: bool): any {
-    _ = sandbox;
-    return nil;
-  }
+    /**
+     * Creates an empty, hidden view and answers its handle (`nil` on failure).
+     * `sandbox` is the page's confinement policy and is an argument here rather
+     * than a later call because a backend that confines a page builds a different
+     * toolkit object for it (an ephemeral WebKit context, a non-persistent
+     * `WKWebsiteDataStore`), so the policy is part of what the view is.
+     */
+    fn create(sandbox: bool): any {
+        _ = sandbox;
+        return nil;
+    }
 
-  fn load(handle: any, source: string, mode: int, scripts: bool,
-  transparent: bool, zoom: double): void {
-    _ = handle;
-    _ = source;
-    _ = mode;
-    _ = scripts;
-    _ = transparent;
-    _ = zoom;
-  }
+    fn load(handle: any, source: string, mode: int, scripts: bool,
+    transparent: bool, zoom: double): void {
+        _ = handle;
+        _ = source;
+        _ = mode;
+        _ = scripts;
+        _ = transparent;
+        _ = zoom;
+    }
 
-  fn place(handle: any, x: int, y: int, w: int, h: int, contentX: int,
-  contentY: int, contentW: int, contentH: int, radius: int): void {
-    _ = handle;
-    _ = x;
-    _ = y;
-    _ = w;
-    _ = h;
-    _ = contentX;
-    _ = contentY;
-    _ = contentW;
-    _ = contentH;
-    _ = radius;
-  }
+    fn place(handle: any, x: int, y: int, w: int, h: int, contentX: int,
+    contentY: int, contentW: int, contentH: int, radius: int): void {
+        _ = handle;
+        _ = x;
+        _ = y;
+        _ = w;
+        _ = h;
+        _ = contentX;
+        _ = contentY;
+        _ = contentW;
+        _ = contentH;
+        _ = radius;
+    }
 
-  fn show(handle: any, shown: bool): void {
-    _ = handle;
-    _ = shown;
-  }
+    fn show(handle: any, shown: bool): void {
+        _ = handle;
+        _ = shown;
+    }
 
-  fn destroy(handle: any): void {
-    _ = handle;
-  }
+    fn destroy(handle: any): void {
+        _ = handle;
+    }
 }
 
 /** What one position in the list currently holds, between two frames. */
 class Slot {
-  handle: any = nil;
-  source: string = "";
-  mode: int = -1;
-  sandbox: int = -1; // the policy the view was built with; -1 before it exists
-  scripts: bool = false;
-  transparent: bool = false;
-  zoom: double = 0.0;
-  scale: double = 0.0;
-  x: int = 0;
-  y: int = 0;
-  w: int = 0;
-  h: int = 0;
-  contentX: int = 0;
-  contentY: int = 0;
-  contentW: int = 0;
-  contentH: int = 0;
-  radius: int = 0;
-  shown: bool = false;
+    handle: any = nil;
+    source: string = "";
+    mode: int = -1;
+    sandbox: int = -1; // the policy the view was built with; -1 before it exists
+    scripts: bool = false;
+    transparent: bool = false;
+    zoom: double = 0.0;
+    scale: double = 0.0;
+    x: int = 0;
+    y: int = 0;
+    w: int = 0;
+    h: int = 0;
+    contentX: int = 0;
+    contentY: int = 0;
+    contentW: int = 0;
+    contentH: int = 0;
+    radius: int = 0;
+    shown: bool = false;
 }
 
 /**
@@ -135,107 +135,107 @@ class Slot {
 @MustUse
 fn sync(sink: Sink, slots: array, entries: array, originX: int, originY: int,
 scale: double): array {
-  var wanted = 0;
-  for entry in entries {
-    while (len(slots) <= wanted) {
-      slots.push(Slot());
+    var wanted = 0;
+    for entry in entries {
+        while (len(slots) <= wanted) {
+            slots.push(Slot());
+        }
+        let slot = slots[wanted];
+        let x = originX + int(entry.x * scale);
+        let y = originY + int(entry.y * scale);
+        let w = int(entry.w * scale);
+        let h = int(entry.h * scale);
+        let contentX = originX + int(entry.cx * scale);
+        let contentY = originY + int(entry.cy * scale);
+        let contentW = int(entry.cw * scale);
+        let contentH = int(entry.ch * scale);
+        let radius = int(entry.radius * scale);
+        let scripts = entry.style.scripts == true;
+        // The widget's own default is a confined page, so an absent flag means
+        // sandboxed: a host that reads "no policy" as "no confinement" would turn
+        // every entry that omits the field into the looser of the two.
+        let sandbox = entry.style.sandbox != false;
+        let transparent = entry.style.transparent == true;
+        let zoom = _zoomOf(entry.style);
+        if (slot.handle != nil && slot.sandbox != _flag(sandbox)) {
+            // A policy change is a different view, not a setting: the backend builds
+            // the toolkit object the policy needs when the view is created, so the
+            // slot retires this one and the block below starts a fresh one. The page
+            // is loaded again into it, which is what makes the new policy take effect
+            // on the document rather than on the next navigation.
+            sink.show(slot.handle, false);
+            sink.destroy(slot.handle);
+            slot.handle = nil;
+            slot.shown = false;
+        }
+        if (slot.handle == nil) {
+            slot.handle = sink.create(sandbox);
+            slot.mode = -1;
+            slot.sandbox = _flag(sandbox);
+        }
+        if (slot.handle != nil) {
+            if (slot.mode != entry.size || slot.source != entry.text ||
+            slot.scripts != scripts || slot.transparent != transparent ||
+            slot.zoom != zoom || slot.scale != scale) {
+                sink.load(slot.handle, entry.text, entry.size, scripts, transparent, zoom);
+                slot.source = entry.text;
+                slot.mode = entry.size;
+                slot.scripts = scripts;
+                slot.transparent = transparent;
+                slot.zoom = zoom;
+                slot.scale = scale;
+            }
+            if (slot.x != x || slot.y != y || slot.w != w || slot.h != h ||
+            slot.contentX != contentX || slot.contentY != contentY ||
+            slot.contentW != contentW || slot.contentH != contentH ||
+            slot.radius != radius) {
+                sink.place(slot.handle, x, y, w, h, contentX, contentY, contentW, contentH, radius);
+                slot.x = x;
+                slot.y = y;
+                slot.w = w;
+                slot.h = h;
+                slot.contentX = contentX;
+                slot.contentY = contentY;
+                slot.contentW = contentW;
+                slot.contentH = contentH;
+                slot.radius = radius;
+            }
+            if (!slot.shown) {
+                sink.show(slot.handle, true);
+                slot.shown = true;
+            }
+        }
+        wanted++;
     }
-    let slot = slots[wanted];
-    let x = originX + int(entry.x * scale);
-    let y = originY + int(entry.y * scale);
-    let w = int(entry.w * scale);
-    let h = int(entry.h * scale);
-    let contentX = originX + int(entry.cx * scale);
-    let contentY = originY + int(entry.cy * scale);
-    let contentW = int(entry.cw * scale);
-    let contentH = int(entry.ch * scale);
-    let radius = int(entry.radius * scale);
-    let scripts = entry.style.scripts == true;
-    // The widget's own default is a confined page, so an absent flag means
-    // sandboxed: a host that reads "no policy" as "no confinement" would turn
-    // every entry that omits the field into the looser of the two.
-    let sandbox = entry.style.sandbox != false;
-    let transparent = entry.style.transparent == true;
-    let zoom = _zoomOf(entry.style);
-    if (slot.handle != nil && slot.sandbox != _flag(sandbox)) {
-      // A policy change is a different view, not a setting: the backend builds
-      // the toolkit object the policy needs when the view is created, so the
-      // slot retires this one and the block below starts a fresh one. The page
-      // is loaded again into it, which is what makes the new policy take effect
-      // on the document rather than on the next navigation.
-      sink.show(slot.handle, false);
-      sink.destroy(slot.handle);
-      slot.handle = nil;
-      slot.shown = false;
+    while (len(slots) > wanted) {
+        let stale = slots.pop();
+        if (stale.handle != nil) {
+            sink.show(stale.handle, false);
+            sink.destroy(stale.handle);
+        }
     }
-    if (slot.handle == nil) {
-      slot.handle = sink.create(sandbox);
-      slot.mode = -1;
-      slot.sandbox = _flag(sandbox);
-    }
-    if (slot.handle != nil) {
-      if (slot.mode != entry.size || slot.source != entry.text ||
-      slot.scripts != scripts || slot.transparent != transparent ||
-      slot.zoom != zoom || slot.scale != scale) {
-        sink.load(slot.handle, entry.text, entry.size, scripts, transparent, zoom);
-        slot.source = entry.text;
-        slot.mode = entry.size;
-        slot.scripts = scripts;
-        slot.transparent = transparent;
-        slot.zoom = zoom;
-        slot.scale = scale;
-      }
-      if (slot.x != x || slot.y != y || slot.w != w || slot.h != h ||
-      slot.contentX != contentX || slot.contentY != contentY ||
-      slot.contentW != contentW || slot.contentH != contentH ||
-      slot.radius != radius) {
-        sink.place(slot.handle, x, y, w, h, contentX, contentY, contentW, contentH, radius);
-        slot.x = x;
-        slot.y = y;
-        slot.w = w;
-        slot.h = h;
-        slot.contentX = contentX;
-        slot.contentY = contentY;
-        slot.contentW = contentW;
-        slot.contentH = contentH;
-        slot.radius = radius;
-      }
-      if (!slot.shown) {
-        sink.show(slot.handle, true);
-        slot.shown = true;
-      }
-    }
-    wanted++;
-  }
-  while (len(slots) > wanted) {
-    let stale = slots.pop();
-    if (stale.handle != nil) {
-      sink.show(stale.handle, false);
-      sink.destroy(stale.handle);
-    }
-  }
-  return slots;
+    return slots;
 }
 
 /** A bool as the `int` a slot compares, so `-1` can mean "not built yet". */
 fn _flag(value: bool): int {
-  if (value) {
-    return 1;
-  }
-  return 0;
+    if (value) {
+        return 1;
+    }
+    return 0;
 }
 
 fn _zoomOf(style: any): double {
-  if (style == nil) {
-    return 1.0;
-  }
-  let zoom = style.zoom;
-  if (zoom == nil) {
-    return 1.0;
-  }
-  let value = double(zoom);
-  if (value <= 0.0) {
-    return 1.0;
-  }
-  return value;
+    if (style == nil) {
+        return 1.0;
+    }
+    let zoom = style.zoom;
+    if (zoom == nil) {
+        return 1.0;
+    }
+    let value = double(zoom);
+    if (value <= 0.0) {
+        return 1.0;
+    }
+    return value;
 }
