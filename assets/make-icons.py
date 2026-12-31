@@ -425,9 +425,11 @@ def targets(only: str = "all", assets_dir: str = ASSETS, vscode_dir: str = VSCOD
         out[os.path.join(vscode_dir, "oskel.svg")] = encode_svg(128).encode()
         out[os.path.join(vscode_dir, "oskel-file.svg")] = encode_file_svg().encode()
     if only in ("all", "netbeans"):
-        # The module shows the same mark in the project tree and the plugin list;
-        # it has no file-icon theme to feed, so the 128 px PNG is the whole set.
-        out[os.path.join(netbeans_dir, "oskel.png")] = encode_png(128, frames[128])
+        # NetBeans draws an `iconBase` icon at its natural size -- the tree, the
+        # tabs, the menus and the Options dialog all use it as it is -- so the
+        # module takes the 16 px render. A larger one is not scaled down: it is
+        # drawn that big everywhere.
+        out[os.path.join(netbeans_dir, "oskel.png")] = encode_png(16, frames[16])
     return out
 
 
