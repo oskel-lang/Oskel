@@ -479,6 +479,364 @@ fn _sha512Compress(bytes: array, iv: array, outLen: int): array {
   return out;
 }
 
+// --- BLAKE2 (RFC 7693) -------------------------------------------------------
+
+// The message schedule: ten rows of sixteen byte indices. BLAKE2s uses all ten;
+// BLAKE2b runs twelve rounds and wraps to rows 0 and 1 for the last two.
+let _SIGMA_BLAKE2 = [
+0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4,
+7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8,
+9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13,
+2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9,
+12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11,
+13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10,
+6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5,
+10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0,
+];
+
+// The little-endian word at `offset`, which is the byte order BLAKE2 reads its
+// blocks in (the SHA-2 half is big-endian).
+@MustUse
+fn _wordLE64(bytes: array, offset: int): int {
+  return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)
+  | (bytes[offset + 3] << 24) | (bytes[offset + 4] << 32) | (bytes[offset + 5] << 40)
+  | (bytes[offset + 6] << 48) | (bytes[offset + 7] << 56);
+}
+
+@MustUse
+fn _wordLE32(bytes: array, offset: int): int {
+  return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)
+  | (bytes[offset + 3] << 24);
+}
+
+fn _pushWordLE64(out: array, word: int): void {
+  var shift = 0;
+  while (shift < 64) {
+    out[len(out)] = (word >> shift) & 0xFF;
+    shift = shift + 8;
+  }
+}
+
+fn _pushWordLE32(out: array, word: int): void {
+  var shift = 0;
+  while (shift < 32) {
+    out[len(out)] = (word >> shift) & 0xFF;
+    shift = shift + 8;
+  }
+}
+
+// One BLAKE2b mixing step: two additions, four xors and four rotations of the
+// 64-bit word size.
+fn _b2bG(v: array, a: int, b: int, c: int, d: int, x: int, y: int): void {
+  v[a] = v[a] + v[b] + x;
+  v[d] = _rotr64(v[d] ^ v[a], 32);
+  v[c] = v[c] + v[d];
+  v[b] = _rotr64(v[b] ^ v[c], 24);
+  v[a] = v[a] + v[b] + y;
+  v[d] = _rotr64(v[d] ^ v[a], 16);
+  v[c] = v[c] + v[d];
+  v[b] = _rotr64(v[b] ^ v[c], 63);
+}
+
+// One BLAKE2s mixing step: the same shape at 32 bits, with 16/12/8/7
+// rotations, and every sum masked back to a 32-bit word.
+fn _b2sG(v: array, a: int, b: int, c: int, d: int, x: int, y: int): void {
+  v[a] = (v[a] + v[b] + x) & 0xFFFFFFFF;
+  v[d] = _rotr32(v[d] ^ v[a], 16);
+  v[c] = (v[c] + v[d]) & 0xFFFFFFFF;
+  v[b] = _rotr32(v[b] ^ v[c], 12);
+  v[a] = (v[a] + v[b] + y) & 0xFFFFFFFF;
+  v[d] = _rotr32(v[d] ^ v[a], 8);
+  v[c] = (v[c] + v[d]) & 0xFFFFFFFF;
+  v[b] = _rotr32(v[b] ^ v[c], 7);
+}
+
+// The BLAKE2b compression function over the 128-byte block at `offset`. The
+// counter is the number of bytes the message has produced so far, and `last`
+// sets the finalisation flag in v[14].
+fn _blake2bCompress(h: array, block: array, offset: int, counter: int, last: bool): void {
+  let m = [];
+  var i = 0;
+  while (i < 16) {
+    m.push(_wordLE64(block, offset + i * 8));
+    i = i + 1;
+  }
+  let v = [];
+  i = 0;
+  while (i < 8) {
+    v.push(h[i]);
+    i = i + 1;
+  }
+  i = 0;
+  while (i < 8) {
+    v.push(_H512[i]);
+    i = i + 1;
+  }
+  v[12] = v[12] ^ counter;
+  if (last) {
+    v[14] = ~v[14];
+  }
+  var round = 0;
+  while (round < 12) {
+    let base = (round % 10) * 16;
+    _b2bG(v, 0, 4, 8, 12, m[_SIGMA_BLAKE2[base]], m[_SIGMA_BLAKE2[base + 1]]);
+    _b2bG(v, 1, 5, 9, 13, m[_SIGMA_BLAKE2[base + 2]], m[_SIGMA_BLAKE2[base + 3]]);
+    _b2bG(v, 2, 6, 10, 14, m[_SIGMA_BLAKE2[base + 4]], m[_SIGMA_BLAKE2[base + 5]]);
+    _b2bG(v, 3, 7, 11, 15, m[_SIGMA_BLAKE2[base + 6]], m[_SIGMA_BLAKE2[base + 7]]);
+    _b2bG(v, 0, 5, 10, 15, m[_SIGMA_BLAKE2[base + 8]], m[_SIGMA_BLAKE2[base + 9]]);
+    _b2bG(v, 1, 6, 11, 12, m[_SIGMA_BLAKE2[base + 10]], m[_SIGMA_BLAKE2[base + 11]]);
+    _b2bG(v, 2, 7, 8, 13, m[_SIGMA_BLAKE2[base + 12]], m[_SIGMA_BLAKE2[base + 13]]);
+    _b2bG(v, 3, 4, 9, 14, m[_SIGMA_BLAKE2[base + 14]], m[_SIGMA_BLAKE2[base + 15]]);
+    round = round + 1;
+  }
+  i = 0;
+  while (i < 8) {
+    h[i] = h[i] ^ v[i] ^ v[i + 8];
+    i = i + 1;
+  }
+}
+
+// The BLAKE2s compression function over the 64-byte block at `offset`.
+fn _blake2sCompress(h: array, block: array, offset: int, counter: int, last: bool): void {
+  let m = [];
+  var i = 0;
+  while (i < 16) {
+    m.push(_wordLE32(block, offset + i * 4));
+    i = i + 1;
+  }
+  let v = [];
+  i = 0;
+  while (i < 8) {
+    v.push(h[i]);
+    i = i + 1;
+  }
+  i = 0;
+  while (i < 8) {
+    v.push(_H256[i]);
+    i = i + 1;
+  }
+  v[12] = v[12] ^ (counter & 0xFFFFFFFF);
+  if (last) {
+    v[14] = (~v[14]) & 0xFFFFFFFF;
+  }
+  var round = 0;
+  while (round < 10) {
+    let base = round * 16;
+    _b2sG(v, 0, 4, 8, 12, m[_SIGMA_BLAKE2[base]], m[_SIGMA_BLAKE2[base + 1]]);
+    _b2sG(v, 1, 5, 9, 13, m[_SIGMA_BLAKE2[base + 2]], m[_SIGMA_BLAKE2[base + 3]]);
+    _b2sG(v, 2, 6, 10, 14, m[_SIGMA_BLAKE2[base + 4]], m[_SIGMA_BLAKE2[base + 5]]);
+    _b2sG(v, 3, 7, 11, 15, m[_SIGMA_BLAKE2[base + 6]], m[_SIGMA_BLAKE2[base + 7]]);
+    _b2sG(v, 0, 5, 10, 15, m[_SIGMA_BLAKE2[base + 8]], m[_SIGMA_BLAKE2[base + 9]]);
+    _b2sG(v, 1, 6, 11, 12, m[_SIGMA_BLAKE2[base + 10]], m[_SIGMA_BLAKE2[base + 11]]);
+    _b2sG(v, 2, 7, 8, 13, m[_SIGMA_BLAKE2[base + 12]], m[_SIGMA_BLAKE2[base + 13]]);
+    _b2sG(v, 3, 4, 9, 14, m[_SIGMA_BLAKE2[base + 14]], m[_SIGMA_BLAKE2[base + 15]]);
+    round = round + 1;
+  }
+  i = 0;
+  while (i < 8) {
+    h[i] = (h[i] ^ v[i] ^ v[i + 8]) & 0xFFFFFFFF;
+    i = i + 1;
+  }
+}
+
+// The trailing `options` argument: absent, or one map. The variadic form is
+// what lets the call be `blake2b("x")` or `blake2b("x", {...})`.
+@MustUse
+fn _blake2Options(rest: array, what: string): map {
+  if (len(rest) == 0) {
+    return {};
+  }
+  if (len(rest) > 1) {
+    panic("std.hash: " + what + " expects at most one options map");
+  }
+  let options = rest[0];
+  if (type(options) != "map") {
+    panic("std.hash: " + what + " expects an options map, got '" + type(options) + "'");
+  }
+  return options;
+}
+
+// The validated options of a BLAKE2 call. `salt` and `person` are fixed-width
+// in the parameter block, so a value of the wrong length is refused instead of
+// silently padded.
+@MustUse
+fn _blake2Args(options: map, wide: bool, what: string): map {
+  let names = ["key", "digestSize", "salt", "person"];
+  for name in options.keys() {
+    if (!names.contains(name)) {
+      panic("std.hash: " + what + " unknown option '" + name + "' (key, digestSize, salt, person)");
+    }
+  }
+  let limit = wide ? 64 : 32;
+  let fixed = wide ? 16 : 8;
+  let result = {"key": [], "salt": [], "person": [], "digestSize": limit};
+  for name in ["key", "salt", "person"] {
+    if (!options.has(name)) {
+      continue;
+    }
+    let value = options[name];
+    if (type(value) != "string" && type(value) != "array") {
+      panic("std.hash: " + what + " option '" + name + "' must be a string or a byte array");
+    }
+    let bytes = _inputBytes(value, what);
+    let cap = name == "key" ? limit : fixed;
+    if (len(bytes) > cap) {
+      panic("std.hash: " + what + " " + name + " is longer than " + str(cap) + " bytes");
+    }
+    if (name != "key" && len(bytes) != fixed) {
+      panic("std.hash: " + what + " " + name + " must be exactly " + str(fixed) + " bytes");
+    }
+    result[name] = bytes;
+  }
+  if (options.has("digestSize")) {
+    let size = options["digestSize"];
+    if (type(size) != "int" || size < 1 || size > limit) {
+      panic("std.hash: " + what + " digestSize must be between 1 and " + str(limit));
+    }
+    result["digestSize"] = size;
+  }
+  return result;
+}
+
+// The body both widths share: the initial state with the parameter block XORed
+// in, the zero-padded key block when there is a key, and the compression of
+// every block but the last. `wide` selects BLAKE2b's 64-bit words and 128-byte
+// blocks over BLAKE2s's 32-bit words and 64-byte blocks.
+@MustUse
+fn _blake2Body(
+iv: array,
+wide: bool,
+outLen: int,
+key: array,
+salt: array,
+person: array,
+data: array
+): array {
+  let h = [];
+  var i = 0;
+  while (i < 8) {
+    h.push(iv[i]);
+    i = i + 1;
+  }
+  h[0] = h[0] ^ (0x01010000 ^ (len(key) << 8) ^ outLen);
+  let half = wide ? 8 : 4;
+  if (len(salt) > 0) {
+    h[4] = h[4] ^ (wide ? _wordLE64(salt, 0) : _wordLE32(salt, 0));
+    h[5] = h[5] ^ (wide ? _wordLE64(salt, half) : _wordLE32(salt, half));
+  }
+  if (len(person) > 0) {
+    h[6] = h[6] ^ (wide ? _wordLE64(person, 0) : _wordLE32(person, 0));
+    h[7] = h[7] ^ (wide ? _wordLE64(person, half) : _wordLE32(person, half));
+  }
+  let blockSize = wide ? 128 : 64;
+  let message = [];
+  if (len(key) > 0) {
+    var k = 0;
+    while (k < blockSize) {
+      let byte = k < len(key) ? key[k] : 0;
+      message.push(byte);
+      k = k + 1;
+    }
+  }
+  for b in data {
+    message.push(b & 0xFF);
+  }
+  var counter = 0;
+  var offset = 0;
+  while (len(message) - offset > blockSize) {
+    counter = counter + blockSize;
+    if (wide) {
+      _blake2bCompress(h, message, offset, counter, false);
+    } else {
+      _blake2sCompress(h, message, offset, counter, false);
+    }
+    offset = offset + blockSize;
+  }
+  let tail = [];
+  var j = offset;
+  while (j < len(message)) {
+    tail.push(message[j]);
+    j = j + 1;
+  }
+  while (len(tail) < blockSize) {
+    tail.push(0);
+  }
+  counter = counter + (len(message) - offset);
+  if (wide) {
+    _blake2bCompress(h, tail, 0, counter, true);
+  } else {
+    _blake2sCompress(h, tail, 0, counter, true);
+  }
+  let out = [];
+  i = 0;
+  while (i < 8) {
+    if (wide) {
+      _pushWordLE64(out, h[i]);
+    } else {
+      _pushWordLE32(out, h[i]);
+    }
+    i = i + 1;
+  }
+  let trimmed = [];
+  i = 0;
+  while (i < outLen) {
+    trimmed.push(out[i]);
+    i = i + 1;
+  }
+  return trimmed;
+}
+
+// The one body the four public functions share: validate the options, pick the
+// width's initial state and hash.
+@MustUse
+fn _blake2(input: any, rest: array, wide: bool, what: string): array {
+  let args = _blake2Args(_blake2Options(rest, what), wide, what);
+  return _blake2Body(
+  wide ? _H512 : _H256,
+  wide,
+  args["digestSize"],
+  args["key"],
+  args["salt"],
+  args["person"],
+  _inputBytes(input, what)
+  );
+}
+
+/**
+ * Returns the BLAKE2b digest of `input`, up to 64 bytes.
+ *
+ * `options` may carry `digestSize` (1..64, default 64), `key` (up to 64 bytes,
+ * which makes the call a keyed MAC), `salt` (exactly 16 bytes) and `person`
+ * (exactly 16 bytes, for domain separation).
+ */
+@MustUse
+fn blake2b(input: any, rest: any...): array {
+  return _blake2(input, rest, true, "blake2b");
+}
+
+/** Returns the BLAKE2b digest of `input` as lower-case hexadecimal. */
+@MustUse
+fn blake2bHex(input: any, rest: any...): string {
+  return _bytes.hexEncode(_blake2(input, rest, true, "blake2b"));
+}
+
+/**
+ * Returns the BLAKE2s digest of `input`, up to 32 bytes: the 32-bit sibling of
+ * BLAKE2b, with a key of up to 32 bytes and 8-byte salt and person fields.
+ */
+@MustUse
+fn blake2s(input: any, rest: any...): array {
+  return _blake2(input, rest, false, "blake2s");
+}
+
+/** Returns the BLAKE2s digest of `input` as lower-case hexadecimal. */
+@MustUse
+fn blake2sHex(input: any, rest: any...): string {
+  return _bytes.hexEncode(_blake2(input, rest, false, "blake2s"));
+}
+
 // --- SHA-3 and SHAKE (FIPS 202) ---------------------------------------------
 
 // The Keccak-f[1600] round constants. A value above 2^63-1 is written as its

@@ -37,6 +37,27 @@ buffer.
 
 ## Functions
 
+### `blake2b(input: any, rest...: any): array`
+
+Returns the BLAKE2b digest of `input`, up to 64 bytes.
+
+`options` may carry `digestSize` (1..64, default 64), `key` (up to 64 bytes,
+which makes the call a keyed MAC), `salt` (exactly 16 bytes) and `person`
+(exactly 16 bytes, for domain separation).
+
+### `blake2bHex(input: any, rest...: any): string`
+
+Returns the BLAKE2b digest of `input` as lower-case hexadecimal.
+
+### `blake2s(input: any, rest...: any): array`
+
+Returns the BLAKE2s digest of `input`, up to 32 bytes: the 32-bit sibling of
+BLAKE2b, with a key of up to 32 bytes and 8-byte salt and person fields.
+
+### `blake2sHex(input: any, rest...: any): string`
+
+Returns the BLAKE2s digest of `input` as lower-case hexadecimal.
+
 ### `sha3_256(input: any): array`
 
 Returns the SHA3-256 digest of `input`.

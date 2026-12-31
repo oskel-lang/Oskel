@@ -10,6 +10,14 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.hash`: BLAKE2b and BLAKE2s (RFC 7693).** `blake2b`/`blake2s` (with the
+  `...Hex` forms) take an optional options map: `key` (up to 64/32 bytes) makes
+  the call a keyed MAC in one pass, `digestSize` picks the output width,
+  `salt`/`person` are the parameter block's fixed-width fields, and a value of
+  the wrong width is refused rather than padded. The fixtures pin the empty,
+  `abc`, keyed, short-digest and salted vectors plus the block boundary (128
+  bytes for BLAKE2b, 64 for BLAKE2s) and run byte for byte on the VM, both AOT
+  emitters, WebAssembly and arm64 under qemu.
 - **`std.hash`: SHA-3 and SHAKE (FIPS 202).** `sha3_224/256/384/512` (with the
   `...Hex` forms) and the extensible-output `shake128`/`shake256`, over one
   Keccak-f[1600] sponge: only the rate and the domain-separation suffix differ

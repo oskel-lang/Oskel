@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 8 | 1 | 59 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 10 | 8 | 1 | 59 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 6 | 3 | 10 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 6 | 2 | 34 | 8 |
-| | **Total** | **0** | **10** | **31** | **17** | **237** | **58** |
+| | **Total** | **0** | **11** | **31** | **17** | **237** | **59** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2006,6 +2006,34 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     why the gap is invisible to it; the guard to add with the fix is a fixture
     that puts the class in a second module and reads a module-level `let` from
     one of its methods.
+
+79. **[P1]** An arm64 image answers `type 'array' has no member 'push'` (the same
+    for a string or a range method) when a bound method is **read as a value**
+    or when a **jump sits between the `GETTABLE` and the `CALL`**. The second
+    shape is the common one: a ternary, `&&` or `||` in the argument list emits
+    a branch, `fusedMemberCalls` stops at it (a window it cannot prove straight
+    line), and the unfused `GETTABLE` arm of `src/frontend/native/arm64_lower.cpp`
+    answers only `length`/`byteLength` for an array or a string -- every other
+    name reaches `failNoMember`. So `xs.push(c ? a : b)` and `let f = xs.push`
+    both die at run time on arm64 while the VM, x86-64 and WebAssembly answer
+    them, and `std/hash`'s BLAKE2 key block was the first stdlib code to hit it
+    (`message.push(k < len(key) ? key[k] : 0)`); it now assigns the byte to a
+    local first, which is the workaround for a user program too.
+
+    A plain map is not affected: its arm calls `oskel_bind_method`, because a
+    class's methods live in the map's method table. An array, a string and a
+    range have no such table -- their bodies are selected by the *fusion*, at
+    compile time -- so nothing at run time can hand back a closure over one.
+
+    **What unblocks it:** the binder the WebAssembly backend already has.
+    `emitMethodValue` there builds a closure whose first upvalue is a cell
+    holding the receiver and whose `flags` word is the selector, and
+    `methodDispatch` turns that selector into the four-argument call; arm64
+    needs the same pair (a selector-numbered body table plus a
+    `memberGet`-shaped runtime helper that returns such a closure), which is
+    why this is a feature and not a patch. `tests/native_build_bound_call.oskl`
+    already walks every selector of the four families and is on the x86-64 and
+    WebAssembly lists, so it becomes the arm64 gate the day the binder lands.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

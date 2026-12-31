@@ -55,6 +55,58 @@ assert(sha3_256Hex(keccakBlock) == "30efe517346c818828634cb8a3eb3538c14bc2f28013
 assert(len(sha3_224("")) == 28 && len(sha3_256("")) == 32 && len(sha3_384("")) == 48 && len(sha3_512("")) == 64, "sha3 lengths");
 assert(len(shake128("x", 0)) == 0 && len(shake128("x", 1)) == 1 && len(shake128("x", 169)) == 169, "shake lengths");
 
+// RFC 7693: BLAKE2b and BLAKE2s, with the keyed, short-digest and salted forms.
+// 128 bytes is exactly one BLAKE2b block and 64 one BLAKE2s block, so the last
+// block is full and the finalisation flag is what separates them from 129/65.
+let blakeKey = [];
+let blakeSalt16 = [];
+let blakeSalt8 = [];
+var blakeByte = 0;
+while (blakeByte < 32) {
+  blakeKey.push(blakeByte);
+  blakeByte = blakeByte + 1;
+}
+blakeByte = 0;
+while (blakeByte < 16) {
+  blakeSalt16.push(0xA0 + blakeByte);
+  blakeByte = blakeByte + 1;
+}
+blakeByte = 0;
+while (blakeByte < 8) {
+  blakeSalt8.push(0x10 + blakeByte);
+  blakeByte = blakeByte + 1;
+}
+assert(blake2bHex("") == "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce", "blake2b empty");
+assert(blake2bHex("abc") == "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923", "blake2b abc");
+assert(blake2sHex("") == "69217a3079908094e11121d042354a7c1f55b6482ca1a51e1b250dfd1ed0eef9", "blake2s empty");
+assert(blake2sHex("abc") == "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982", "blake2s abc");
+assert(blake2bHex("abc", {"key": blakeKey}) == "9af0244b7da7fe29d90a89727e06a0c93977ce1ad7edcb76ac0b24142194ea00c77be4a1d3fededd31d5a593625a508e742fc90d708f8b48a5c246e4e8e42d94", "blake2b keyed");
+assert(blake2sHex("abc", {"key": blakeKey}) == "a281f725754969a702f6fe36fc591b7def866e4b70173ece402fc01c064d6b65", "blake2s keyed");
+assert(blake2bHex("abc", {"digestSize": 20}) == "384264f676f39536840523f284921cdc68b6846b", "blake2b digestSize 20");
+assert(blake2sHex("abc", {"digestSize": 16}) == "aa4938119b1dc7b87cbad0ffd200d0ae", "blake2s digestSize 16");
+assert(blake2bHex("abc", {"salt": blakeSalt16}) == "b47596e85f33a9da98ca24cc3c06af94b64047fcc976ba4ab3b68d82dd707faaa278cd31df90bf6ed23f48148eee54010c60568ddf3bf4ed200a6c8b4048f232", "blake2b salt");
+assert(blake2sHex("abc", {"person": blakeSalt8}) == "0409f98771cbd4333c78d6e2a5f559dce04517c7ec0033c43271a63e4db27256", "blake2s person");
+let blakeBlock = [];
+blakeByte = 0;
+while (blakeByte < 128) {
+  blakeBlock.push((blakeByte * 37 + 11) % 256);
+  blakeByte = blakeByte + 1;
+}
+assert(blake2bHex(blakeBlock) == "d6c9b71996f650444b1c8e121c9440c263d609d8a5fcc70d4dff5fa8ea7c108f3e50c73dc04c3efeb6f03816a4edda920307eacd767dd96f5c46ea1204a253c1", "blake2b 128 bytes");
+assert(blake2bHex(blakeBlock) != "8768b618745af3659b27d0f1fe30760e02d14a42d56abf416c5c907cc0c1d5ac16142e2d506ab9fef557348d599ac03d0166877922f63508aa61fd2f247cbea7", "the 129-byte digest differs");
+blakeBlock.push(139);
+assert(blake2bHex(blakeBlock) == "8768b618745af3659b27d0f1fe30760e02d14a42d56abf416c5c907cc0c1d5ac16142e2d506ab9fef557348d599ac03d0166877922f63508aa61fd2f247cbea7", "blake2b 129 bytes");
+let blakeSmall = [];
+blakeByte = 0;
+while (blakeByte < 64) {
+  blakeSmall.push((blakeByte * 37 + 11) % 256);
+  blakeByte = blakeByte + 1;
+}
+assert(blake2sHex(blakeSmall) == "ea02c165725b42ba04a1e9eb5a12ad5db75d52297b69d83b8ce11895d144a8f4", "blake2s 64 bytes");
+blakeSmall.push(75);
+assert(blake2sHex(blakeSmall) == "ce85d4e6a3820eaca8d06a596b9c8e2dc1564a1f9ff270df917e1c6aad64a019", "blake2s 65 bytes");
+assert(len(blake2b("x")) == 64 && len(blake2s("x")) == 32, "default digest widths");
+
 assert(hmacSha512Hex("key", "The quick brown fox jumps over the lazy dog") == "b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a", "hmac-sha512");
 // RFC 2202 section 3, case 2 (a short key) and case 6's shape: an 80-byte key,
 // longer than the 64-byte block, is hashed before it pads.
@@ -70,3 +122,26 @@ print("sha384 abc    =", sha384Hex("abc"));
 let badShake = pcall(() => shake128("x", -1));
 assert(badShake.ok == false, "a negative SHAKE length raises");
 assertEq(badShake.error.message, "std.hash: the SHAKE length must be a non-negative int");
+
+// Every BLAKE2 option is validated, so a mistyped name or a wrong-width salt is
+// an error instead of a digest that looks fine.
+let tooLongKey = [];
+var blakeFill = 0;
+while (blakeFill < 65) {
+  tooLongKey.push(blakeFill);
+  blakeFill = blakeFill + 1;
+}
+let blakeErrors = [
+pcall(() => blake2b("x", {"key": tooLongKey})),
+pcall(() => blake2b("x", {"salt": [1, 2, 3]})),
+pcall(() => blake2s("x", {"digestSize": 0})),
+pcall(() => blake2b("x", {"digest_size": 20})),
+pcall(() => blake2b("x", "nope")),
+pcall(() => blake2b("x", {}, {}))
+];
+assert(blakeErrors[0].error.message == "std.hash: blake2b key is longer than 64 bytes", blakeErrors[0].error.message);
+assert(blakeErrors[1].error.message == "std.hash: blake2b salt must be exactly 16 bytes", blakeErrors[1].error.message);
+assert(blakeErrors[2].error.message == "std.hash: blake2s digestSize must be between 1 and 32", blakeErrors[2].error.message);
+assert(blakeErrors[3].error.message == "std.hash: blake2b unknown option 'digest_size' (key, digestSize, salt, person)", blakeErrors[3].error.message);
+assert(blakeErrors[4].error.message == "std.hash: blake2b expects an options map, got 'string'", blakeErrors[4].error.message);
+assert(blakeErrors[5].error.message == "std.hash: blake2b expects at most one options map", blakeErrors[5].error.message);
