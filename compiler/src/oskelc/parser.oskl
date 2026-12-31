@@ -663,6 +663,15 @@ class Parser {
   classParent: string;
   /** Whether the `init` body being parsed reached `super(...)` or `super.init`. */
   superInitUsed: bool;
+  /**
+   * The documentation comment of the declaration being parsed when it hangs off
+   * an attribute rather than the keyword: a `/** ... */` above `@MustUse`
+   * documents the `fn` below it, and the attribute loop consumes the token that
+   * carries it.
+   */
+  pendingDoc: string;
+  pendingDocLine: int;
+  pendingDocCol: int;
 
   fn init(tokens: array) {
     self.tokens = tokens;
@@ -674,6 +683,9 @@ class Parser {
     self.classes = {};
     self.classParent = "";
     self.superInitUsed = false;
+    self.pendingDoc = "";
+    self.pendingDocLine = 0;
+    self.pendingDocCol = 0;
   }
 
   fn peek(offset: int): tok.Token {
@@ -689,6 +701,21 @@ class Parser {
 
   fn ahead(): tok.Token {
     return self.peek(0);
+  }
+
+  /**
+   * The documentation comment a declaration carries: the keyword's own, or the
+   * one its attributes consumed. Reading consumes the pending copy, so a plain
+   * declaration that follows cannot inherit it.
+   */
+  fn declDoc(keyword: tok.Token): map {
+    if (keyword.doc != "") {
+      return {"text": keyword.doc, "line": keyword.docLine, "col": keyword.docCol};
+    }
+    let doc = {"text": self.pendingDoc, "line": self.pendingDocLine,
+      "col": self.pendingDocCol};
+    self.pendingDoc = "";
+    return doc;
   }
 
   fn previous(): tok.Token {
@@ -759,6 +786,7 @@ class Parser {
    */
   fn parseClassDecl(attributes: map): ast.Node {
     let keyword = self.advance();
+    let doc = self.declDoc(keyword);
     if (self.nesting > 0) {
       return self.fail(keyword, "'class' is only allowed at the top level of a module");
     }
@@ -799,9 +827,9 @@ class Parser {
     info.interfaces = interfaces;
     info.line = keyword.line;
     info.col = keyword.col;
-    info.doc = keyword.doc;
-    info.docLine = keyword.docLine;
-    info.docCol = keyword.docCol;
+    info.doc = doc["text"];
+    info.docLine = doc["line"];
+    info.docCol = doc["col"];
     var seenFields = {};
     var seenMethods = {};
     while (!self.check("RBrace")) {
@@ -1212,6 +1240,7 @@ class Parser {
   }
 
   fn parseStatementNode(): ast.Node {
+    self.pendingDoc = "";
     let token = self.ahead();
     // `name: loop` names the loop for a labeled `break`/`continue`; only a loop
     // may carry one, because a label is a jump target.
@@ -1547,6 +1576,7 @@ class Parser {
 
   fn parseVarDecl(attributes: map): ast.Node {
     let keyword = self.advance();
+    let doc = self.declDoc(keyword);
     let name = self.consume("Ident", "expected a variable name");
     let typeName = self.parseTypeAnnotation(false);
     var init = nil;
@@ -1816,6 +1846,11 @@ class Parser {
    */
   fn parseAttributedDecl(): ast.Node {
     let at = self.advance();
+    if (at.doc != "") {
+      self.pendingDoc = at.doc;
+      self.pendingDocLine = at.docLine;
+      self.pendingDocCol = at.docCol;
+    }
     if (self.check("Interface")) {
       return self.refuse(at, "'@interface'");
     }
@@ -1976,6 +2011,7 @@ class Parser {
    */
   fn parseFnDecl(attributes: map): ast.Node {
     let keyword = self.advance();
+    let doc = self.declDoc(keyword);
     if (self.check("LParen")) {
       return self.failFound(self.ahead(),
       "'fn' declares a named function; write an anonymous function as a lambda: 'x => expr' or " +
@@ -2012,8 +2048,8 @@ class Parser {
       body = self.parseBlock();
     }
     self.typeParams = saved;
-    let docPos = ast.Pos(keyword.docLine, keyword.docCol);
-    let decl = ast.fnDecl(self.pos(keyword), name.lexeme, ret, typeParams, keyword.doc, docPos,
+    let docPos = ast.Pos(doc["line"], doc["col"]);
+    let decl = ast.fnDecl(self.pos(keyword), name.lexeme, ret, typeParams, doc["text"], docPos,
     attributes);
     for entry in params {
       ast.listChild(decl, "param", len(decl.children), entry);

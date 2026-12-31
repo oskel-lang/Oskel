@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 6 | 2 | 34 | 8 |
-| | **Total** | **0** | **11** | **30** | **17** | **238** | **58** |
+| 20 | Tooling and project | 0 | 0 | 7 | 2 | 34 | 9 |
+| | **Total** | **0** | **11** | **31** | **17** | **238** | **59** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2300,6 +2300,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/errors/` compared one file at a time, and that is where these three
     belong. Until then a fixture the reference rejects is reported later or not at
     all -- never as a wrong tree.
+
+78. **[P2] The self-hosted parser cannot resolve a class imported from another
+    module, so `class Alert extends Component` over an imported `Component` is
+    refused.** The `class` slice resolves `extends` against the classes of the
+    file being parsed, and the reference reaches across the module boundary the
+    way it does for enums, interfaces, classes and annotations: a scanner probe
+    (`Parser::ClassScanner`) seeds the imported class's *effective* shape --
+    fields, methods and ancestors -- before the child's own is computed. Until
+    that exists, every `std/ui/widgets/*.oskl` (about fifty files, each extending
+    the imported `Component`/`Button`/`TextField`) and anything else that builds
+    a hierarchy across files is refused by name. What unblocks it is the same
+    probe the annotation slice needs, which is why the two land together: the
+    imported shape has to be carried as data, not re-parsed.
 
 76. **[P2] The self-hosted front end reads its source through a decoded
     string, so it cannot report an invalid UTF-8 byte.** PHASE 17.1 replaced the
