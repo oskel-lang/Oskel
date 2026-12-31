@@ -37,6 +37,75 @@ buffer.
 
 ## Functions
 
+### `blake2b(input: any, rest...: any): array`
+
+Returns the BLAKE2b digest of `input`, up to 64 bytes.
+
+`options` may carry `digestSize` (1..64, default 64), `key` (up to 64 bytes,
+which makes the call a keyed MAC), `salt` (exactly 16 bytes) and `person`
+(exactly 16 bytes, for domain separation).
+
+### `blake2bHex(input: any, rest...: any): string`
+
+Returns the BLAKE2b digest of `input` as lower-case hexadecimal.
+
+### `blake2s(input: any, rest...: any): array`
+
+Returns the BLAKE2s digest of `input`, up to 32 bytes: the 32-bit sibling of
+BLAKE2b, with a key of up to 32 bytes and 8-byte salt and person fields.
+
+### `blake2sHex(input: any, rest...: any): string`
+
+Returns the BLAKE2s digest of `input` as lower-case hexadecimal.
+
+### `sha3_256(input: any): array`
+
+Returns the SHA3-256 digest of `input`.
+
+### `sha3_256Hex(input: any): string`
+
+Returns the SHA3-256 digest as lower-case hexadecimal.
+
+### `sha3_224(input: any): array`
+
+Returns the SHA3-224 digest of `input`.
+
+### `sha3_224Hex(input: any): string`
+
+Returns the SHA3-224 digest as lower-case hexadecimal.
+
+### `sha3_384(input: any): array`
+
+Returns the SHA3-384 digest of `input`.
+
+### `sha3_384Hex(input: any): string`
+
+Returns the SHA3-384 digest as lower-case hexadecimal.
+
+### `sha3_512(input: any): array`
+
+Returns the SHA3-512 digest of `input`.
+
+### `sha3_512Hex(input: any): string`
+
+Returns the SHA3-512 digest as lower-case hexadecimal.
+
+### `shake128(input: any, length: int): array`
+
+Returns `length` bytes of SHAKE128(`input`).
+
+### `shake128Hex(input: any, length: int): string`
+
+Returns `length` bytes of SHAKE128(`input`) as lower-case hexadecimal.
+
+### `shake256(input: any, length: int): array`
+
+Returns `length` bytes of SHAKE256(`input`).
+
+### `shake256Hex(input: any, length: int): string`
+
+Returns `length` bytes of SHAKE256(`input`) as lower-case hexadecimal.
+
 ### `sha256(input: any): array`
 
 Returns the SHA-256 digest of `input` (a string or a byte array).
@@ -77,9 +146,23 @@ Returns the HMAC-SHA-512 of `message` under `key`.
 
 Returns the HMAC-SHA-512 as lower-case hexadecimal.
 
-### `hmacSha256(key: any, message: any): array`
+### `hmacSha384(key: any, message: any): array`
 
-Returns the HMAC-SHA-256 of `message` under `key`.
+Returns the HMAC-SHA-384 of `message` under `key`.
+
+### `hmacSha384Hex(key: any, message: any): string`
+
+Returns the HMAC-SHA-384 as lower-case hexadecimal.
+
+### `hmacSha1(key: any, message: any): array`
+
+Returns the HMAC-SHA-1 tag of `message` under `key`, as 20 bytes.
+
+### `hmacSha1Hex(key: any, message: any): string`
+
+Returns the HMAC-SHA-1 tag as lower-case hexadecimal.
+
+### `hmacSha256(key: any, message: any): array`
 
 ### `hmacSha256Hex(key: any, message: any): string`
 

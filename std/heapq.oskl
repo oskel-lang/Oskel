@@ -1,0 +1,278 @@
+/**
+ * Standard library: heap queue (priority queue) algorithms.
+ *
+ * Imported as `import std.heapq;` (qualified: `std.heapq.heappush`),
+ * `import std.heapq.*;` (unqualified: `heappush`), `import std.heapq as hq;`
+ * or `import { heapify, heappop } from std.heapq;`.
+ *
+ * A heap is an ordinary array in binary-heap order: for every index `i`,
+ * `heap[i]` is less than or equal to its children at `2*i+1` and `2*i+2`.
+ * The smallest item is always at `heap[0]`.
+ *
+ *   let h = [];
+ *   heappush(h, 3); heappush(h, 1); heappush(h, 2);
+ *   heappop(h)     // 1
+ *   nlargest(2, [5, 1, 4, 2, 3])  // [5, 4]
+ *   merge([[1, 4], [2, 3]])       // [1, 2, 3, 4]
+ *
+ * Every `By` variant takes a `less` comparator `(a, b) => bool` so records
+ * can be heaped without a natural `<` operator; the plain functions use
+ * `(a, b) => a < b`. `heapifyBy`/`heappushBy`/... operate in place on the
+ * array, while `nlargestBy`/`nsmallestBy`/`mergeBy` answer a fresh array.
+ *
+ * All functions are pure Oskel over array indexing, `len`, `push`, `pop` and
+ * `insert`, so the VM, the AOT binary and WebAssembly agree by construction.
+ */
+
+fn _lessDefault(a: any, b: any): bool {
+  return a < b;
+}
+
+fn _siftUp(heap: array, at: int, less: function): void {
+  var i = at;
+  while (i > 0) {
+    let parent = (i - 1) / 2;
+    if (!less(heap[i], heap[parent])) {
+      return;
+    }
+    let tmp = heap[i];
+    heap[i] = heap[parent];
+    heap[parent] = tmp;
+    i = parent;
+  }
+}
+
+fn _siftDown(heap: array, at: int, n: int, less: function): void {
+  var i = at;
+  while (true) {
+    let left = 2 * i + 1;
+    if (left >= n) {
+      return;
+    }
+    var child = left;
+    let right = left + 1;
+    if (right < n && less(heap[right], heap[left])) {
+      child = right;
+    }
+    if (!less(heap[child], heap[i])) {
+      return;
+    }
+    let tmp = heap[i];
+    heap[i] = heap[child];
+    heap[child] = tmp;
+    i = child;
+  }
+}
+
+/** Rearrange `xs` into a valid min-heap in place, in O(n). */
+fn heapifyBy(xs: array, less: function): void {
+  var i = len(xs) / 2 - 1;
+  while (i >= 0) {
+    _siftDown(xs, i, len(xs), less);
+    i = i - 1;
+  }
+}
+
+/** Rearrange `xs` into a valid min-heap in place, using `<`. */
+fn heapify(xs: array): void {
+  heapifyBy(xs, _lessDefault);
+}
+
+/** Push `item` onto the heap `heap`, maintaining heap order. */
+fn heappushBy(heap: array, item: any, less: function): void {
+  heap.push(item);
+  _siftUp(heap, len(heap) - 1, less);
+}
+
+/** Push `item` onto the heap `heap`, using `<`. */
+fn heappush(heap: array, item: any): void {
+  heappushBy(heap, item, _lessDefault);
+}
+
+/** Remove and answer the smallest item of `heap`. Panics on an empty heap. */
+fn heappopBy(heap: array, less: function): any {
+  let n = len(heap);
+  if (n == 0) {
+    panic("std.heapq: heappop() from an empty heap");
+  }
+  let top = heap[0];
+  let last = heap.pop();
+  if (n > 1) {
+    heap[0] = last;
+    _siftDown(heap, 0, n - 1, less);
+  }
+  return top;
+}
+
+/** Remove and answer the smallest item of `heap`, using `<`. Panics on an empty heap. */
+fn heappop(heap: array): any {
+  return heappopBy(heap, _lessDefault);
+}
+
+/** Push `item` and then pop the smallest item, in one pass. */
+fn heappushpopBy(heap: array, item: any, less: function): any {
+  if (len(heap) > 0 && !less(item, heap[0])) {
+    let top = heap[0];
+    heap[0] = item;
+    _siftDown(heap, 0, len(heap), less);
+    return top;
+  }
+  return item;
+}
+
+/** Push `item` and then pop the smallest item, using `<`. */
+fn heappushpop(heap: array, item: any): any {
+  return heappushpopBy(heap, item, _lessDefault);
+}
+
+/** Pop the smallest item and then push `item`, in one pass. Panics on an empty heap. */
+fn heapreplaceBy(heap: array, item: any, less: function): any {
+  if (len(heap) == 0) {
+    panic("std.heapq: heapreplace() from an empty heap");
+  }
+  let top = heap[0];
+  heap[0] = item;
+  _siftDown(heap, 0, len(heap), less);
+  return top;
+}
+
+/** Pop the smallest item and then push `item`, using `<`. Panics on an empty heap. */
+fn heapreplace(heap: array, item: any): any {
+  return heapreplaceBy(heap, item, _lessDefault);
+}
+
+/** The `n` largest items of `xs`, in descending order, with `key` applied when sorting. */
+fn nlargestBy(n: int, xs: array, key: function): array {
+  if (n <= 0) {
+    return [];
+  }
+  let size = len(xs);
+  if (n >= size) {
+    let sorted = xs[0: size];
+    let ord = (a: any, b: any) => key(b) < key(a);
+    // Insertion sort keeps the comparator self-contained and works on all targets.
+    var i = 1;
+    while (i < size) {
+      let value = sorted[i];
+      var j = i - 1;
+      while (j >= 0 && ord(value, sorted[j])) {
+        sorted[j + 1] = sorted[j];
+        j = j - 1;
+      }
+      sorted[j + 1] = value;
+      i = i + 1;
+    }
+    return sorted;
+  }
+  let heap = [];
+  var i = 0;
+  while (i < n) {
+    heappushBy(heap, xs[i], (a: any, b: any) => key(a) < key(b));
+    i = i + 1;
+  }
+  while (i < size) {
+    let item = xs[i];
+    if (key(heap[0]) < key(item)) {
+      heapreplaceBy(heap, item, (a: any, b: any) => key(a) < key(b));
+    }
+    i = i + 1;
+  }
+  let out = [];
+  while (len(heap) > 0) {
+    out.push(heappopBy(heap, (a: any, b: any) => key(a) < key(b)));
+  }
+  out.reverse();
+  return out;
+}
+
+/** The `n` largest items of `xs`, in descending order, using `<`. */
+fn nlargest(n: int, xs: array): array {
+  return nlargestBy(n, xs, (x: any) => x);
+}
+
+/** The `n` smallest items of `xs`, in ascending order, with `key` applied when sorting. */
+fn nsmallestBy(n: int, xs: array, key: function): array {
+  if (n <= 0) {
+    return [];
+  }
+  let size = len(xs);
+  if (n >= size) {
+    let sorted = xs[0: size];
+    let ord = (a: any, b: any) => key(b) < key(a);
+    var i = 1;
+    while (i < size) {
+      let value = sorted[i];
+      var j = i - 1;
+      while (j >= 0 && ord(value, sorted[j])) {
+        sorted[j + 1] = sorted[j];
+        j = j - 1;
+      }
+      sorted[j + 1] = value;
+      i = i + 1;
+    }
+    return sorted;
+  }
+  // A max-heap of the n smallest items: the worst candidate sits at heap[0].
+  let gt = (a: any, b: any) => key(b) < key(a);
+  let heap = [];
+  var i = 0;
+  while (i < n) {
+    heappushBy(heap, xs[i], gt);
+    i = i + 1;
+  }
+  while (i < size) {
+    let item = xs[i];
+    if (key(item) < key(heap[0])) {
+      heapreplaceBy(heap, item, gt);
+    }
+    i = i + 1;
+  }
+  let out = [];
+  while (len(heap) > 0) {
+    out.push(heappopBy(heap, gt));
+  }
+  out.reverse();
+  return out;
+}
+
+/** The `n` smallest items of `xs`, in ascending order, using `<`. */
+fn nsmallest(n: int, xs: array): array {
+  return nsmallestBy(n, xs, (x: any) => x);
+}
+
+/** Merge sorted arrays in `iterables` into one sorted array, keeping equal items in input order. */
+fn mergeBy(iterables: array, less: function): array {
+  let count = len(iterables);
+  let lengths = [];
+  let positions = [];
+  var total = 0;
+  var i = 0;
+  while (i < count) {
+    let n = len(iterables[i]);
+    lengths.push(n);
+    positions.push(0);
+    total = total + n;
+    i = i + 1;
+  }
+  let out = [];
+  while (len(out) < total) {
+    var best = -1;
+    var k = 0;
+    while (k < count) {
+      if (positions[k] < lengths[k]) {
+        if (best == -1 || less(iterables[k][positions[k]], iterables[best][positions[best]])) {
+          best = k;
+        }
+      }
+      k = k + 1;
+    }
+    out.push(iterables[best][positions[best]]);
+    positions[best] = positions[best] + 1;
+  }
+  return out;
+}
+
+/** Merge sorted arrays in `iterables` into one sorted array, using `<`. */
+fn merge(iterables: array): array {
+  return mergeBy(iterables, _lessDefault);
+}

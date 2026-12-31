@@ -1,0 +1,385 @@
+/**
+ * Standard library: iterator-building blocks over arrays.
+ *
+ * Imported as `import std.itertools;` (qualified: `std.itertools.product`),
+ * `import std.itertools.*;` (unqualified: `product`), `import std.itertools as it;`
+ * or `import { chain, accumulate } from std.itertools;`.
+ *
+ * Oskel has no lazy generators: each function answers a materialised array (or
+ * an array of arrays for grouped/combinatorial results), so the functions can
+ * be used identically on the VM, the AOT binary and WebAssembly. For a lazy
+ * pull-based cursor see `std.iter`.
+ *
+ *   import std.itertools as it;
+ *   it.chain([1, 2], [3])            // [1, 2, 3]
+ *   it.pairwise([1, 2, 3])           // [[1, 2], [2, 3]]
+ *   it.accumulate([1, 2, 3], (a, b) => a * b)  // [1, 2, 6]
+ *   it.combinations([1, 2, 3], 2)    // [[1, 2], [1, 3], [2, 3]]
+ *   it.groupby(["a", "a", "b"])      // [["a", ["a", "a"]], ["b", ["b"]]]
+ *
+ * The functions are pure Oskel over indexing, `for ... in`, `len` and slices,
+ * so all three engines agree by construction.
+ */
+
+/** Concatenate one or more arrays into a new array. */
+fn chain(first: array, rest: array...): array {
+  let out = first[0: len(first)];
+  for xs in rest {
+    for item in xs {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** Concatenate an array of arrays into a new array. */
+fn chainFromIterables(xs: array): array {
+  let out = [];
+  for items in xs {
+    for item in items {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** Cartesian product of two arrays, in row-major order. */
+fn product(a: array, b: array): array {
+  let out = [];
+  for x in a {
+    for y in b {
+      out.push([x, y]);
+    }
+  }
+  return out;
+}
+
+/** Cartesian product of an array of arrays; empty answers `[[]]`, like Python. */
+fn productAll(sets: array): array {
+  var out = [[]];
+  for items in sets {
+    let next = [];
+    for prefix in out {
+      for item in items {
+        let row = prefix[0: len(prefix)];
+        row.push(item);
+        next.push(row);
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
+/** `r`-length ordered selections from `xs` (subscripts, like Python's permutations). */
+fn permutations(xs: array, r: int): array {
+  let n = len(xs);
+  if (r < 0 || r > n) {
+    return [];
+  }
+  let out = [];
+  let chosen = [];
+  let used = [];
+  var i = 0;
+  while (i < n) {
+    used.push(false);
+    i = i + 1;
+  }
+  fn _walk(depth: int): void {
+    if (len(chosen) == r) {
+      out.push(chosen[0: r]);
+      return;
+    }
+    var k = 0;
+    while (k < n) {
+      if (!used[k]) {
+        used[k] = true;
+        chosen.push(xs[k]);
+        _walk(depth + 1);
+        chosen.pop();
+        used[k] = false;
+      }
+      k = k + 1;
+    }
+  }
+  _walk(0);
+  return out;
+}
+
+/** `r`-length unordered selections from `xs`, in input order. */
+fn combinations(xs: array, r: int): array {
+  let n = len(xs);
+  if (r < 0 || r > n) {
+    return [];
+  }
+  let out = [];
+  let chosen = [];
+  fn _walk(start: int): void {
+    if (len(chosen) == r) {
+      out.push(chosen[0: r]);
+      return;
+    }
+    var k = start;
+    while (k <= n - (r - len(chosen))) {
+      chosen.push(xs[k]);
+      _walk(k + 1);
+      chosen.pop();
+      k = k + 1;
+    }
+  }
+  _walk(0);
+  return out;
+}
+
+/** `r`-length selections from `xs` allowing repeated positions. */
+fn combinationsWithReplacement(xs: array, r: int): array {
+  let n = len(xs);
+  if (r < 0 || (n == 0 && r > 0)) {
+    return [];
+  }
+  let out = [];
+  let chosen = [];
+  fn _walk(start: int): void {
+    if (len(chosen) == r) {
+      out.push(chosen[0: r]);
+      return;
+    }
+    var k = start;
+    while (k < n) {
+      chosen.push(xs[k]);
+      _walk(k);
+      chosen.pop();
+      k = k + 1;
+    }
+  }
+  _walk(0);
+  return out;
+}
+
+/** Prefix reductions: `[f(acc, x), ...]`, starting with `xs[0]` unless `initial` is given. */
+fn accumulate(xs: array, rest: any...): array {
+  var f: any = (a: any, b: any) => a + b;
+  var hasInit = false;
+  var acc: any = nil;
+  if (len(rest) == 1) {
+    f = rest[0];
+  } else if (len(rest) >= 2) {
+    f = rest[0];
+    acc = rest[1];
+    hasInit = true;
+  }
+  let out = [];
+  var i = 0;
+  if (!hasInit) {
+    if (len(xs) == 0) {
+      return out;
+    }
+    acc = xs[0];
+    out.push(acc);
+    i = 1;
+  }
+  while (i < len(xs)) {
+    acc = f(acc, xs[i]);
+    out.push(acc);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** Consecutive overlapping pairs of `xs`. */
+fn pairwise(xs: array): array {
+  let out = [];
+  var i = 1;
+  while (i < len(xs)) {
+    out.push([xs[i - 1], xs[i]]);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** Fixed-size consecutive windows; the last window is dropped when incomplete. */
+fn slidingWindow(xs: array, size: int): array {
+  if (size <= 0) {
+    panic("std.itertools: slidingWindow() size must be positive");
+  }
+  let out = [];
+  var i = 0;
+  while (i + size <= len(xs)) {
+    out.push(xs[i: i + size]);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** Fixed-size batches; a final short batch is padded with `fill` when given. */
+fn batched(xs: array, size: int, rest: any...): array {
+  if (size <= 0) {
+    panic("std.itertools: batched() size must be positive");
+  }
+  var fill = nil;
+  var strict = false;
+  if (len(rest) > 0) {
+    fill = rest[0];
+    if (len(rest) > 1) {
+      strict = bool(rest[1]);
+    }
+  }
+  let out = [];
+  var i = 0;
+  while (i < len(xs)) {
+    let batch = xs[i: i + size];
+    if (strict && len(batch) < size) {
+      panic("std.itertools: batched() incomplete final batch");
+    }
+    while (len(batch) < size) {
+      batch.push(fill);
+    }
+    out.push(batch);
+    i = i + size;
+  }
+  return out;
+}
+
+/** Keep items of `data` whose matching `selectors` entry is truthy. */
+fn compress(data: array, selectors: array): array {
+  let out = [];
+  var i = 0;
+  while (i < len(data) && i < len(selectors)) {
+    if (_truth(selectors[i])) {
+      out.push(data[i]);
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+/** Python truthiness used by `compress`, where 0 and "" are false. */
+fn _truth(a: any): bool {
+  let t = type(a);
+  if (t == "nil" || t == "bool") {
+    return bool(a);
+  }
+  if (t == "int" || t == "float" || t == "double") {
+    return a != 0;
+  }
+  if (t == "string") {
+    return len(a) > 0;
+  }
+  if (t == "array" || t == "map" || t == "range") {
+    return len(a) > 0;
+  }
+  return true;
+}
+
+/** Keep items of `xs` for which `pred` is false. */
+fn filterfalse(pred: function, xs: array): array {
+  let out = [];
+  for item in xs {
+    if (!pred(item)) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** Slice `xs` by index with `start`, optional `stop` and `step`, like `islice`. */
+fn islice(xs: array, start: int, rest: any...): array {
+  var stop = len(xs);
+  var step = 1;
+  if (len(rest) == 1) {
+    stop = rest[0];
+  } else if (len(rest) >= 2) {
+    stop = rest[0];
+    step = rest[1];
+  }
+  if (step == 0) {
+    panic("std.itertools: islice() step must not be zero");
+  }
+  var i = start;
+  if (i < 0) {
+    i = 0;
+  }
+  if (stop > len(xs)) {
+    stop = len(xs);
+  }
+  let out = [];
+  if (step > 0) {
+    while (i < stop) {
+      out.push(xs[i]);
+      i = i + step;
+    }
+  } else {
+    while (i > stop) {
+      out.push(xs[i]);
+      i = i + step;
+    }
+  }
+  return out;
+}
+
+/** Apply `f` to each element pair/array of `xs`, like `starmap` for 1..3 fields. */
+fn starmap(xs: array, f: function): array {
+  let out = [];
+  for item in xs {
+    let n = len(item);
+    if (n == 0) {
+      out.push(f());
+    } else if (n == 1) {
+      out.push(f(item[0]));
+    } else if (n == 2) {
+      out.push(f(item[0], item[1]));
+    } else if (n == 3) {
+      out.push(f(item[0], item[1], item[2]));
+    } else {
+      out.push(f(item[0], item[1], item[2], item[3]));
+    }
+  }
+  return out;
+}
+
+/** Repeat `value` exactly `n` times. */
+fn repeat(value: any, n: int): array {
+  let out = [];
+  var i = 0;
+  while (i < n) {
+    out.push(value);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** Repeat `xs` enough times to produce at least `n` items, then truncate to `n`. */
+fn cycleN(xs: array, n: int): array {
+  if (len(xs) == 0 || n <= 0) {
+    return [];
+  }
+  let out = [];
+  while (len(out) < n) {
+    for item in xs {
+      if (len(out) < n) {
+        out.push(item);
+      }
+    }
+  }
+  return out;
+}
+
+/** Group consecutive items of `xs` by `key(item)`; answers `[[key, group], ...]`. */
+fn groupby(xs: array, rest: any...): array {
+  var key: any = (x: any) => x;
+  if (len(rest) > 0) {
+    key = rest[0];
+  }
+  let out = [];
+  var i = 0;
+  while (i < len(xs)) {
+    let current = key(xs[i]);
+    let group = [];
+    while (i < len(xs) && key(xs[i]) == current) {
+      group.push(xs[i]);
+      i = i + 1;
+    }
+    out.push([current, group]);
+  }
+  return out;
+}

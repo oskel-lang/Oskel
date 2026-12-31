@@ -1,0 +1,70 @@
+// `std.jwt`: the shapes a compiled image cannot express -- `verify` raising,
+// `sign` refusing an algorithm, and tokens forged by hand to reach the header
+// and payload checks a well-behaved signer would never produce.
+import std.jwt as jwt;
+import std.bytes as bytes;
+import std.hash as crypto;
+
+let secret = "a-shared-secret-that-is-long-enough-to-matter";
+let claims = {"sub": "42", "iss": "oskel-test", "aud": "api", "iat": 1700000000, "exp": 4102444800};
+
+// A token whose header and payload are written by hand, signed correctly: what
+// an attacker controls once they hold the secret, and what a buggy signer
+// emits. The signature is right, so every failure below is a claim check.
+fn forge(headerText: string, payloadText: string, algorithm: string): string {
+  let input = bytes.base64UrlEncode(bytes.fromString(headerText)) + "." + bytes.base64UrlEncode(bytes.fromString(payloadText));
+  let tag = algorithm == "HS256" ? crypto.hmacSha256(secret, input) : crypto.hmacSha512(secret, input);
+  return input + "." + bytes.base64UrlEncode(tag);
+}
+
+// The raising form: a caller that treats a bad token as a bug.
+let good = jwt.sign(claims, secret, "HS512");
+assert(jwt.verify(good, secret, "HS512", {"now": 1800000000})["sub"] == "42", "verify the good one");
+let raised = pcall(() => jwt.verify(good, secret, "HS512", {"now": 4200000000}));
+assert(raised.ok == false, "verify raises on an expired token");
+print("verify raised:", raised.error.message);
+
+// A signer that gets the algorithm wrong is a programming error, not a
+// runtime condition: it raises and names the supported set.
+let badAlg = pcall(() => jwt.sign(claims, secret, "RS256"));
+assert(badAlg.ok == false, "sign refuses an unsupported algorithm");
+print("sign raised:", badAlg.error.message);
+assert(badAlg.error.message == "std.jwt: unsupported algorithm 'RS256' (HS256, HS384 or HS512)", "sign algorithm message");
+
+// The header checks, on a correctly signed token.
+print("typ:", jwt.tryVerify(forge("{\"alg\":\"HS512\",\"typ\":\"JWS\"}", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message);
+assert(jwt.tryVerify(forge("{\"alg\":\"HS512\",\"typ\":\"JWS\"}", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message == "std.jwt: the header's 'typ' is 'JWS', not 'JWT'", "typ");
+print("no alg:", jwt.tryVerify(forge("{\"typ\":\"JWT\"}", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message);
+assert(jwt.tryVerify(forge("{\"typ\":\"JWT\"}", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message == "std.jwt: the header has no 'alg'", "missing alg");
+print("alg type:", jwt.tryVerify(forge("{\"alg\":7}", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message);
+assert(jwt.tryVerify(forge("{\"alg\":7}", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message == "std.jwt: the header's 'alg' is not a string", "alg type");
+print("header not json:", jwt.tryVerify(forge("not json", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message);
+assert(jwt.tryVerify(forge("not json", "{\"sub\":\"42\"}", "HS512"), secret, "HS512", {"now": 1800000000}).error.message == "std.jwt: the header is not a JSON object", "header json");
+
+// The payload must be an object too: an array is a well-formed JWT nobody can
+// use as a claim set, and treating it as one is how a `sub` lookup goes wrong.
+print("payload array:", jwt.tryVerify(forge("{\"alg\":\"HS512\",\"typ\":\"JWT\"}", "[1,2,3]", "HS512"), secret, "HS512", {"now": 1800000000}).error.message);
+assert(jwt.tryVerify(forge("{\"alg\":\"HS512\",\"typ\":\"JWT\"}", "[1,2,3]", "HS512"), secret, "HS512", {"now": 1800000000}).error.message == "std.jwt: the payload is not a JSON object", "payload object");
+assert(jwt.tryVerify(forge("{\"alg\":\"HS512\",\"typ\":\"JWT\"}", "\"text\"", "HS512"), secret, "HS512", {"now": 1800000000}).ok == false, "a string payload");
+
+// A numeric claim written as a double is read as seconds, not skipped.
+let fractional = jwt.sign({"exp": 4102444800.9}, secret, "HS256");
+assert(jwt.tryVerify(fractional, secret, "HS256", {"now": 1800000000}).ok, "a double exp");
+assert(jwt.tryVerify(fractional, secret, "HS256", {"now": 4102444801}).ok == false, "a double exp still expires");
+
+// Padding on the way in is tolerated and ignored; the writer never emits it.
+let padded = good.split(".");
+let withPadding = padded[0] + "." + padded[1] + "." + padded[2] + "==";
+assert(jwt.tryVerify(withPadding, secret, "HS512", {"now": 1800000000}).ok, "padding is accepted");
+assert(jwt.tryVerify(withPadding + "=", secret, "HS512", {"now": 1800000000}).ok == false, "three padding characters are not");
+
+// The options map is validated before a token is even looked at.
+print("options type:", jwt.tryVerify(good, secret, "HS512", "leeway").error.message);
+assert(jwt.tryVerify(good, secret, "HS512", "leeway").error.message == "std.jwt: the options argument must be a map", "options type");
+assert(jwt.tryVerify(good, secret, "HS512", {"leeway": -1}).error.message == "std.jwt: 'leeway' must be a non-negative int", "negative leeway");
+assert(jwt.tryVerify(good, secret, "HS512", {"now": "later"}).error.message == "std.jwt: 'now' must be an int", "now type");
+assert(jwt.tryVerify(good, secret, "HS512", {"requireExp": "yes"}).error.message == "std.jwt: 'requireExp' must be a bool", "requireExp type");
+assert(jwt.tryVerify(good, secret, "HS512", {"issuer": 7}).error.message == "std.jwt: 'issuer' must be a string", "issuer type");
+assert(jwt.tryVerify(good, secret, "HS512", {"audience": 7}).error.message == "std.jwt: 'audience' must be a string", "audience type");
+
+print("std.jwt: raising form, header and payload checks ok");

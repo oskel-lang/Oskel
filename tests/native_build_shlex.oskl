@@ -1,0 +1,24 @@
+// std.shlex on the VM, a native binary and WebAssembly: deterministic output,
+// so all three engines must print the same lines.
+
+import std.shlex.*;
+import { split, quote, join } from std.shlex;
+
+print(split("one two three"));
+print(split("  one   two  "));
+print(split("cp 'my file.txt' \"out dir\""));
+print(split("a\\ b c"));
+print(split("\"a\\\"b\" 'c\\d'"));
+print(split(""));
+print(split("word # comment", true));
+print(split("word # not a comment", false));
+print(split("a # comment\nb", true));
+print(split("'' \"\""));
+print(quote("simple"));
+print(quote("a/b-c.d_1"));
+print(quote(""));
+print(quote("a b"));
+print(quote("it's fine"));
+print(quoteIfNeeded("$HOME"));
+print(join(["a b", "c", ""]));
+print(join(["cp", "-r", "my dir"]));

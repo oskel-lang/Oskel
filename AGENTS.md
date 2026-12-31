@@ -635,6 +635,23 @@ what is not true rather than reporting it as a caveat:
   into a leaf that follows the C ABI instead is what made every string-building
   program crash the moment the first growth ran; if a helper needs to follow
   System V across an allocation, it must save its own state first.
+- **The sweep hands an empty chunk back, and two rules keep it from crashing.**
+  A chunk that is not the one the allocator is filling and survives with no
+  live block is unlinked and released through the `arenaFree` runtime handle
+  (`munmap` freestanding Linux, `free` in the hosted prelude — the block is a
+  `malloc` block, so `munmap` there would bypass the allocator —,
+  a stub answering 0 on Windows, whose own PE linker does not import
+  `VirtualFree` yet, and on bare metal); a
+  target that refuses keeps the chunk and sweeps it exactly as before. The
+  unlink follows the successful free, never precedes it: unlinking first lost
+  the chunk from the list when the free was refused. And the sweep cannot read
+  the current chunk out of `r14` — every register is a root and `scan_block`
+  reuses `r14` as its scan bound, so it holds the last scanned block's end;
+  the collector records the chunk in `kGcCurrentChunk` at its entry instead.
+  Never enqueue an unmapped chunk's blocks: a free list pointing into pages
+  nobody maps is the failure the ordering exists to prevent. The fixture is
+  `tests/native_build_arena_chunk_unmap.oskl` plus its `_limit` twin (15 MiB
+  `ulimit -v`).
 - A runtime error in a compiled binary names the source position
   (`oskel: FILE:LINE:COL: <message>`), quotes the failing line with the VM's
   caret, and prints the same bounded `stack trace:`, so a failure is locatable
@@ -4444,6 +4461,49 @@ What still couples the three trees, and what that costs:
   `docs/tooling-migration.md`. The rule is one active implementation at a time,
   parity tests before deleting the C++ side, and **no second parser**: a query
   the tool needs is added to the ABI, never answered by a second grammar.
+
+## The runtime C ABI (`oskel_runtime_c.h`)
+
+- `oskel_frontend_c.h` exposes the compiler and carries no interpreter, which is
+  why `oskelc` can link it. A host that is not the command line -- an app, a
+  test harness, a service -- needs the other half, and it is
+  `include/oskel_runtime_c.h` (ABI version 1): `oskel_session_new`,
+  `oskel_session_run`, `oskel_session_free` and `oskel_runtime_c_version`, with
+  the CLI's statuses (0, 65 for a compile error, 70 for a runtime error, 64 for
+  a bad argument, or the code the program passed to `exit()`). The session is
+  one engine with its globals and its roots; globals persist across `run` calls
+  (the REPL's semantics), so a host that wants a fresh program creates a fresh
+  session.
+- **Output is captured by decorating the platform, not by touching a builtin.**
+  `print` already writes through `Runtime::platform().write` and the diagnostics
+  through `Platform::writeErr`, so `SinkPlatform` forwards the whole contract to
+  `platformPosix()` and diverts only fds 1 and 2 to the session's callbacks. A
+  host that passes no sink keeps the process's own streams.
+- **`exit(n)` ends the program, not the process.** `SinkPlatform::exit` throws
+  and `oskel_session_run` answers the code, which is what `Platform::exit`
+  documents a test implementation may do; a host that embeds the engine outlives
+  the session, so `std::exit` there would kill the app. `tests/run_c_test.c`
+  pins it by running a second program after `exit(3)`.
+- **The roots are explicit.** A host has no `$OSKEL_MODULE_ROOT`, no `argv[0]`
+  and no install layout, so the session builds its resolver through
+  `resolverWithRoots` (the function `resolverFor` is now a thin wrapper over,
+  so the two cannot drift) and compiles through `checkProgramWithResolver`. An
+  empty `stdlib_dir` still falls back to `standardLibraryDir`, which is what a
+  test run from the repository root uses.
+- `src/runtime/run_c.cpp` is excluded from `OSKEL_RUNTIME_SOURCES` and compiled
+  only into the shared `oskel-runtime`, the way `frontend_c.cpp` stays out of
+  `oskel_frontend`: `oskel` and `oskelc` must not carry a symbol nothing calls.
+  `oskel_lib` is now `POSITION_INDEPENDENT_CODE` because that shared library
+  links it.
+- **The JIT stays off.** It emits x86-64 machine code into a fresh executable
+  mapping, which a sandboxed host may forbid (Android's W^X); the interpreter is
+  the portable answer, and a host that wants the JIT runs the command line.
+- The test is a **C** program, `tests/run_c_test.c` (CTest `run_c_test`), so the
+  header is checked to compile as C and the library to link from a consumer that
+  never sees a C++ type; the project enables CXX only, so the block calls
+  `enable_language(C)` locally, the way the webview bridge does. Plant a wrong
+  expectation and watch it fail before trusting it: the fixture prints nothing
+  when it passes.
 
 ## The compiler in Oskel (PHASE 17)
 

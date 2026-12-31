@@ -1,0 +1,371 @@
+/**
+ * JSON Web Tokens (RFC 7519) over the HMAC algorithms of {@link std.hash}:
+ * `HS256`, `HS384` and `HS512`.
+ *
+ * The module is small on purpose. It signs a claim map, verifies a token and
+ * answers the claims -- and it does the three things an HMAC JWT has to do
+ * right, because the rest of the world gets them wrong:
+ *
+ * - **The verifier is told the algorithm; the token never chooses it.** A
+ *   service that reads `alg` from the untrusted header is the algorithm
+ *   confusion attack (`alg: none`, or HS256 verified with a public RSA key as
+ *   the secret), so `tryVerify` takes the algorithm as an argument, compares it
+ *   against the header and refuses any mismatch by name.
+ * - **`alg: none` is refused** with its own message rather than as "unsupported".
+ * - **The signature is compared in time that does not depend on the match**,
+ *   through {@link std.hash.constantTimeEqual}, so a tag cannot be guessed byte
+ *   by byte from the response time.
+ *
+ * The claim checks a token carries meaning through -- `exp`, `nbf`, `iat`, and
+ * optionally `iss`/`aud` -- are applied here with a leeway, so a caller cannot
+ * forget one and believe a token that expired in 2019. Nothing is decoded
+ * without verification: there is no `claimsWithoutVerifying`, because that
+ * function is how a service ends up trusting a forged token.
+ *
+ * The module opens no socket and needs no host, so the VM, `oskel build` and
+ * WebAssembly agree: `tests/192_std_jwt.oskl` is the VM fixture and
+ * `tests/native_build_jwt.oskl` the three-engine parity fixture.
+ *
+ * @since 0.10.0
+ * @see std.hash, std.crypto, std.bytes
+ */
+
+import std.bytes as bytes;
+import std.hash as crypto;
+import std.json as json;
+
+// The HMAC algorithms this module signs and verifies.
+@MustUse
+fn _algorithms(): array {
+  return ["HS256", "HS384", "HS512"];
+}
+
+fn _checkAlgorithm(algorithm: string): void {
+  for known in _algorithms() {
+    if (algorithm == known) {
+      return;
+    }
+  }
+  panic("std.jwt: unsupported algorithm '" + algorithm + "' (HS256, HS384 or HS512)");
+}
+
+// The HMAC tag of `input` under `secret`, for the algorithm's hash.
+@MustUse
+fn _tag(algorithm: string, secret: any, input: string): array {
+  if (algorithm == "HS256") {
+    return crypto.hmacSha256(secret, input);
+  }
+  if (algorithm == "HS384") {
+    return crypto.hmacSha384(secret, input);
+  }
+  return crypto.hmacSha512(secret, input);
+}
+
+// One base64url segment of a JSON value, unpadded, as RFC 7515 spells it.
+@MustUse
+fn _segment(value: any): string {
+  return bytes.base64UrlEncode(bytes.fromString(json.stringify(value)));
+}
+
+/**
+ * Signs `claims` and answers the compact token.
+ *
+ * The header is `{"alg": algorithm, "typ": "JWT"}`, written in that order, and
+ * the claims are serialized in the map's own order, so the same map under the
+ * same secret always produces the same token.
+ *
+ * The secret is whatever HMAC accepts -- a string (its UTF-8 bytes) or a byte
+ * array. An HMAC secret is a **shared** secret: every service that can verify a
+ * token can also mint one, which is why a public key must never be used here.
+ *
+ * @param claims the payload to sign; must be a map, as RFC 7519 requires
+ * @param secret the shared secret (a string or a byte array)
+ * @param algorithm `"HS256"`, `"HS384"` or `"HS512"`
+ * @return the `header.payload.signature` token
+ * @since 0.10.0
+ * @see tryVerify, verify
+ * @example
+ * ```oskl
+ * import std.jwt;
+ *
+ * let token = jwt.sign({"sub": "42", "exp": 4102444800}, sharedSecret, "HS512");
+ * ```
+ */
+@MustUse
+fn sign(claims: map, secret: any, algorithm: string): string {
+  _checkAlgorithm(algorithm);
+  let head = _segment({"alg": algorithm, "typ": "JWT"});
+  let body = _segment(claims);
+  let signingInput = head + "." + body;
+  return signingInput + "." + bytes.base64UrlEncode(_tag(algorithm, secret, signingInput));
+}
+
+// Drops trailing '=' from a base64url segment, or answers `nil` when there are
+// more than the two RFC 4648 allows. RFC 7515 writes the segments unpadded;
+// padding is accepted on the way in and ignored on the way out.
+@MustUse
+fn _unpadded(segment: string): any {
+  var end = len(segment);
+  while (end > 0 && segment[end - 1] == "=") {
+    end = end - 1;
+  }
+  if (len(segment) - end > 2) {
+    return nil;
+  }
+  return segment[0: end];
+}
+
+// A decoded segment, or `nil` when it is not canonical base64url. Canonical
+// means the bytes re-encode to the same text: a segment with non-zero padding
+// bits decodes to the same bytes here and in every other reader, so accepting
+// it would let one token have several spellings.
+@MustUse
+fn _decode(segment: string): any {
+  let stripped = _unpadded(segment);
+  if (stripped == nil) {
+    return nil;
+  }
+  let decoded = pcall(() => bytes.base64UrlDecode(stripped));
+  if (decoded.ok == false) {
+    return nil;
+  }
+  let raw = decoded.value;
+  if (bytes.base64UrlEncode(raw) != stripped) {
+    return nil;
+  }
+  return raw;
+}
+
+@MustUse
+fn _fail(message: string): map {
+  return {"ok": false, "claims": nil, "error": error(message)};
+}
+
+// The claim as a number of seconds, or `nil`. A claim of another type is an
+// error the caller gets by name instead of a silent skip.
+@MustUse
+fn _seconds(claims: map, name: string): any {
+  if (!(name in claims)) {
+    return nil;
+  }
+  let value = claims[name];
+  if (type(value) == "int") {
+    return value;
+  }
+  if (type(value) == "double" || type(value) == "float") {
+    return int(value);
+  }
+  return "std.jwt: the '" + name + "' claim must be a number of seconds, got '" + type(value) + "'";
+}
+
+// The leeway and the clock, validated.
+@MustUse
+fn _options(given: any): any {
+  let options = {"leeway": 0, "now": time(), "requireExp": false, "issuer": nil, "audience": nil};
+  if (given == nil) {
+    return options;
+  }
+  if (type(given) != "map") {
+    return "std.jwt: the options argument must be a map";
+  }
+  for key in given {
+    if (!(key in options)) {
+      return "std.jwt: unknown option '" + key + "' (leeway, now, requireExp, issuer, audience)";
+    }
+    options[key] = given[key];
+  }
+  if (type(options["leeway"]) != "int" || options["leeway"] < 0) {
+    return "std.jwt: 'leeway' must be a non-negative int";
+  }
+  if (type(options["now"]) != "int") {
+    return "std.jwt: 'now' must be an int";
+  }
+  if (type(options["requireExp"]) != "bool") {
+    return "std.jwt: 'requireExp' must be a bool";
+  }
+  if (options["issuer"] != nil && type(options["issuer"]) != "string") {
+    return "std.jwt: 'issuer' must be a string";
+  }
+  if (options["audience"] != nil && type(options["audience"]) != "string") {
+    return "std.jwt: 'audience' must be a string";
+  }
+  return options;
+}
+
+/**
+ * Verifies `token` and answers `{ ok, claims, error }`.
+ *
+ * Total: every failure -- a malformed token, a wrong algorithm, a forged
+ * signature, an expired claim -- comes back as `ok == false` with an `error`
+ * value, so a request handler needs no `pcall` and a hostile token cannot take
+ * the process down.
+ *
+ * The signature is checked **before** the payload is parsed, so a forged token
+ * never reaches the JSON reader. `algorithm` is what this verifier accepts and
+ * must match the header; a token that names another one is refused.
+ *
+ * The claim checks are: `exp` (expired when `now > exp + leeway`), `nbf`
+ * (refused while `now < nbf - leeway`), `iat` (refused while `now < iat -
+ * leeway`), `requireExp`, `issuer` and `audience`. A claim of a type that is not
+ * a number of seconds is an error, not a skip.
+ *
+ * `options` (one optional map) takes `leeway` (seconds, default 0), `now`
+ * (defaults to the wall clock, for a test), `requireExp` (default `false`),
+ * `issuer` and `audience`. An unknown key is an error, so a typo cannot quietly
+ * turn a check off.
+ *
+ * @param token the compact token
+ * @param secret the shared secret the token was signed with
+ * @param algorithm the algorithm this verifier accepts
+ * @param options the optional option map
+ * @return `{ ok: true, claims, error: nil }` or `{ ok: false, claims: nil, error }`
+ * @since 0.10.0
+ * @see verify, sign
+ * @example
+ * ```oskl
+ * let result = jwt.tryVerify(token, sharedSecret, "HS512", {"leeway": 60});
+ * if (result.ok) {
+ *   print(result.claims["sub"]);
+ * }
+ * ```
+ */
+@MustUse
+fn tryVerify(token: string, secret: any, algorithm: string, rest: any...): map {
+  let options = _options(len(rest) > 0 ? rest[0] : nil);
+  if (type(options) == "string") {
+    return _fail(options);
+  }
+  if (type(algorithm) != "string") {
+    return _fail("std.jwt: the algorithm must be a string");
+  }
+  for known in _algorithms() {
+    if (algorithm == known) {
+      return _verify(token, secret, algorithm, options);
+    }
+  }
+  return _fail("std.jwt: unsupported algorithm '" + str(algorithm) + "' (HS256, HS384 or HS512)");
+}
+
+@MustUse
+fn _verify(token: string, secret: any, algorithm: string, options: map): map {
+  let parts = token.split(".");
+  if (len(parts) != 3) {
+    return _fail("std.jwt: a token is three dot-separated segments, got " + str(len(parts)));
+  }
+  let headBytes = _decode(parts[0]);
+  if (headBytes == nil) {
+    return _fail("std.jwt: the header is not canonical base64url");
+  }
+  let head = json.tryParse(bytes.toString(headBytes));
+  if (head.ok == false || type(head.value) != "map") {
+    return _fail("std.jwt: the header is not a JSON object");
+  }
+  if (!("alg" in head.value)) {
+    return _fail("std.jwt: the header has no 'alg'");
+  }
+  let named = head.value["alg"];
+  if (type(named) != "string") {
+    return _fail("std.jwt: the header's 'alg' is not a string");
+  }
+  if (named == "none") {
+    return _fail("std.jwt: the token is unsigned ('alg' is 'none')");
+  }
+  if (named != algorithm) {
+    return _fail("std.jwt: the token names '" + named + "' but this verifier accepts '" + algorithm + "'");
+  }
+  if ("typ" in head.value && type(head.value["typ"]) == "string" && head.value["typ"] != "JWT") {
+    return _fail("std.jwt: the header's 'typ' is '" + head.value["typ"] + "', not 'JWT'");
+  }
+  let given = _decode(parts[2]);
+  if (given == nil) {
+    return _fail("std.jwt: the signature is not canonical base64url");
+  }
+  if (crypto.constantTimeEqual(_tag(algorithm, secret, parts[0] + "." + parts[1]), given) == false) {
+    return _fail("std.jwt: the signature does not verify");
+  }
+
+  let bodyBytes = _decode(parts[1]);
+  if (bodyBytes == nil) {
+    return _fail("std.jwt: the payload is not canonical base64url");
+  }
+  let body = json.tryParse(bytes.toString(bodyBytes));
+  if (body.ok == false || type(body.value) != "map") {
+    return _fail("std.jwt: the payload is not a JSON object");
+  }
+  let claims = body.value;
+  let now = options["now"];
+  let leeway = options["leeway"];
+
+  let exp = _seconds(claims, "exp");
+  if (type(exp) == "string") {
+    return _fail(exp);
+  }
+  if (exp == nil) {
+    if (options["requireExp"] == true) {
+      return _fail("std.jwt: the token has no 'exp' claim");
+    }
+  } else if (now > exp + leeway) {
+    return _fail("std.jwt: the token expired at " + str(exp));
+  }
+  let nbf = _seconds(claims, "nbf");
+  if (type(nbf) == "string") {
+    return _fail(nbf);
+  }
+  if (nbf != nil && now < nbf - leeway) {
+    return _fail("std.jwt: the token is not valid before " + str(nbf));
+  }
+  let iat = _seconds(claims, "iat");
+  if (type(iat) == "string") {
+    return _fail(iat);
+  }
+  if (iat != nil && now < iat - leeway) {
+    return _fail("std.jwt: the token was issued at " + str(iat) + ", in the future");
+  }
+  if (options["issuer"] != nil) {
+    if (!("iss" in claims) || claims["iss"] != options["issuer"]) {
+      return _fail("std.jwt: the token was not issued by '" + options["issuer"] + "'");
+    }
+  }
+  if (options["audience"] != nil) {
+    var ok = false;
+    if ("aud" in claims) {
+      if (type(claims["aud"]) == "string") {
+        ok = claims["aud"] == options["audience"];
+      } else if (type(claims["aud"]) == "array") {
+        for one in claims["aud"] {
+          if (one == options["audience"]) {
+            ok = true;
+          }
+        }
+      }
+    }
+    if (ok == false) {
+      return _fail("std.jwt: the token is not for audience '" + options["audience"] + "'");
+    }
+  }
+  return {"ok": true, "claims": claims, "error": nil};
+}
+
+/**
+ * The claims of a verified token, or a raised error.
+ *
+ * The raising form of {@link tryVerify}, for a caller that treats a bad token
+ * as a bug rather than a request it must answer. Prefer `tryVerify` on the
+ * request path.
+ *
+ * @param token the compact token
+ * @param secret the shared secret the token was signed with
+ * @param algorithm the algorithm this verifier accepts
+ * @param options the optional option map
+ * @return the verified claims
+ * @since 0.10.0
+ * @see tryVerify, sign
+ */
+@MustUse
+fn verify(token: string, secret: any, algorithm: string, rest: any...): map {
+  let result = len(rest) > 0 ? tryVerify(token, secret, algorithm, rest[0]) : tryVerify(token, secret, algorithm);
+  if (result.ok == false) {
+    panic(result.error.message);
+  }
+  return result.claims;
+}

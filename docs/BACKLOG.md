@@ -26,10 +26,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 8 | 1 | 59 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 10 | 8 | 1 | 59 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
-| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 5 | 2 | 8 |
+| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 6 | 4 | 9 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 0 | 2 | 6 | 2 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
-| | **Total** | **0** | **10** | **30** | **15** | **236** | **55** |
+| 20 | Tooling and project | 0 | 0 | 6 | 2 | 34 | 8 |
+| | **Total** | **0** | **11** | **30** | **17** | **238** | **58** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1965,11 +1965,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     (`--target aarch64-linux-aapcs64`, under `qemu-aarch64`) prints the
     instance (`{"h": 0}`). A plain function in the same imported module reads
     `_v` correctly (`fn fetchg(): int { return _v; }` answers `7`), and a class
-    method in the *same* file answers `7`, so the trigger is the class method
-    (a closure) crossed with the module boundary. `GETGLOBAL` reads
-    `x22 + 16*slot`, so `x22` (the globals base) is not the table the method's
-    `plan.globals` slot was computed against when the class lives in an
-    imported module -- the read lands on a slot that holds `self`.
+    method in the *same* file answers `7`.
+
+    **Root cause (confirmed in the arm64 lowering).** A module-level `let` in an
+    imported module is a **local of the module body** (`$module$m`), not a
+    root-chunk global, so the methods builder `$class$methods$C` captures it and
+    `fetch` re-exports it: `fetch`'s **upvalue 0 is `_v`, not `self`**. A method
+    whose first upvalue is not `self` makes the class **non-shareable**, and the
+    VM answers it with the per-instance bound closure. The arm64 class dispatch
+    (`classDispatch` -> `oskel_bind_method`) instead copies the stored body and
+    always writes the receiver into **upvalue 0** (a `cellNew` holding `self`),
+    assuming upvalue 0 is `self`; for `fetch` that overwrites `_v` with the
+    instance, so it answers `self`. A method that reads *both* `self` and `_v`
+    (two upvalues) segfaults on the same clobber (`class C { fn init() { self.h
+    = _v; } }`). The same-file case is unaffected because a root-chunk `let` is
+    a real global (`GETGLOBAL`), so the method has no upvalue 0 to clobber.
 
     **Impact:** `std.mem.Buffer`/`CString` capture their builtins at load
     (`let _buffer = buffer;`) and call them from `init`, so *constructing* a
@@ -1982,13 +1992,48 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `si_addr=NULL`). It also blocks §6 item 71 (the arm64 hosted network
     fixtures cannot run while this holds).
 
-    **What unblocks it:** the arm64 globals base across module boundaries -- the
-    slot `collectGlobals` assigns to a name, the `x22` a class-method closure
-    runs with when the class was compiled in an imported module, and the
-    self-binding path that leaves the wrong base. `native_build_arm64` is one
-    file and never crosses the boundary, which is why the gap is invisible to
-    it; the guard to add with the fix is a fixture that puts the class in a
-    second module and reads a global from one of its methods.
+    **What unblocks it:** `oskel_bind_method` must not re-bind a
+    **non-shareable** class -- mirror the VM, where the per-instance table
+    already holds bound closures and `memberGet` returns them as they are,
+    binding `self` only for a shareable class (unbound bodies). That needs the
+    receiver's shareability at run time: the arm64 class header carries the
+    name and the method table but no shareable bit, and the lowering never
+    calls `isShareableTable` (`include/native/method_table.h`), so the fix
+    either stores that flag (and branches in `oskel_bind_method`) or routes a
+    non-shareable class's methods through per-instance entries the dispatch
+    already checks with `mapHas`, before it reaches the binder.
+    `native_build_arm64` is one file and never crosses the boundary, which is
+    why the gap is invisible to it; the guard to add with the fix is a fixture
+    that puts the class in a second module and reads a module-level `let` from
+    one of its methods.
+
+79. **[P1]** An arm64 image answers `type 'array' has no member 'push'` (the same
+    for a string or a range method) when a bound method is **read as a value**
+    or when a **jump sits between the `GETTABLE` and the `CALL`**. The second
+    shape is the common one: a ternary, `&&` or `||` in the argument list emits
+    a branch, `fusedMemberCalls` stops at it (a window it cannot prove straight
+    line), and the unfused `GETTABLE` arm of `src/frontend/native/arm64_lower.cpp`
+    answers only `length`/`byteLength` for an array or a string -- every other
+    name reaches `failNoMember`. So `xs.push(c ? a : b)` and `let f = xs.push`
+    both die at run time on arm64 while the VM, x86-64 and WebAssembly answer
+    them, and `std/hash`'s BLAKE2 key block was the first stdlib code to hit it
+    (`message.push(k < len(key) ? key[k] : 0)`); it now assigns the byte to a
+    local first, which is the workaround for a user program too.
+
+    A plain map is not affected: its arm calls `oskel_bind_method`, because a
+    class's methods live in the map's method table. An array, a string and a
+    range have no such table -- their bodies are selected by the *fusion*, at
+    compile time -- so nothing at run time can hand back a closure over one.
+
+    **What unblocks it:** the binder the WebAssembly backend already has.
+    `emitMethodValue` there builds a closure whose first upvalue is a cell
+    holding the receiver and whose `flags` word is the selector, and
+    `methodDispatch` turns that selector into the four-argument call; arm64
+    needs the same pair (a selector-numbered body table plus a
+    `memberGet`-shaped runtime helper that returns such a closure), which is
+    why this is a feature and not a patch. `tests/native_build_bound_call.oskl`
+    already walks every selector of the four families and is on the x86-64 and
+    WebAssembly lists, so it becomes the arm64 gate the day the binder lands.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
@@ -2026,6 +2071,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     a deoptimization path in the JIT or a language decision to box wide
     integers, with the `memory` row (5-11% of a 33.2 MiB peak) as the number
     the change has to beat. The reasoning is in `docs/architecture.md` §3.2.
+
+
+13. **[P3]** Reclaiming an arena chunk on Windows. The sweep hands an empty
+    chunk back through the `arenaFree` handle on Linux (both modes); the two
+    Windows preludes bind a stub that answers 0, because `VirtualFree` is not
+    in the own PE linker's import table, so a Windows image keeps every chunk
+    it ever outgrew -- correct, just not reclaimed. What unblocks it is one
+    entry in the freestanding pe linker's static import list and one in
+    `dllForImport` for the hosted path (`kernel32!VirtualFree`, which the
+    callback thunk's own imports already live beside), then binding
+    `handles.arenaFree` to `VirtualFree(base, 0, MEM_RELEASE)`. Untested on a
+    Windows host, which is why it is not done blind: `oskel.build_binary_arena_chunk_unmap`
+    is the fixture to register there, and Wine is the signal before CI is the
+    gate.
 
 ---
 
@@ -2226,6 +2285,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `withVisible(false)` as the escape -- is documented in `docs/ui.md` and is
     **not** this item: covering a page needs the compositing surface §20 item 54
     describes, not a channel.
+
+77. **[P3] Three `class` diagnostics are not ported yet.** The `class`
+    desugaring itself is (`compiler/src/oskelc/parser.oskl`, PHASE 17.3), `super`
+    included, so every program the reference accepts produces the same tree, byte
+    for byte. What is missing is the checks that *reject* one, and each is a walk
+    the slice does not carry: the `@Override` assertion is recorded on the method
+    (`override=1`, which the dump shows) but never verified against the parent or
+    an implemented interface; `implements` is parsed and merged into the class
+    shape without checking that the class provides what the interface requires;
+    and `init` must assign every non-nullable field without a default, which is a
+    syntactic walk over `init`'s body (`collectSelfWrites` in the reference).
+    What unblocks them is the diagnostic slice: the checker's work is
+    `tests/errors/` compared one file at a time, and that is where these three
+    belong. Until then a fixture the reference rejects is reported later or not at
+    all -- never as a wrong tree.
 
 76. **[P2] The self-hosted front end reads its source through a decoded
     string, so it cannot report an invalid UTF-8 byte.** PHASE 17.1 replaced the

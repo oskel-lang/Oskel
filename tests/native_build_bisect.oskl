@@ -1,0 +1,27 @@
+// std.bisect on the VM, a native binary and WebAssembly: deterministic output,
+// so all three engines must print the same lines.
+
+import std.bisect.*;
+import { bisectLeft, insortRight } from std.bisect;
+
+var xs = [1, 3, 3, 5];
+print(bisectLeft(xs, 3));
+print(bisectRight(xs, 3));
+print(bisect(xs, 3));
+print(bisectLeft(xs, 4));
+print(bisectRight(xs, 0));
+print(bisectLeft([], 1));
+insortLeft(xs, 3);
+insortRight(xs, 4);
+insort(xs, 0);
+print(xs);
+
+let records = [{"k": 1}, {"k": 3}, {"k": 5}];
+let key = (x: any) => x["k"];
+print(bisectLeftBy(records, 2, key));
+print(bisectRightBy(records, 3, key));
+insortLeftBy(records, {"k": 3}, key);
+insortRightBy(records, {"k": 4}, key);
+print(len(records));
+print(records[1]["k"]);
+print(records[4]["k"]);

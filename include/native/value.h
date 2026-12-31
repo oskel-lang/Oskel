@@ -117,10 +117,13 @@ constexpr std::size_t kAotClosureDisplayOffset = 3 * sizeof(std::uint64_t);
 
 /**
  * On-image layout of an array (PHASE 7c.3): a live length, a capacity and the
- * address of the items block (an array of 16-byte `AotValue`s). The arena never
- * frees, so growth allocates a fresh, larger block and copies the items; the
- * old block is abandoned. An `Array` payload points at the header, so a helper
- * reads the length from `[ptr]` and the first item from `[items]`.
+ * address of the items block (an array of 16-byte `AotValue`s). Growth copies
+ * the items into a fresh, larger block, except when the block is the arena's
+ * most recent allocation and the larger one fits the chunk: then
+ * `oskel_block_ensure` extends it where it stands and only the capacity and the
+ * block's size word change (PHASE 14.19), so the old block is not abandoned. An
+ * `Array` payload points at the header, so a helper reads the length from
+ * `[ptr]` and the first item from `[items]`.
  */
 struct AotArray {
   std::uint64_t length;
@@ -129,6 +132,33 @@ struct AotArray {
 };
 
 constexpr std::size_t kAotArrayHeaderSize = 3 * sizeof(std::uint64_t);
+
+/**
+ * The kind bit of an array's `capacity` (PHASE 14.20). An array whose items are
+ * all `int`s keeps them as bare 64-bit payloads -- the tag is implied -- so its
+ * block is `capacity * 8` bytes instead of `capacity * 16`. `benchmarks/arrays`
+ * carries 262 144 slots, and that is 2 MiB instead of 4, which is the last
+ * memory item the 16-byte value model leaves on the table.
+ *
+ * The bit lives in `capacity` and not in a fourth header word because the
+ * header is what a literal's items ride behind and what `.oskc` describes, so
+ * growing it would move every address the emitters bake in; a capacity is a
+ * positive count and its top bit is free.
+ *
+ * Promotion is monotone and needs no scan. A store of an `int` into an array
+ * that is empty or already `int` makes it (or keeps it) `int`; a store of
+ * anything else into an `int` array converts the block back to 16-byte slots
+ * (`oskel_array_degeneralize`) and leaves the array generic for good. Every
+ * helper that does not know the kind calls that converter first, so the two
+ * representations never meet: `oskel_table_get`, `oskel_table_set`, `push`,
+ * `pop` and the `for-in` step are the only paths that read a bare payload.
+ * A generic array is never promoted once it holds an item, because a block that
+ * flips back and forth on the type of the next store costs more than it saves.
+ */
+constexpr std::uint64_t kAotArrayIntFlag = std::uint64_t{1} << 63;
+
+/** The bytes one `int` slot of a specialized array takes. */
+constexpr std::size_t kAotArrayIntItemSize = sizeof(std::int64_t);
 
 /**
  * On-image layout of a map (PHASE 7c.3): an insertion-ordered array of entries
@@ -338,6 +368,11 @@ static_assert(kAotClosureHeaderSize == 32 && kAotClosureCodeOffset == 0 &&
                   kAotClosureArityOffset == 8 && kAotClosureUpvalueCountOffset == 16 &&
                   kAotClosureDisplayOffset == 24,
               "a closure is code, arity, upvalue count and display, then the cells");
+// A capacity that carries the kind bit still reads as a positive count once the
+// bit is cleared, so the flag must not collide with any real capacity.
+static_assert(kAotArrayIntFlag > (std::uint64_t{1} << 40) && kAotArrayIntItemSize == 8 &&
+                  kAotArrayIntFlag % kAotArrayIntItemSize == 0,
+              "the int kind bit is the top bit of a capacity and keeps 8-byte alignment");
 static_assert(kAotArrayHeaderSize == 24 && kAotArrayLengthOffset == 0 &&
                   kAotArrayCapacityOffset == 8 && kAotArrayItemsOffset == 16,
               "an array header is length, capacity and items");

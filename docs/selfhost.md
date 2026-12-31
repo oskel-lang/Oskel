@@ -222,7 +222,7 @@ The gate's corpus is **curated**, in `compiler/tests/ast_corpus.txt`: the files
 the ported grammar covers today. A harness that collected the files the two
 sides happen to agree on would be a tautology, so the list is written down,
 checked to exist, and compared as a whole; it grows with the grammar and never
-shrinks. Three hundred and sixty-three files match today (trees up to 153 lines,
+shrinks. Six hundred and fifty-two files match today (trees up to 153 lines,
 doubles by bit pattern, Unicode literals by byte; `examples/mandelbrot.oskl`,
 `benchmarks/arith.oskl` and `std/collections/key.oskl` among them) and nothing
 else is claimed.
@@ -273,7 +273,8 @@ module per job:
 | `src/oskelc/source.oskl` | the source text and the cursor (`peek`, `advance`, `slice`, line/column) |
 | `src/oskelc/lexer.oskl` | the lexer: trivia, docs, numbers, strings, identifiers, operators |
 | `src/oskelc/ast.oskl` | the tree the parser produces, and the field order each kind prints |
-| `src/oskelc/parser.oskl` | the parser: the precedence chain, the statement grammar, `fn` and its type grammar, `import`, the literals and slices, interpolation, ranges and the refusals |
+| `src/oskelc/parser.oskl` | the parser: the precedence chain, the statement grammar, `fn` and its type grammar, `import`, the literals and slices, the built-in attributes, interpolation,
+ranges and the refusals |
 | `src/oskelc/dump.oskl` | the `--dump-tokens` and `--dump-ast` text |
 | `src/oskelc/main.oskl` | the command line and the file loop |
 | `tests/lexer.oskl` | the lexer's suite: one case per rule |
@@ -321,7 +322,7 @@ its own dump and its own differential gate:
   and `;`, over expressions that cover literals, names, the prefix operators,
   the binary chain, the ternary, calls, member access, indexing, grouping,
   **interpolated strings** and **ranges**. The gate is
-  `compiler/tests/ast_corpus.txt` (363 files today, and the list never
+  `compiler/tests/ast_corpus.txt` (652 files today, and the list never
   shrinks).
   A `fn` declaration is part of it: parameters (untyped, annotated, `rest...`),
   the return type and the type grammar it belongs to -- a name, a nullable one,
@@ -340,19 +341,48 @@ its own dump and its own differential gate:
   `entry` records -- `kind=literal` carrying the key's *rendered* text, so
   `{1.5: x}` and `{"1.5": x}` name one entry, or `kind=computed` for `[expr]`
   -- and a slice prints only the bounds the source wrote, which is why
-  `x[:]`, `x[a:]`, `x[:b]` and `x[::2]` print four different child sets.
-  Three shapes are worth naming. An interpolation's expression pieces are lexed
+  `x[:]`, `x[a:]`, `x[:b]` and `x[::2]` print four different child sets. An
+  attribute sets flags on the declaration it decorates (`@Test`, `@MustUse`,
+  `@Deprecated(forRemoval=...)`, `@Public`), never a node of its own, and each
+  keeps the reference's placement rule. A `const` initializer is **folded** at
+  parse time, and the second pass over a program moves every top-level `const`
+  to the front of the block -- a reordering the dump shows, so it is part of the
+  port. A lambda's body is always a block -- an
+  expression body is sugar for `{ return <expr>; }` -- and the dump stamps that
+  block at the lambda, not at the arrow. Three shapes are worth naming. An interpolation's expression pieces are lexed
   and parsed on their own from the position the lexer recorded, so a fragment
   that spans two lines keeps the position it has in the file and a broken piece
   reports `in string interpolation: ...`. And a doc comment is attached by the
   **lexer** to the token it precedes, so the parser only decides the one thing
   the reference decides: a comment a blank line separates from the first token
   documents the module, and the token stops carrying it.
-  `const` is refused by name for now: its initializer is folded at parse time
-  and the top-level ones are hoisted to the front of the program, which is a
-  slice of its own, and so are attributes, `async`/`export`/`native`/`extern`
-  modifiers, `class`/`struct`/`enum`/`interface` and lambdas. Next comes the
-  declaration keyword set, then the checker's diagnostics against
+  `const` and `class` are ported. A `const` initializer is folded to a literal
+  at the declaration's position and a program's top-level `const`s move to the
+  front of the block in source order, folded to a fixed point, because one may
+  name another declared later. A `class` is the whole desugaring: the parser
+  records the members and returns the constructor `FnDeclStmt` (`ctor=1`), and
+  a second pass -- before the constant pass, as the reference does -- emits
+  `fn $class$fields$X()`, `fn $class$methods$X(self)` and fills the constructor
+  in, which is what lets a class extend one declared later in the file. The
+  effective shape (parent fields first, a child's method of the same name
+  replacing the parent's, ancestors and interfaces merged) is computed once and
+  stamped on the constructor's `classInfo`, and the method builder's lambda
+  body is a *copy* of the method block re-stamped at the method name, because
+  the dump prints a lambda's body at the lambda.
+  `super` is an expression the grammar now has: it resolves to
+  `self.$super$<parent>` at the keyword's position, and a bare `super(...)`
+  is that table's `init` -- which is also what stamps `callsSuperInit` on the
+  `init` it appears in, a flag the dump shows. The parent's spelling is the one
+  the method builder keys the clone under, so a chain keeps each `super`
+  lexical, and `super` outside such a class is refused by name.
+  Three checks are diagnostics the slice does not carry yet: the `@Override`
+  verification, the `implements` check and the
+  `init`-assigns-every-non-nullable-field walk. They reject a program rather
+  than shape its tree, so every program that compiles matches, and one that the
+  reference rejects is reported later (BACKLOG §20 item 77 tracks the set). `struct`/`enum`/`interface`,
+  `@interface` with the user annotations that need one, `async`/`export`/
+  `native`/`extern` modifiers and `defer` are still refused by name. Next comes
+  the declaration keyword set, then the checker's diagnostics against
   `tests/errors/`.
 - **17.4 checker/bytecode** -- `--emit` compared image to image, which is the
   point where the self-hosted compiler can compile itself.

@@ -249,6 +249,11 @@ file(GLOB_RECURSE OSKEL_RUNTIME_SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM OSKEL_FRONTEND_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
 
+# The runtime's C ABI is a separate library over the VM for the same reason:
+# `oskel` and `oskelc` never carry a symbol nothing calls.
+list(REMOVE_ITEM OSKEL_RUNTIME_SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/run_c.cpp")
+
 # The entry points are not part of any library.
 set(OSKEL_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 set(OSKEL_COMPILER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelc.cpp")
@@ -385,6 +390,33 @@ endif()
 add_library(oskel_lib STATIC ${OSKEL_RUNTIME_SOURCES})
 target_link_libraries(oskel_lib PUBLIC oskel_frontend Threads::Threads)
 target_compile_options(oskel_lib PRIVATE ${OSKEL_WARNINGS})
+# The runtime's C ABI below is a shared library over this archive, so its
+# objects must be PIC; `oskel_frontend` is already, for the same reason.
+set_target_properties(oskel_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The runtime behind a C ABI (`include/oskel_runtime_c.h`): a host that is not
+# the command line -- an app, a test harness, a service -- compiles a program
+# and runs it on the VM without a `main` of its own. The front end's C ABI is
+# `oskel_frontend_c`; this is the half that carries the interpreter, which is
+# why it links `oskel_lib` and `oskelc` does not.
+add_library(oskel_runtime_c SHARED
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/run_c.cpp")
+target_link_libraries(oskel_runtime_c PRIVATE oskel_lib)
+target_include_directories(oskel_runtime_c PUBLIC include)
+target_compile_options(oskel_runtime_c PRIVATE ${OSKEL_WARNINGS})
+set_target_properties(oskel_runtime_c PROPERTIES
+  OUTPUT_NAME "oskel-runtime"
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+  POSITION_INDEPENDENT_CODE ON)
+if(WIN32)
+  # Windows has no `lib` prefix; keep the DLL name identical under MSVC and
+  # MinGW so a host's loader finds the same file either way.
+  set_target_properties(oskel_runtime_c PROPERTIES PREFIX "")
+endif()
+if(APPLE)
+  # The image carries `@loader_path`; an absolute install name would ignore it.
+  set_target_properties(oskel_runtime_c PROPERTIES INSTALL_NAME_DIR "@rpath")
+endif()
 
 # Struct-by-value FFI is lowered for both x86-64 ABIs: System V passes up to two
 # eightbytes in registers, Microsoft x64 passes a 1/2/4/8-byte aggregate in one
@@ -1544,6 +1576,16 @@ if(BUILD_TESTING)
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endfunction()
 
+  # The runtime's C ABI is driven from C: the header has to compile as C and
+  # the shared library has to link from a consumer that never sees a C++ type.
+  # The project enables CXX only, so the language is turned on here, the way
+  # the webview bridge does it.
+  enable_language(C)
+  add_executable(run_c_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_c_test.c")
+  target_link_libraries(run_c_test PRIVATE oskel_runtime_c)
+  add_test(NAME run_c_test COMMAND run_c_test
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
   # --- GoogleTest unit suite (tests/unit/*.cpp) ---
   # New C++ unit tests use GoogleTest: a failed check prints the file, the
   # line, the expectation and both values, and nothing is compiled out in
@@ -2618,7 +2660,8 @@ if(BUILD_TESTING)
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
         native_build_direct_call native_build_scalar_entry native_build_proven_params
-        native_build_loop_carried 43_cyclic_equality)
+        native_build_loop_carried native_build_array_growth
+        native_build_arena_chunk_unmap 43_cyclic_equality)
       add_test(NAME ir_emitter.${ir_fixture}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -3137,6 +3180,31 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `std.jwt` is the layer over both hashes: HS384 and HS512 go through the
+    # 128-byte block, so the fixture is the arm64 lowering's rotation surface
+    # with a protocol's worth of string handling on top.
+    add_test(NAME oskel.build_arm64_linux_jwt
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_jwt"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_jwt.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `std.totp` is the same hashing surface with the RFC 4226 truncation and
+    # the base32 secret on top, so it keeps the arm64 lowering of SHA-1 and the
+    # 64-byte HMAC block honest on a host that is not x86-64.
+    add_test(NAME oskel.build_arm64_linux_totp
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_totp"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_totp.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `std.security` is the layer over that module and PBKDF2 is pure Oskel, so
     # this fixture drives the arm64 lowering of the whole hashing surface the
     # two share rather than the one builtin.
@@ -3230,6 +3298,14 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_arm64_hash"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hash.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_jwt
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_jwt"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_jwt.oskl"
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
@@ -4858,6 +4934,28 @@ if(BUILD_TESTING)
           "-DOSKEL_RUN_LIMIT_KB=49152"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endif()
+    # The reclamation half (BACKLOG §9 item 12): a chunk the sweep finds empty
+    # goes back to the OS, so growing one array through four doublings keeps
+    # only the chunks that still hold something. The output cannot show that --
+    # the VM prints the same bytes either way -- so the ceiling is the
+    # assertion: 200 000 elements need 16 MiB with the abandoned chunks and 14
+    # with them unmapped, and a regression reports "out of memory" (exit 70)
+    # at the 15 MiB bound instead of growing until the runner swaps.
+    add_test(NAME oskel.build_binary_arena_chunk_unmap
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_arena_chunk_unmap"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_chunk_unmap.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    if(UNIX AND NOT APPLE)
+      add_test(NAME oskel.build_binary_arena_chunk_unmap_limit
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_TEST_NAME=oskel.build_binary_arena_chunk_unmap_limit"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_chunk_unmap.oskl"
+          "-DOSKEL_RUN_LIMIT_KB=15360"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
 
     # The explicit arena scope (BACKLOG §6 item 49): `arenaMark`/`arenaRelease`
     # hand a block's temporaries back in one store, which is what a streaming
@@ -5007,11 +5105,11 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # The application stdlib modules -- hashing, UUIDs, URLs, network
-    # addresses, CLI parsing, logging, semantic versions, glob patterns and
-    # terminal styling -- are plain Oskel over the portable primitive surface,
-    # so each fixture must build to a native binary and agree with the VM byte
-    # for byte.
-    foreach(std_module cli ctype crypto_aes database glob hash http image ini log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire)
+    # addresses, CLI parsing, logging, semantic versions, glob patterns,
+    # terminal styling and the pure algorithmic modules -- are plain Oskel over
+    # the portable primitive surface, so each fixture must build to a native
+    # binary and agree with the VM byte for byte.
+    foreach(std_module cli ctype crypto_aes database glob hash http image ini jwt totp log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire bisect heapq operator copy functools itertools textwrap shlex difflib)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -6303,8 +6401,12 @@ if(BUILD_TESTING)
       ir_emitter_runtime ir_emitter_registers
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
-      native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_security
-      native_build_dead_builtin_calls native_build_loop_carried
+      native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_jwt native_build_security
+      native_build_dead_builtin_calls native_build_loop_carried native_build_array_growth
+      native_build_int_array
+      native_build_arena_chunk_unmap
+      183_std_bisect 184_std_heapq 185_std_operator 186_std_copy 187_std_functools
+      188_std_itertools 189_std_textwrap 190_std_shlex 191_std_difflib
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -8626,7 +8728,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype crypto crypto_aes database glob hash http image ini log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype crypto crypto_aes database glob hash http image ini jwt totp log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time bisect heapq operator copy functools itertools textwrap shlex difflib)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"

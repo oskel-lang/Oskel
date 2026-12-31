@@ -1,0 +1,119 @@
+/**
+ * Standard library: binary search and insertion on sorted arrays.
+ *
+ * Imported as `import std.bisect;` (qualified: `std.bisect.bisectLeft`),
+ * `import std.bisect.*;` (unqualified: `bisectLeft`), `import std.bisect as bs;`
+ * or `import { bisectLeft, insortRight } from std.bisect;`.
+ *
+ * The array must be sorted in ascending order by the same comparison the
+ * search uses. `bisectLeft` answers the first insertion point that keeps the
+ * order, `bisectRight` the last one:
+ *
+ *   let xs = [1, 2, 2, 2, 3];
+ *   bisectLeft(xs, 2)     // 1
+ *   bisectRight(xs, 2)    // 4
+ *   bisect(xs, 2)         // 4 (alias of bisectRight)
+ *   insortLeft(xs, 2); xs // [1, 2, 2, 2, 2, 3]
+ *
+ * `insort*` inserts in place with `array.insert` (O(n)), so the binary search
+ * finds the position in O(log n) and the insertion pays for the shift.
+ *
+ * The `*By` variants take a `key` function applied to each array element, not
+ * to the searched value, matching Python 3.10's `key=` argument: for
+ * `bisect*By` the `x` is already a comparison key (pass `key(record)` to
+ * search a record), while `insort*By` inserts the element `x` and orders it by
+ * `key(x)`.
+ *
+ * Every function is pure Oskel over indexing, `<`/`<=` and `array.insert`, so
+ * the VM, the AOT binary and WebAssembly agree by construction.
+ */
+
+/** First insertion point for `x` in the sorted array `xs`, keeping equal items to the right. */
+fn bisectLeft(xs: array, x: any): int {
+  var lo = 0;
+  var hi = len(xs);
+  while (lo < hi) {
+    let mid = lo + (hi - lo) / 2;
+    if (xs[mid] < x) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/** Last insertion point for `x` in the sorted array `xs`, keeping equal items to the left. */
+fn bisectRight(xs: array, x: any): int {
+  var lo = 0;
+  var hi = len(xs);
+  while (lo < hi) {
+    let mid = lo + (hi - lo) / 2;
+    if (x < xs[mid]) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return lo;
+}
+
+/** Alias of `bisectRight`, as in Python. */
+fn bisect(xs: array, x: any): int {
+  return bisectRight(xs, x);
+}
+
+/** `bisectLeft` where each element of `xs` is compared through `key`; `x` is already a key value. */
+fn bisectLeftBy(xs: array, x: any, key: function): int {
+  var lo = 0;
+  var hi = len(xs);
+  while (lo < hi) {
+    let mid = lo + (hi - lo) / 2;
+    if (key(xs[mid]) < x) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/** `bisectRight` where each element of `xs` is compared through `key`; `x` is already a key value. */
+fn bisectRightBy(xs: array, x: any, key: function): int {
+  var lo = 0;
+  var hi = len(xs);
+  while (lo < hi) {
+    let mid = lo + (hi - lo) / 2;
+    if (x < key(xs[mid])) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return lo;
+}
+
+/** Insert `x` into `xs` at the leftmost position that keeps the order. */
+fn insortLeft(xs: array, x: any): void {
+  xs.insert(bisectLeft(xs, x), x);
+}
+
+/** Insert `x` into `xs` at the rightmost position that keeps the order. */
+fn insortRight(xs: array, x: any): void {
+  xs.insert(bisectRight(xs, x), x);
+}
+
+/** Alias of `insortRight`, as in Python. */
+fn insort(xs: array, x: any): void {
+  insortRight(xs, x);
+}
+
+/** `insortLeft` ordered by `key`: inserts `x` at the leftmost point where `key(x)` fits. */
+fn insortLeftBy(xs: array, x: any, key: function): void {
+  xs.insert(bisectLeftBy(xs, key(x), key), x);
+}
+
+/** `insortRight` ordered by `key`: inserts `x` at the rightmost point where `key(x)` fits. */
+fn insortRightBy(xs: array, x: any, key: function): void {
+  xs.insert(bisectRightBy(xs, key(x), key), x);
+}

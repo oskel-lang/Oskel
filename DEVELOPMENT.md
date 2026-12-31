@@ -4265,6 +4265,54 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   value (the per-instance path through `oskel_call_unbound`), a looping body
   and a body that allocates a string -- the VM answers every line.
 
+- **14.23 (done) — an array of `int`s stores 8-byte payloads.** The 16-byte
+  `AotValue` slot was the last memory item the value model left on the table,
+  and the `arrays` row said where: 4.19 MiB of its 6.2 MiB peak was the
+  262 144-slot block, `capacity * 16`. An array whose items are all `int`s now
+  keeps the payload alone -- `kAotArrayIntItemSize` bytes, no tag -- and says so
+  in the top bit of the header's `capacity` (BACKLOG §9 item 11, closed). The
+  bit lives there and not in a fourth header word because the header is what a
+  literal's items ride behind and what `.oskc` describes; a capacity is a
+  positive count and its top bit is free, so nothing moves.
+  Promotion is monotone and needs no scan: a store of an `int` into an array
+  that is empty or already `int` makes it (or keeps it) `int`, and a store of
+  anything else converts the block back to 16-byte slots
+  (`oskel_array_degeneralize`) and leaves it generic for good. Promoting an
+  array that is empty but has a block doubles its capacity, because the same
+  bytes hold twice the 8-byte slots -- the block never moves. `block_ensure`
+  masks the bit out of every count it compares or sizes and puts it back on
+  whatever capacity it stores, which is the one place the bit could leak into an
+  arithmetic result.
+  `oskel_table_get`, `oskel_table_set`, `push`, `pop` and the `for-in` step are
+  the only paths that read a bare payload; the sixteen bound methods, the `==`
+  walk, `in`, `$slice` and `repr` call the converter first, which is what keeps
+  the two representations from meeting. The converter preserves every register
+  but `rax` -- the reason `oskel_alloc`'s "clobbers only rax and r10/r11"
+  contract is worth keeping -- and parks nothing: the wrapper
+  (`emitLoadGenericArrayReceiver`) is what saves the argument window `rdi`
+  carries across the call. The collector needed no change: `scan_block` hands
+  every 8-byte word to `mark_word`, which marks only a word that resolves to an
+  arena block, and the sweep advances by the size word `block_ensure` writes.
+  Four consumers outside that list still read a program-built array and each
+  had to learn the kind, all four a garbage read or a crash first: the bytecode
+  emitter's inline `for-in` walk (`lower.cpp`), `$wait`'s descriptor loop,
+  `threadStart`'s argument snapshot -- which converts the caller's array once
+  and then copies it unchanged -- and `contains`/`indexOf`, whose needle was
+  parked in `r13`/`r14`; those two are the arena cursor and end, and the
+  converter allocates, so restoring them rewound the cursor past the block the
+  conversion had just handed out and the next allocation overwrote it.
+  Measured on the `arrays` row (200 000 `push` of an `int`, Release, whole
+  process): peak RSS 7564 -> 4992 KiB (-34%), with the checksum and the printed
+  trace unchanged. Fixture:
+  `tests/native_build_int_array.oskl`, on the AOT parity list and through both
+  emitters -- both representations, the promotion on `push` and on the index
+  store, the widening by `push`, by an in-range store and by `concat`,
+  `clear()` then reuse, 1000 pushes across several block sizes, nesting, a
+  specialized array as another array's `concat` source, `contains`/`indexOf`
+  before another method on the same receiver, and the whole method surface. The VM keeps its `vector<Value>`: peak RSS is not a
+  parity contract, and the two engines agree on every printed line, which is
+  what the fixture asserts.
+
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
 `async fn` stays the cooperative layer: one interpreter thread, tasks that

@@ -890,6 +890,111 @@ the ones that only ever had a one-line record.
 
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
+12. **[P2]** An abandoned chunk is never unmapped, and it is what a growing
+    container's peak is made of. `oskel_arena_grow` leaves the previous chunk
+    behind (`mmap` a fresh one) and the sweep can only hand its blocks back
+    through the free lists, so a program whose peak comes from a few large
+    blocks pays for every chunk it ever grew: the `arrays` row (200 000 `push`
+    of an `int`) peaked at 7.8 MiB against 4.2 MiB of live slots, and 14.6
+    against 8.4 at 400 000, because the chunk each doubling left behind stayed
+    mapped.
+
+    The sweep now counts the live blocks of each chunk first and, when a chunk
+    that is not the one the allocator is filling has none, hands it back whole
+    through a new `oskel_arena_free` runtime handle (`munmap` freestanding
+    Linux, `free` on the hosted libc block -- never `munmap` there, the block
+    belongs to malloc --, and a stub that answers 0 on both Windows preludes
+    (the own PE linker does not import `VirtualFree` yet, `docs/BACKLOG.md` §9
+    item 13) and on bare metal, where the arena is the `.bss` segment). Only a
+    chunk whose pages are really gone is unlinked, so a target without the
+    handle keeps it and sweeps it as before; and its blocks are never enqueued
+    into a free list, which is what keeps a list from pointing into unmapped
+    pages. `tests/native_build_arena_chunk_unmap.oskl` is the fixture at 200 000
+    elements: 19 % less peak RSS on the `arrays` row (7.8 -> 6.3 MiB), 24 % at
+    400 000 (14.6 -> 11.5), and `oskel.build_binary_arena_chunk_unmap_limit`
+    pins the address space at 15 MiB, which the previous behaviour missed with
+    "out of memory".
+
+    Two traps, each a crash first. The sweep cannot read the chunk the
+    allocator is filling out of `r14`: every register is a root, and `scan_block`
+    reuses `r14` as its scan bound, so the comparison matched garbage and the
+    current chunk was unmapped under the running program -- it is recorded in
+    the state block at the collector's entry now (`kGcCurrentChunk`). And the
+    unlink happens *after* the free answers 1: unlinking first lost the chunk
+    from the collector's list when the free was refused, which leaked its
+    blocks as well as its pages.
+
+    The virtual headroom the analysis asked for as the second half was measured
+    again on top of this (chunks of `2 * length` instead of the request): 400 000
+    elements dropped to 9.5 MiB, but `oskel.build_binary_arena_release_limit`
+    failed again -- a loop that keeps its last value grows chunks it never
+    abandons, and the reservation is counted against the ceiling. It stays
+    rejected; what closes the rest of the gap is the specialized `int` array
+    (`docs/BACKLOG.md` §9 item 11).
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+11. **[P2]** A specialized `int` array: a block of 8-byte elements plus a kind
+    word in the header, instead of 16-byte `AotValue` slots. It was the one
+    memory item the 16-byte value model left on the table, and the numbers said
+    where: after PHASE 14.19 and item 12 the `arrays` row peaked at 6.2 MiB
+    against C's 3.0, and 4.19 MiB of that was the 262 144-slot block
+    (capacity x 16). 8-bit elements were rejected because promotion has to be
+    monotone, so an array that ever held a large value would stay generic and
+    pay the branch for nothing.
+
+    The kind bit is the top bit of the array header's `capacity` (PHASE 14.20):
+    a capacity is a positive count and its top bit is free, so the three-word
+    header, the literal layout and `.oskc`'s view of it are untouched, and the
+    slot is `kAotArrayIntItemSize` (8) instead of `kAotValueSize` (16).
+    Promotion is monotone and needs no scan: a store of an `int` into an array
+    that is empty or already `int` makes it (or keeps it) `int`, and a store of
+    anything else into an `int` array converts the block back to 16-byte slots
+    (`oskel_array_degeneralize`) and leaves it generic for good. Promoting an
+    array that is already empty but has a block doubles its capacity, because
+    the same bytes hold twice the 8-byte slots -- the block never moves and the
+    array keeps its room. `oskel_block_ensure` masks the bit out of every count
+    it compares or sizes and puts it back on whatever capacity it stores.
+
+    `oskel_table_get`, `oskel_table_set`, `push`, `pop` and the `for-in` step
+    are the only paths that read a bare payload; every other helper calls the
+    converter first, which is what keeps the two representations from meeting.
+    That is sixteen bound methods (`shift`, `unshift`, `insert`, `removeAt`,
+    `contains`, `indexOf`, `clone`, `reversed`, `reverse`, `map`/`filter`/
+    `each`/`find`/`any`/`all`, `reduce`, `sum`, `join`, `sort`/`sorted`,
+    `concat`, `slice`), the `==` walk, the `in` operator, the `$slice` builtin
+    and `repr` -- the last one through the array branch, where `r12` is the
+    digit-buffer scratch and the header only arrives in it after the opening
+    bracket is appended. The converter preserves every register but `rax`, so a
+    body's argument window and count survive the call; it is the reason
+    `oskel_alloc`'s "clobbers only rax and r10/r11" contract is worth keeping.
+
+    The collector needed no change: its mark phase hands every 8-byte word of a
+    block to `mark_word` and marks only a word that resolves to an arena block,
+    so an `int` payload is either ignored or conservatively retains a block it
+    happens to name, and the sweep advances by the size word `block_ensure`
+    already writes. `clear()` writes a zero capacity, which drops the kind with
+    it, and a cleared array promotes again on its next `int` store.
+
+    Numbers on the `arrays` row (200 000 `push` of an `int`, Release, peak RSS
+    of the whole process): 7564 -> 4992 KiB, -34 %, with the checksum and the
+    printed trace unchanged. `tests/native_build_int_array.oskl` is the fixture
+    -- both representations, the promotion on `push` and on the index store, the
+    widening by `push`, by an in-range store and by `concat`, `clear()` then
+    reuse, 1000 pushes across several block sizes, nesting, and the whole method
+    surface -- and it runs on the VM, the IR image and the bytecode image
+    (`oskel.build_binary_int_array` and its twin).
+
+    Two traps, each a crash first. The receiver converter takes its array in
+    `rdi`, which is also the method's argument window, so
+    `emitLoadGenericArrayReceiver` parks the window across the call: without it
+    `join` read the array's length as the separator's tag and rendered every
+    separator as an `int` (`a.join("-")` printed `a2b`). And the degeneralizing
+    store needs the normalized index back after the call, because the converter
+    clobbers the scratch registers the index was living in.
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
 2. **[P2]** `Map::erase` calls `rebuildIndex()` (O(n)), O(n²) for many
    deletions. Maintain the index incrementally.
 
@@ -1515,6 +1620,8 @@ numbers are stable and never reused.
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 - #1 — `Value::equals` scanned a vector of visited container pairs per container, so a nested comparison was O(n^2); the pairs live in an `EqualityVisited` set now and the comparison is linear, pinned by `vm_test`'s cyclic-equality cases. (closed).
+- #11 — An array of `int`s stores bare 8-byte payloads, with the kind in the top bit of the header's `capacity` and a monotone promotion; 7564 -> 4992 KiB (-34 %) on the `arrays` row, `native_build_int_array` pins both representations. (closed).
+- #12 — An abandoned arena chunk was never unmapped, so a growing container paid for every chunk it ever grew; the sweep counts live blocks per chunk and hands an empty one back (`oskel_arena_free`), 7.8 -> 6.3 MiB on the `arrays` row. (closed).
 
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 
