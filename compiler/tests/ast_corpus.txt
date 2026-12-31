@@ -17,7 +17,9 @@
 # declarations -- the whole desugaring: the `$class$fields$X` builder, the
 # `$class$methods$X` builder with one lambda per method, the constructor with
 # its metadata, `extends` with the effective field/method/ancestor shape, and a
-# default field value. `super` calls, `implements` verification, `@interface`
+# default field value, and `super` -- as a member table (`super.hi()`) and as the
+# parent's `init` (`super(...)`/`super.init(...)`, which stamps
+# `callsSuperInit`). `implements` verification, `@interface`
 # and the user annotations that need one, `struct`/`enum`/`interface`,
 # `native`/`extern`/`asm` and `defer` are still refused.
 #
@@ -109,17 +111,25 @@ examples/ui/widgets_batch3.oskl
 examples/ui/widgets_batch4.oskl
 examples/ui/window.oskl
 examples/wordcount.oskl
+std/bisect.oskl
 std/collections/concurrent.oskl
 std/collections/key.oskl
 std/crypto.oskl
+std/difflib.oskl
 std/ffi.oskl
+std/functools.oskl
+std/heapq.oskl
 std/http/headers.oskl
 std/http/target.oskl
 std/image.oskl
 std/io/reader.oskl
 std/io/writer.oskl
+std/itertools.oskl
+std/lang/String.oskl
 std/rand.oskl
+std/shlex.oskl
 std/test.oskl
+std/textwrap.oskl
 std/ui/browser.oskl
 std/ui/webview.oskl
 std/ui/widgets/internal.oskl
@@ -190,6 +200,17 @@ tests/178_std_iter.oskl
 tests/179_std_event.oskl
 tests/180_std_template.oskl
 tests/181_std_time.oskl
+tests/183_std_bisect.oskl
+tests/184_std_heapq.oskl
+tests/185_std_operator.oskl
+tests/186_std_copy.oskl
+tests/187_std_functools.oskl
+tests/188_std_itertools.oskl
+tests/189_std_textwrap.oskl
+tests/190_std_shlex.oskl
+tests/191_std_difflib.oskl
+tests/192_std_jwt.oskl
+tests/193_std_totp.oskl
 tests/20_variadic.oskl
 tests/21_std_math.oskl
 tests/22_slicing.oskl
@@ -297,6 +318,9 @@ tests/errors/class_method_reassign_type.oskl
 tests/errors/class_method_return_type.oskl
 tests/errors/class_not_top_level.oskl
 tests/errors/class_override_arity.oskl
+tests/errors/class_override_async.oskl
+tests/errors/class_super_outside.oskl
+tests/errors/class_super_without_parent.oskl
 tests/errors/const_no_init.oskl
 tests/errors/const_non_constant.oskl
 tests/errors/const_reassign.oskl
@@ -434,6 +458,7 @@ tests/modules/sub/util.oskl
 tests/modules/util.oskl
 tests/modules/wilduser.oskl
 tests/myapp/utils.oskl
+tests/native_build_arena_chunk_unmap.oskl
 tests/native_build_arena_growth.oskl
 tests/native_build_arena_release.oskl
 tests/native_build_arena_reuse.oskl
@@ -449,6 +474,7 @@ tests/native_build_array_methods.oskl
 tests/native_build_array_methods_alloc.oskl
 tests/native_build_array_methods_inplace.oskl
 tests/native_build_array_store.oskl
+tests/native_build_bisect.oskl
 tests/native_build_blocking_collections.oskl
 tests/native_build_bound_call.oskl
 tests/native_build_builtin_arity.oskl
@@ -468,17 +494,21 @@ tests/native_build_compress.oskl
 tests/native_build_concat_chain.oskl
 tests/native_build_concurrent_collections.oskl
 tests/native_build_conversions.oskl
+tests/native_build_copy.oskl
 tests/native_build_crypto.oskl
 tests/native_build_crypto_aes.oskl
 tests/native_build_csv.oskl
 tests/native_build_ctor.oskl
+tests/native_build_ctor_init_inline.oskl
 tests/native_build_ctype.oskl
 tests/native_build_database_freestanding.oskl
 tests/native_build_date.oskl
 tests/native_build_datetime.oskl
 tests/native_build_dead_builtin_calls.oskl
 tests/native_build_deep_recursion.oskl
+tests/native_build_difflib.oskl
 tests/native_build_direct_call.oskl
+tests/native_build_dispatch_ic.oskl
 tests/native_build_double_format.oskl
 tests/native_build_dyn_ffi.oskl
 tests/native_build_dyn_ffi_cfn.oskl
@@ -490,9 +520,11 @@ tests/native_build_event.oskl
 tests/native_build_files.oskl
 tests/native_build_fmt.oskl
 tests/native_build_for_in.oskl
+tests/native_build_functools.oskl
 tests/native_build_glob.oskl
 tests/native_build_global_nil.oskl
 tests/native_build_hash.oskl
+tests/native_build_heapq.oskl
 tests/native_build_http.oskl
 tests/native_build_http_cookie_mime.oskl
 tests/native_build_image.oskl
@@ -502,8 +534,10 @@ tests/native_build_int_const_operand.oskl
 tests/native_build_int_fast_path.oskl
 tests/native_build_io.oskl
 tests/native_build_iter.oskl
+tests/native_build_itertools.oskl
 tests/native_build_join_large.oskl
 tests/native_build_json.oskl
+tests/native_build_jwt.oskl
 tests/native_build_link_windows.oskl
 tests/native_build_link_windows_args.oskl
 tests/native_build_log.oskl
@@ -522,6 +556,7 @@ tests/native_build_memsize.oskl
 tests/native_build_method_window.oskl
 tests/native_build_net.oskl
 tests/native_build_net_freestanding.oskl
+tests/native_build_operator.oskl
 tests/native_build_operators.oskl
 tests/native_build_os_sys.oskl
 tests/native_build_oskc_full.oskl
@@ -549,6 +584,7 @@ tests/native_build_sdl_freestanding.oskl
 tests/native_build_security.oskl
 tests/native_build_semver.oskl
 tests/native_build_shared_methods.oskl
+tests/native_build_shlex.oskl
 tests/native_build_sort_methods.oskl
 tests/native_build_source_snippet.oskl
 tests/native_build_sql.oskl
@@ -565,6 +601,7 @@ tests/native_build_strings.oskl
 tests/native_build_tar.oskl
 tests/native_build_template.oskl
 tests/native_build_terminal.oskl
+tests/native_build_textwrap.oskl
 tests/native_build_thread.oskl
 tests/native_build_thread_channel.oskl
 tests/native_build_thread_mutex.oskl
@@ -572,6 +609,7 @@ tests/native_build_thread_pcall.oskl
 tests/native_build_thread_sync.oskl
 tests/native_build_time.oskl
 tests/native_build_toml.oskl
+tests/native_build_totp.oskl
 tests/native_build_typed_constants.oskl
 tests/native_build_typed_map_keys.oskl
 tests/native_build_ui_accessibility.oskl

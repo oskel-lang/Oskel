@@ -8,6 +8,11 @@
 
 CompileCheck checkProgram(const std::string& source, const std::string& name,
                           const std::string& argv0) {
+  return checkProgramWithResolver(source, name, resolverFor(name, argv0));
+}
+
+CompileCheck checkProgramWithResolver(const std::string& source, const std::string& name,
+                                      const ModuleResolver& resolver) {
   CompileCheck result;
 
   std::vector<Token> tokens;
@@ -19,7 +24,6 @@ CompileCheck checkProgram(const std::string& source, const std::string& name,
   }
 
   StmtPtr program;
-  ModuleResolver resolver = resolverFor(name, argv0);
   auto scanners = makeModuleScanners(resolver);
   try {
     Parser parser(std::move(tokens), name);
