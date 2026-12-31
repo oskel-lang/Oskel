@@ -741,6 +741,16 @@ run(SUITE, () => {
     failure("class P {\n  async fn init() {}\n}\n").message);
   });
 
+  test("a doc comment on an attribute documents the declaration it decorates", () => {
+    let text = "/** Doc. */\n@MustUse\nfn f(): int { return 1; }\nfn g(): int { return 2; }\n";
+    // The doc hangs off the `@`, which the attribute loop consumes; the
+    // declaration it decorates is the one that carries it.
+    assertTrue(lineAt(text, "-.stmt.0").contains("doc=Doc.\tdocAt=1:1"));
+    // ... and reading it consumes the pending copy, so the next one is bare.
+    assertTrue(lineAt(text, "-.stmt.1").contains("name=g"));
+    assertFalse(lineAt(text, "-.stmt.1").contains("doc="));
+  });
+
   test("super reads the parent table and stamps the init that calls it", () => {
     let lines = dumpLines("class A {\n  fn f(): int { return 1; }\n}\n" +
     "class B extends A {\n  fn init() { super(); }\n  fn f(): int { return super.f(); }\n}\n");

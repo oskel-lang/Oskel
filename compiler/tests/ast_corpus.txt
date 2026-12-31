@@ -19,7 +19,9 @@
 # its metadata, `extends` with the effective field/method/ancestor shape, and a
 # default field value, and `super` -- as a member table (`super.hi()`) and as the
 # parent's `init` (`super(...)`/`super.init(...)`, which stamps
-# `callsSuperInit`). `implements` verification, `@interface`
+# `callsSuperInit`). A doc comment documents the declaration its attribute
+# belongs to (`/** ... */\n@MustUse\nfn f`), because the attribute loop is what
+# consumes the token that carries it. `implements` verification, `@interface`
 # and the user annotations that need one, `struct`/`enum`/`interface`,
 # `native`/`extern`/`asm` and `defer` are still refused.
 #
@@ -32,6 +34,8 @@ benchmarks/fib.oskl
 benchmarks/memory.oskl
 benchmarks/startup.oskl
 benchmarks/strings.oskl
+compiler/src/oskelc/token.oskl
+compiler/tests/lexer.oskl
 examples/animation.oskl
 examples/baremetal-hello/src/baremetal_hello/main.oskl
 examples/baremetal-hello/src/baremetal_hello/report.oskl
@@ -112,28 +116,65 @@ examples/ui/widgets_batch4.oskl
 examples/ui/window.oskl
 examples/wordcount.oskl
 std/bisect.oskl
+std/bytes.oskl
+std/cli.oskl
+std/collections.oskl
 std/collections/concurrent.oskl
 std/collections/key.oskl
+std/compress.oskl
 std/crypto.oskl
+std/crypto/aes.oskl
+std/ctype.oskl
+std/date.oskl
 std/difflib.oskl
+std/encoding.oskl
 std/ffi.oskl
+std/fmt.oskl
 std/functools.oskl
+std/glob.oskl
+std/hash.oskl
 std/heapq.oskl
+std/http/cookie.oskl
 std/http/headers.oskl
+std/http/mime.oskl
 std/http/target.oskl
 std/image.oskl
+std/ini.oskl
+std/internal/unicode_tables.oskl
+std/io.oskl
 std/io/reader.oskl
+std/io/text.oskl
 std/io/writer.oskl
 std/itertools.oskl
+std/jwt.oskl
 std/lang/String.oskl
+std/log/file.oskl
+std/net.oskl
+std/os.oskl
+std/path.oskl
 std/rand.oskl
+std/regex.oskl
+std/semver.oskl
 std/shlex.oskl
+std/sql.oskl
+std/stats.oskl
+std/strings.oskl
+std/sys.oskl
+std/tar.oskl
+std/template.oskl
 std/test.oskl
 std/textwrap.oskl
+std/totp.oskl
 std/ui/browser.oskl
 std/ui/webview.oskl
 std/ui/widgets/internal.oskl
 std/ui/window.oskl
+std/unicode.oskl
+std/url.oskl
+std/uuid.oskl
+std/xml.oskl
+std/yaml.oskl
+std/zip.oskl
 std/zstd.oskl
 tests/01_basics.oskl
 tests/02_strings.oskl
@@ -530,6 +571,7 @@ tests/native_build_http_cookie_mime.oskl
 tests/native_build_image.oskl
 tests/native_build_ini.oskl
 tests/native_build_input.oskl
+tests/native_build_int_array.oskl
 tests/native_build_int_const_operand.oskl
 tests/native_build_int_fast_path.oskl
 tests/native_build_io.oskl
@@ -731,6 +773,8 @@ tools/oskeldoc/src/oskeldoc/model.oskl
 tools/oskeldoc/src/oskeldoc/tags.oskl
 tools/oskelp/src/oskelp/annotations.oskl
 tools/oskelp/src/oskelp/arguments.oskl
+tools/oskelp/src/oskelp/cache.oskl
+tools/oskelp/src/oskelp/checksum.oskl
 tools/oskelp/src/oskelp/commands.oskl
 tools/oskelp/src/oskelp/files.oskl
 tools/oskelp/src/oskelp/git.oskl
@@ -751,4 +795,5 @@ tools/oskelp/tests/manifest.oskl
 tools/oskelp/tests/registry.oskl
 tools/oskelp/tests/workspace.oskl
 tools/prepare_ui_deps/src/prepare_ui_deps/main.oskl
+tools/prepare_ui_deps/src/prepare_ui_deps/plan.oskl
 tools/prepare_ui_deps/tests/plan_test.oskl

@@ -375,6 +375,13 @@ its own dump and its own differential gate:
   `init` it appears in, a flag the dump shows. The parent's spelling is the one
   the method builder keys the clone under, so a chain keeps each `super`
   lexical, and `super` outside such a class is refused by name.
+  A doc comment that hangs off an attribute (`/** ... */\n@MustUse\nfn f`)
+  documents the declaration the attribute decorates, and the parser carries it
+  in a pending slot the attribute loop fills and the declaration consumes --
+  reading it at the keyword instead lost every documented `@MustUse`/`@Deprecated`
+  function in `std`, which is what 42 corpus files were waiting on. The read has
+  to happen at the head of the declaration, before the body: a body is a block
+  of statements, and the first of them clears the pending copy.
   Three checks are diagnostics the slice does not carry yet: the `@Override`
   verification, the `implements` check and the
   `init`-assigns-every-non-nullable-field walk. They reject a program rather
