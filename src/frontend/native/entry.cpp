@@ -13,6 +13,7 @@ constexpr long kSysWrite = 1;
 constexpr long kSysClose = 3;
 constexpr long kSysLseek = 8;
 constexpr long kSysMmap = 9;
+constexpr long kSysMunmap = 11;
 constexpr long kSysClockGettime = 228;
 constexpr long kSysExitGroup = 231;
 constexpr long kSysOpenAt = 257;
@@ -580,6 +581,25 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
     code.bind(failed);
     code.xorReg(X64Reg::Rax, X64Reg::Rax);
     code.bind(done);
+    code.retInsn();
+  }
+
+  // --- long oskel_arena_free(void* base, long length) ---
+  // `munmap(2)`: the collector hands a chunk back only once no live block points
+  // into it, so the address space (and its pages) leave the process instead of
+  // staying mapped for the rest of the run. Answers 1 when the kernel accepted
+  // it, 0 otherwise, and the sweep unlinks the chunk only on a 1.
+  code.bind(handles.arenaFree);
+  {
+    CodeGen::Label doneFree = code.newLabel();
+    code.movImm(X64Reg::Rax, kSysMunmap);
+    code.syscallInsn();
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Eq, doneFree);
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.retInsn();
+    code.bind(doneFree);
+    code.movImm(X64Reg::Rax, 1);
     code.retInsn();
   }
 
@@ -1305,6 +1325,14 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.pop(X64Reg::Rbp);
     code.retInsn();
   }
+
+  // --- long oskel_arena_free(void* base, long length) ---
+  // No free path: `VirtualAlloc` hands back pages with `VirtualFree`, which the
+  // own PE linker's import table does not name yet, so the chunk stays mapped
+  // and the collector keeps it in its list. Correct, just not reclaimed.
+  code.bind(handles.arenaFree);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.retInsn();
 
   // --- long oskel_time(void) ---
   // GetSystemTimeAsFileTime writes a FILETIME: 100-nanosecond intervals since
@@ -2036,6 +2064,22 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.bind(failed);
     code.xorReg(X64Reg::Rax, X64Reg::Rax);
     code.bind(done);
+    code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    code.pop(X64Reg::Rbp);
+    code.retInsn();
+  }
+
+  // --- long oskel_arena_free(void* base, long length) ---
+  // libc `free`: the hosted arena is a `malloc` block (never a raw mapping), so
+  // the block goes back through the allocator that owns it -- `munmap` would
+  // bypass malloc's bookkeeping. The length is unused here.
+  code.bind(handles.arenaFree);
+  {
+    code.push(X64Reg::Rbp);
+    code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    code.subRegImm32(X64Reg::Rsp, 16);
+    code.callExternal("free");
+    code.movImm(X64Reg::Rax, 1);
     code.movReg(X64Reg::Rsp, X64Reg::Rbp);
     code.pop(X64Reg::Rbp);
     code.retInsn();
@@ -2833,6 +2877,13 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.pop(X64Reg::Rbp);
     code.retInsn();
   }
+
+  // --- long oskel_arena_free(void* base, long length) ---
+  // No free path on Windows yet (the own PE linker would have to import
+  // `VirtualFree`); the collector keeps the chunk and stays correct.
+  code.bind(handles.arenaFree);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.retInsn();
 
   // --- long oskel_time(void) ---
   // UCRT `_time64(NULL)`: seconds since the Unix epoch. `time` is an inline

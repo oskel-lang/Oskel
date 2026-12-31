@@ -575,6 +575,20 @@ what is not true rather than reporting it as a caveat:
   method means an entry here, a body in each engine that must support it, and
   -- for x86-64 -- a `methodLabel(...)` entry in the binder table (the table's
   order *is* the selector order).
+- **A method read as a value is a closure, and its body is the arm.** `var f =
+  xs.push` answers what the VM's `bindMethod` builds: `oskel_closure(code,
+  arity, 1, 0)` over an `oskel_cell_new(receiver)`, created at the `GETTABLE`
+  read site. The body cannot point at "the code" of a method -- the arms are
+  inline per call site -- so each arm is an emitter taking a `MethodArmCtx`
+  (receiver slot, destination slot, argument-window base, and whether the count
+  is the site's constant or a register) and is called twice: from the fused
+  site with `ins.a`/`ins.b`, and from `emitMethodValueBody`, which is entered
+  the way `oskel_call` enters any body (x0 window, x1 count, x2 closure), takes
+  the receiver out of the first cell and copies the arguments into a window of
+  its own. A body exists only for a name the chunk reads, so a program that
+  reads none keeps its bytes. `range` landed; `map`, `string` and `array` still
+  need the 16 arms that branch on the site's static count turned into runtime
+  tests (BACKLOG §6 item 28).
 - **A member that is a *value*** answers the value and the call then fails:
   `length` on an array, a string (code points), a map (entry count), a range
   and a class instance, `byteLength` on a string, `message`/`code` on an error,
@@ -621,6 +635,23 @@ what is not true rather than reporting it as a caveat:
   into a leaf that follows the C ABI instead is what made every string-building
   program crash the moment the first growth ran; if a helper needs to follow
   System V across an allocation, it must save its own state first.
+- **The sweep hands an empty chunk back, and two rules keep it from crashing.**
+  A chunk that is not the one the allocator is filling and survives with no
+  live block is unlinked and released through the `arenaFree` runtime handle
+  (`munmap` freestanding Linux, `free` in the hosted prelude — the block is a
+  `malloc` block, so `munmap` there would bypass the allocator —,
+  a stub answering 0 on Windows, whose own PE linker does not import
+  `VirtualFree` yet, and on bare metal); a
+  target that refuses keeps the chunk and sweeps it exactly as before. The
+  unlink follows the successful free, never precedes it: unlinking first lost
+  the chunk from the list when the free was refused. And the sweep cannot read
+  the current chunk out of `r14` — every register is a root and `scan_block`
+  reuses `r14` as its scan bound, so it holds the last scanned block's end;
+  the collector records the chunk in `kGcCurrentChunk` at its entry instead.
+  Never enqueue an unmapped chunk's blocks: a free list pointing into pages
+  nobody maps is the failure the ordering exists to prevent. The fixture is
+  `tests/native_build_arena_chunk_unmap.oskl` plus its `_limit` twin (15 MiB
+  `ulimit -v`).
 - A runtime error in a compiled binary names the source position
   (`oskel: FILE:LINE:COL: <message>`), quotes the failing line with the VM's
   caret, and prints the same bounded `stack trace:`, so a failure is locatable

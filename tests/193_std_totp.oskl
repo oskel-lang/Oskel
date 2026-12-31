@@ -1,0 +1,143 @@
+// std.totp: HOTP (RFC 4226) and TOTP (RFC 6238) over the HMAC of std.hash.
+//
+// Every value here is a published test vector or a shape the module has to get
+// right: the two RFC appendices, the base32/bytes secret forms, the drift
+// window, the provisioning URI and the refusals. The module is pure Oskel, so
+// the same program runs on the VM, under `oskel build` and on WebAssembly (see
+// `tests/native_build_totp.oskl` for the byte-for-byte half).
+
+import std.totp;
+import std.totp.*;
+import std.totp as otp;
+import { hotp, totp, verifyTotp } from std.totp;
+import std.bytes as bytes;
+
+// RFC 4226 Appendix D: the ASCII secret "12345678901234567890", as base32.
+let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+let rawSeed = bytes.fromString("12345678901234567890");
+let appendixD = ["755224", "287082", "359152", "969429", "338314",
+"254676", "287922", "162583", "399871", "520489"];
+var counter = 0;
+for expected in appendixD {
+  assertEq(hotp(seed, counter), expected);
+  assertEq(hotp(rawSeed, counter), expected);
+  counter = counter + 1;
+}
+
+// The secret may arrive in any spelling an authenticator app prints.
+assertEq(hotp(seed.lower(), 0), "755224");
+assertEq(hotp("gezd gnbv gy3t qojq gezd gnbv gy3t qojq", 0), "755224");
+assertEq(hotp("GEZD-GNBV-GY3T-QOJQ-GEZD-GNBV-GY3T-QOJQ", 0), "755224");
+assertEq(hotp(seed + "==", 0), "755224");
+
+// RFC 6238 Appendix B, 8 digits: SHA-1, SHA-256 and SHA-512 at the six instants.
+let seed256 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====";
+let seed512 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA=";
+let appendixB = [
+[59, "94287082", "46119246", "90693936"],
+[1111111109, "07081804", "68084774", "25091201"],
+[1111111111, "14050471", "67062674", "99943326"],
+[1234567890, "89005924", "91819424", "93441116"],
+[2000000000, "69279037", "90698825", "38618901"],
+[20000000000, "65353130", "77737706", "47863826"],
+];
+for row in appendixB {
+  let at = row[0];
+  assertEq(totp(seed, {"at": at, "digits": 8, "algorithm": "SHA1"}), row[1]);
+  assertEq(totp(seed256, {"at": at, "digits": 8, "algorithm": "SHA256"}), row[2]);
+  assertEq(totp(seed512, {"at": at, "digits": 8, "algorithm": "SHA512"}), row[3]);
+}
+// The algorithm name is case-insensitive and the RFC 6238 SHA-1 secret is the
+// RFC 4226 one, so the two appendices agree.
+assertEq(totp(seed, {"at": 59, "digits": 8}), "94287082");
+assertEq(totp(seed, {"at": 59, "digits": 8, "algorithm": "sha256"}) == "46119246", false);
+
+// The counter grid: 30-second steps from epoch 0, floored at 0.
+assertEq(counterAt(0), 0);
+assertEq(counterAt(29), 0);
+assertEq(counterAt(30), 1);
+assertEq(counterAt(59), 1);
+assertEq(counterAt(60), 2);
+assertEq(counterAt(-5), 0);
+assertEq(counterAt(59, {"period": 60}), 0);
+assertEq(counterAt(60, {"period": 60}), 1);
+assertEq(counterAt(130, {"period": 30, "t0": 100}), 1);
+assertEq(totp(seed, {"at": 130, "t0": 100}), hotp(seed, 1));
+
+// A code is always exactly `digits` characters, leading zeros included.
+assertEq(hotp(seed, 0, {"digits": 7}), "4755224");
+assertEq(hotp(seed, 0, {"digits": 8}), "84755224");
+assertEq(len(totp(seed, {"at": 59})), 6);
+
+// A verifier accepts the neighbouring steps inside its window, and nothing else.
+let code = totp(seed, {"at": 1111111109});
+assertEq(verifyTotp(seed, code, {"at": 1111111109}), true);
+assertEq(verifyTotp(seed, code, {"at": 1111111109 + 30}), true);
+assertEq(verifyTotp(seed, code, {"at": 1111111109 - 30}), true);
+assertEq(verifyTotp(seed, code, {"at": 1111111109 + 60}), false);
+assertEq(verifyTotp(seed, code, {"at": 1111111109 + 60, "window": 2}), true);
+assertEq(verifyTotp(seed, code, {"at": 1111111109 + 90, "window": 2}), false);
+assertEq(verifyTotp(seed, "081 804", {"at": 1111111109}), true);
+assertEq(verifyTotp(seed, "081-804", {"at": 1111111109}), true);
+assertEq(verifyTotp(seed, "000000", {"at": 1111111109, "window": 5}), false);
+assertEq(verifyTotp(seed256, totp(seed256, {"at": 59, "digits": 8, "algorithm": "SHA256"}),
+{"at": 59, "digits": 8, "algorithm": "SHA256"}), true);
+assertEq(verifyHotp(seed, hotp(seed, 7), 7), true);
+assertEq(verifyHotp(seed, hotp(seed, 7), 8), false);
+assertEq(verifyHotp(seed, "287 922", 6), true);
+
+// The provisioning URI an authenticator app reads (Key URI Format).
+assertEq(uri(seed, {"issuer": "ACME", "account": "alice@acme.test"}),
+"otpauth://totp/ACME:alice%40acme.test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" +
+"&issuer=ACME&algorithm=SHA1&digits=6&period=30");
+assertEq(uri(rawSeed, {"issuer": "ACME Co", "account": "a+b@x.test", "digits": 8,
+  "algorithm": "SHA256", "period": 60}),
+"otpauth://totp/ACME%20Co:a%2Bb%40x.test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" +
+"&issuer=ACME%20Co&algorithm=SHA256&digits=8&period=60");
+
+// The module-qualified and aliased forms reach the same functions.
+assertEq(otp.hotp(seed, 1), "287082");
+assertEq(std.totp.hotp(seed, 2), "359152");
+
+// Every refusal is a panic with a message that names what to fix.
+let badDigits = pcall(() => hotp(seed, 0, {"digits": 5}));
+assert(badDigits.ok == false, "digits below 6 raises");
+assertEq(badDigits.error.message, "std.totp: 'digits' must be an int between 6 and 8");
+
+let badAlg = pcall(() => totp(seed, {"at": 59, "algorithm": "MD5"}));
+assert(badAlg.ok == false, "an unknown algorithm raises");
+assertEq(badAlg.error.message, "std.totp: 'algorithm' must be one of SHA1, SHA256, SHA512");
+
+let badPeriod = pcall(() => totp(seed, {"at": 59, "period": 0}));
+assert(badPeriod.ok == false, "a zero period raises");
+assertEq(badPeriod.error.message, "std.totp: 'period' must be a positive int (seconds)");
+
+let unknown = pcall(() => hotp(seed, 0, {"digitz": 6}));
+assert(unknown.ok == false, "an unknown option raises");
+assertEq(unknown.error.message, "std.totp: unknown option 'digitz' (digits, algorithm)");
+
+let empty = pcall(() => hotp("", 0));
+assert(empty.ok == false, "an empty secret raises");
+assertEq(empty.error.message, "std.totp: the secret is empty");
+
+let notBase32 = pcall(() => hotp("not base32!", 0));
+assert(notBase32.ok == false, "a non-base32 secret raises");
+
+let badCode = pcall(() => verifyTotp(seed, "12345", {"at": 59}));
+assert(badCode.ok == false, "a short code raises");
+assertEq(badCode.error.message, "std.totp: the code must be 6 digits");
+
+let letters = pcall(() => verifyTotp(seed, "abcdef", {"at": 59}));
+assert(letters.ok == false, "a non-numeric code raises");
+
+let uriT0 = pcall(() => uri(seed, {"issuer": "ACME", "account": "alice", "t0": 100}));
+assert(uriT0.ok == false, "uri() refuses t0, which it cannot carry");
+assertEq(uriT0.error.message, "std.totp: unknown option 't0' (digits, algorithm, period, issuer, account)");
+
+let noIssuer = pcall(() => uri(seed, {"account": "alice"}));
+assert(noIssuer.ok == false, "uri() without an issuer raises");
+assertEq(noIssuer.error.message, "std.totp: uri() needs 'issuer' and 'account'");
+
+let negative = pcall(() => hotp(seed, -1));
+assert(negative.ok == false, "a negative counter raises");
+assertEq(negative.error.message, "std.totp: the counter must be a non-negative int");

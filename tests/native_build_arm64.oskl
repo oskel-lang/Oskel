@@ -588,6 +588,20 @@ print(pcBox.length, pcBox.tag());
 print(pcall(() => pcBox.length()).error);
 print(pcall(() => pcBox.nope()).error);
 
+// A method read as a value answers the closure the VM's `bindMethod` builds,
+// and calling it runs the method for the receiver it was read from. The
+// arity failures arrive through `pcall`, so the message the body words is
+// compared too (BACKLOG §6 item 28 tracks the families still to come).
+let rangeValue = 1..=3;
+let rangeContains = rangeValue.contains;
+print(type(rangeContains), rangeContains(2), rangeContains(9));
+let rangeToArray = rangeValue.toArray;
+print(rangeToArray());
+let rangeLiteral = (1..5).contains;
+print(rangeLiteral(4), rangeLiteral(5));
+print(pcall(() => rangeContains()).error);
+print(pcall(() => rangeToArray(1)).error);
+
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);
 print(type(platform()), platform() == "macos" || platform() == "linux");

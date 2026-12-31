@@ -1,0 +1,42 @@
+// std.copy: shallow and deep copies of arrays and maps.
+//
+// The module is pure Oskel over `map.clone()`, slices and recursion, so every
+// expected value here must hold on the VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_copy.oskl`).
+
+import std.copy;
+import std.copy.*;
+import std.copy as cp;
+import { copy, deepcopy } from std.copy;
+
+let inner = [1, 2];
+let orig = {"a": inner, "b": {"c": 3}};
+let shallow = copy(orig);
+assertEq(shallow["a"] == orig["a"], true);
+shallow["a"].push(3);
+assertEq(inner, [1, 2, 3]);
+
+let deep = deepcopy(orig);
+assertEq(deep["a"] == orig["a"], true);
+deep["a"].push(9);
+assertEq(orig["a"], [1, 2, 3]);
+assertEq(deep["a"], [1, 2, 3, 9]);
+deep["b"]["c"] = 7;
+assertEq(deep["b"]["c"], 7);
+assertEq(orig["b"]["c"], 3);
+
+assertEq(copy(42), 42);
+assertEq(deepcopy("text"), "text");
+assertEq(deepcopy(nil), nil);
+assertEq(copy([1, 2]) == [1, 2], true);
+assertEq(copy([1, 2]) != [1, 2], false);
+
+// Self-referential containers terminate instead of looping forever.
+var cyclic: array = [1];
+cyclic.push(cyclic);
+let cloned = deepcopy(cyclic);
+assertEq(cloned[0], 1);
+assertEq(cloned[1][0], 1);
+
+assertEq(cp.deepcopy([1, [2]]), [1, [2]]);
+assertEq(std.copy.copy({"k": 1})["k"], 1);

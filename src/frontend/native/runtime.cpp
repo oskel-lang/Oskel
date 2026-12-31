@@ -2405,7 +2405,12 @@ constexpr std::int64_t kGcOverflowRsp =
 // a collection's entry and read by its overflow path, and sharing it with a
 // lock the allocator holds across the collection deadlocks.
 constexpr std::int64_t kGcAllocLock = kGcOverflowRsp + 8;
-constexpr std::int64_t kGcStateSize = kGcAllocLock + 8;
+// The chunk the allocator is filling, recorded at a collection's entry: every
+// register is a root and the mark phase reuses r14 (the allocator's end) as a
+// scan bound, so the sweep cannot read the current chunk out of the register
+// file. It must never be unmapped -- it is where the failed allocation lands.
+constexpr std::int64_t kGcCurrentChunk = kGcAllocLock + 8;
+constexpr std::int64_t kGcStateSize = kGcCurrentChunk + 8;
 // The worklist holds one slot per *live* block, so a program with a big live
 // set needs room for it: 64 K slots. A set larger than this skips the
 // collection (the arena grows instead of reclaiming), which is conservative
@@ -2552,7 +2557,7 @@ void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
 // A mark-stack overflow abandons the collection rather than growing it: an
 // incomplete mark must never reach the sweep, so the answer is 0 and the caller
 // maps a chunk instead.
-void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
+void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::Label freeChunk) {
   CodeGen::Label markWord = cg.newLabel();
   CodeGen::Label scanBlock = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
@@ -2577,6 +2582,12 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   CodeGen::Label drainDone = cg.newLabel();
   CodeGen::Label clearLoop = cg.newLabel();
   CodeGen::Label sweepChunk = cg.newLabel();
+  CodeGen::Label countBlock = cg.newLabel();
+  CodeGen::Label countAdvance = cg.newLabel();
+  CodeGen::Label countDone = cg.newLabel();
+  CodeGen::Label keepChunk = cg.newLabel();
+  CodeGen::Label unlinkHead = cg.newLabel();
+  CodeGen::Label unlinked = cg.newLabel();
   CodeGen::Label sweepBlock = cg.newLabel();
   CodeGen::Label sweepFree = cg.newLabel();
   CodeGen::Label sweepLarge = cg.newLabel();
@@ -2644,6 +2655,9 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
   cg.bind(topKept);
   cg.movFromMem(R13, R15, 16LL * gcStateSlot + 8);
+  // The register file is a root and the mark phase reuses r14, so the chunk the
+  // allocator is filling is recorded here while it is still its footer.
+  cg.movToMem(R13, kGcCurrentChunk, kAotArenaEnd);
   // Only now is r13 the state block: the worklist overflow restores rsp from
   // this slot instead of unwinding the calls it made, so it must be recorded
   // here and not while r13 still held the arena cursor.
@@ -2841,9 +2855,77 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   cg.movImmToMem(R13, kGcLarge, 0);
   cg.movImmToMem(R13, kGcLive, 0);
   cg.movFromMem(R12, R13, kGcHead);
+  cg.xorReg(R11, R11);  // the last chunk the sweep kept
   cg.bind(sweepChunk);
   cg.testReg(R12);
   cg.jcc(Jcc::Eq, sweepDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.addImm32(R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.movFromMem(R9, R12, kAotArenaFooterTop);
+  // Pass 1: does any block here survive? A chunk with none is handed back to
+  // the OS whole, and only then is it unlinked -- its blocks are never linked
+  // into a free list that would point into pages nobody maps any more. The
+  // walk repeats the bounds of the sweep below, so a broken header ends both at
+  // the same place.
+  cg.xorReg(Rdi, Rdi);  // live blocks in this chunk
+  cg.bind(countBlock);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, countDone);
+  cg.movFromMem(Rax, R8, 0);
+  cg.movReg(Rcx, Rax);
+  cg.andImm32(Rcx, -8);  // the payload size
+  cg.cmpImm32(Rcx, 8);
+  cg.jcc(Jcc::B, countDone);
+  cg.movReg(Rdx, R8);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);  // the block's end
+  cg.cmpReg(Rdx, R9);
+  cg.jcc(Jcc::A, countDone);
+  cg.movReg(Rsi, Rax);
+  cg.andImm32(Rsi, 1);
+  cg.jcc(Jcc::Eq, countAdvance);
+  cg.addImm32(Rdi, 1);
+  cg.bind(countAdvance);
+  cg.movReg(R8, Rdx);
+  cg.jmp(countBlock);
+  cg.bind(countDone);
+  cg.testReg(Rdi);
+  cg.jcc(Jcc::Ne, keepChunk);
+  // The chunk the allocator is filling stays even when it is empty: it is where
+  // the failed allocation is about to land.
+  cg.movFromMem(R10, R13, kGcCurrentChunk);
+  cg.cmpReg(R12, R10);
+  cg.jcc(Jcc::Eq, keepChunk);
+  // The free handle answers 1 only when the pages are really gone; a target
+  // without one keeps the chunk, and keeping it means sweeping it below.
+  cg.movFromMem(R10, R12, kAotArenaFooterPrev);  // the list's next chunk
+  cg.push(R10);
+  cg.push(R11);
+  cg.subRegImm32(Rsp, 8);  // two pushes leave rsp at 8 mod 16
+  cg.movFromMem(Rdi, R12, kAotArenaFooterBase);
+  cg.movFromMem(Rsi, R12, kAotArenaFooterLength);
+  cg.callLabel(freeChunk);
+  cg.addImm32(Rsp, 8);
+  cg.pop(R11);
+  cg.pop(R10);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, keepChunk);
+  // Unlinked after the unmap succeeded, so a refused free never loses a chunk
+  // the collector still has to sweep.
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, unlinkHead);
+  cg.movToMem(R11, kAotArenaFooterPrev, R10);
+  cg.jmp(unlinked);
+  cg.bind(unlinkHead);
+  cg.movToMem(R13, kGcHead, R10);
+  cg.bind(unlinked);
+  cg.movFromMem(Rax, R13, kGcFreed);
+  cg.addImm32(Rax, 1);  // a reclaimed chunk is progress: the caller retries
+  cg.movToMem(R13, kGcFreed, Rax);
+  cg.movReg(R12, R10);
+  cg.jmp(sweepChunk);
+  cg.bind(keepChunk);
+  cg.movReg(R11, R12);  // the unlink's predecessor
   cg.movFromMem(R8, R12, kAotArenaFooterBase);
   cg.addImm32(R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
   cg.movFromMem(R9, R12, kAotArenaFooterTop);
@@ -10583,6 +10665,45 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   cg.jmp(growLoop);
   cg.bind(growLoopDone);
   cg.movToMem(Rbp, -32, R8);  // newCap
+  // Grow in place when the block is the arena's most recent allocation: its end
+  // is the cursor, its own size word says it is a block of its own (an array
+  // literal's items ride in the header's allocation, where `items - 8` is the
+  // header's `items` field and not a size), and the larger block fits the
+  // chunk. The copy path below then never runs, so the block that grew is not
+  // abandoned: `benchmarks/arrays.oskl` peaks at 7.1 MiB against 7.6, and 14.2
+  // against 14.6 at 400 000 items -- small, because with the tight chunk a
+  // doubling block usually no longer fits the chunk it is in. The size word is
+  // rewritten so the collector's walk and its free lists see the new extent;
+  // the cursor moves the way `oskel_alloc` leaves it (`block + payload`, the
+  // header being the eight bytes below the block).
+  CodeGen::Label copyPath = cg.newLabel();
+  cg.movFromMem(R9, Rbx, kTableBlockOffset);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, copyPath);     // no block yet: capacity is zero
+  cg.movFromMem(Rcx, Rbp, -24);  // itemSize
+  cg.movFromMem(Rax, Rbx, kTableCapacityOffset);
+  cg.imulReg(Rax, Rcx);  // oldBytes, a multiple of 8 for both uses
+  cg.movReg(R10, R9);
+  cg.addReg(R10, Rax);
+  cg.cmpReg(R10, kAotArenaCursor);
+  cg.jcc(Jcc::Ne, copyPath);
+  cg.movFromMem(R11, R9, -8);
+  cg.cmpReg(R11, Rax);
+  cg.jcc(Jcc::Ne, copyPath);
+  cg.movFromMem(Rax, Rbp, -32);
+  cg.imulReg(Rax, Rcx);  // newBytes
+  cg.movReg(R10, R9);
+  cg.addReg(R10, Rax);
+  cg.movFromMem(R11, kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterLimit));
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::A, copyPath);  // the chunk cannot take it: let `alloc` grow it
+  cg.movToMem(R9, -8, Rax);
+  cg.movReg(kAotArenaCursor, R10);
+  cg.movFromMem(R11, Rbp, -32);
+  cg.movToMem(Rbx, kTableCapacityOffset, R11);
+  cg.movReg(Rax, R9);
+  cg.jmp(done);
+  cg.bind(copyPath);
   // size = newCap * itemSize
   cg.movReg(Rdi, R8);
   cg.movFromMem(Rax, Rbp, -24);
@@ -25487,7 +25608,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitGcRegisterChunk(cg, handles.gcRegisterChunk);
     emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
                extras.gcStateSlot);
-    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot);
+    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, entry.arenaFree);
   } else {
     // An image built without a state slot (the hand-built images in
     // `freestanding_test`) has no collector: `oskel_alloc` already takes the

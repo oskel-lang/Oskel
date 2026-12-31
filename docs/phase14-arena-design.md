@@ -49,7 +49,34 @@ pair at it and retries. A chunk is `max(request + reserve, 1 MiB, 2 * the chunk
 it follows)`, so a workload that keeps outgrowing one chunk converges on a
 chunk large enough for it instead of mapping the same size forever. The chunk
 it leaves is abandoned — a bump region has no free — so peak memory is the sum
-of the chunks, but no region size caps a program.
+of the chunks, but no region size caps a program. Reserving *virtual* headroom
+(`3 * request`) so that a doubling block can stay in its chunk was tried and
+rejected: untouched pages cost no resident memory, but they do count against an
+address-space limit, and the `oskel.build_binary_arena_release_limit` fixture —
+an image run under `ulimit -v` — failed with "out of memory", with no way to
+give the reservation back once it is mapped. Peak memory is the sum of the
+chunks, so the fix for it is unmapping a chunk the sweep finds empty
+(BACKLOG §9 item 12), not a larger reservation.
+
+A container's block grows where it stands when it is the arena's most recent
+allocation (PHASE 14.19). `oskel_block_ensure` checks three things before it
+copies: the block's end is the cursor (`block + capacity * itemSize`), the size
+word at `block - 8` is the block's own payload size (an array literal's items
+ride in its header's allocation, where `block - 8` is the header's `items`
+field), and the larger block fits the chunk. When all three hold it rewrites
+the size word, bumps the cursor and answers the same pointer — no copy, and the
+old block is not abandoned. Measured on `benchmarks/arrays.oskl` (200 000
+`push` of an `int`): peak RSS 7.6 -> 7.1 MiB, and 14.6 -> 14.2 MiB at 400 000 —
+the win is real but small, because with the tight chunk a block that doubles
+usually no longer fits the chunk it is in, so the next growth still copies. The
+chunk that growth abandons is what the peak is made of; unmapping it is
+BACKLOG §9 item 12, and a 4-byte element is item 11.
+The copy path stays for every other shape, so the two must keep agreeing: the
+fixture `tests/native_build_array_growth.oskl` grows through `push`, `unshift`,
+`insert`, a map's entries block and a literal whose items ride its header, and
+compares the VM, the bytecode image and the IR image byte for byte. The arm64
+lowering grows an array through its own `oskel_array_set`, so it keeps the copy
+path; the numbers above are the x86-64 helper's.
 
 Every chunk carries a footer at `[kAotArenaEnd]` (64 bytes the allocator never
 hands out): base, mapped length, previous chunk, block limit, free-list
@@ -309,10 +336,60 @@ The hand-built images in `freestanding_test` carry no collector slot. There
 as `return 0`, and the retry-flag stores test the state word first, because
 writing it through a null block is what crashed those images.
 
+## 5.4 Handing an empty chunk back (14.19b)
+
+The sweep used to be one pass, and every block it found dead went onto a free
+list inside a chunk that stayed mapped for the life of the program. A container
+that doubles past its chunk leaves the chunk behind on every doubling, so the
+peak of a growing array was the *sum* of the chunks it had ever grown, not the
+block it ended with.
+
+The sweep is two passes per chunk now. The first counts the blocks whose mark
+survived; a chunk that is not the one the allocator is filling and has none is
+handed back whole through `oskel_arena_free` (`munmap` freestanding Linux,
+`free` in the hosted prelude -- the block is a `malloc` block there, so
+`munmap` would bypass the allocator --, and a stub answering 0 on Windows (the
+own PE linker does not import `VirtualFree` yet) and on bare metal, whose arena
+is the `.bss` segment). Only a
+chunk whose pages are really gone is unlinked from the footer list, and its
+blocks are never enqueued: a free list that points into unmapped pages is the
+failure this ordering exists to prevent. A target without the handle keeps the
+chunk and sweeps it exactly as before, so the Windows and bare-metal images are
+unchanged.
+
+Two traps, each a segfault first:
+
+- **The sweep cannot read the current chunk from `r14`.** Every register is a
+  root and `scan_block` reuses `r14` as its scan bound, so by the time the sweep
+  runs `r14` holds the last scanned block's end. The chunk the allocator is
+  filling is recorded in the state block at the collector's entry
+  (`kGcCurrentChunk`) and compared from there.
+- **The unlink follows the free, never precedes it.** Unlinking first and then
+  learning the free was refused lost the chunk from the collector's list, and
+  its blocks were never swept again.
+
+Measured, peak RSS of growing one array (Release, `maxrss`):
+
+| Elements | Before | After | C |
+| --- | --- | --- | --- |
+| 100 000 | 4224 KiB | 3712 KiB | ~1.6 MiB |
+| 200 000 | 7808 KiB | 6312 KiB | ~3.0 MiB |
+| 400 000 | 14 976 KiB | 11 452 KiB | ~6.0 MiB |
+
+The `arrays` benchmark row drops from 7.8 to 6.3 MiB. What is left is the last
+chunk plus the one whose dead block no collection has seen yet, and the block
+itself (4.19 MiB at 262 144 slots); the block's width is BACKLOG §9 item 11.
+
+Virtual headroom for the doubling block was measured again on top of this --
+chunks of `2 * length` -- and it lands at 9.5 MiB for 400 000 elements, but it
+breaks `oskel.build_binary_arena_release_limit`: a loop that keeps its last
+value grows chunks it never abandons, and the reservation counts against the
+address-space ceiling. It stays rejected.
+
 ## 6. What it deliberately does not do
 
 - It never compacts: the arena is a bump region plus free lists, so peak memory
-  is the sum of the chunks.
+  is the sum of the chunks that survive a sweep.
 - It runs only when an allocation no longer fits; there is no threshold and no
   background pass.
 - It never looks inside the state block: its free lists are metadata, and
@@ -334,7 +411,10 @@ The last two rows are the collector doing its job where the static analysis
 cannot: the string reaches a global, so neither the frame rewind nor the loop
 mark may fire, and the image still tracks the VM.
 
-Fixtures: `tests/native_build_arena_scope.oskl` (the plain rewind),
+Fixtures: `tests/native_build_arena_chunk_unmap.oskl` and
+`oskel.build_binary_arena_chunk_unmap_limit` (an empty chunk goes back, pinned
+by a 15 MiB `ulimit -v`), `tests/native_build_arena_scope.oskl` (the plain
+rewind),
 `tests/native_build_arena_reuse.oskl` (growth),
 `oskel.build_binary_arena_reuse_limit` (the same under `ulimit -v`, so a
 per-call chunk costs a failure and not a swap),

@@ -117,10 +117,13 @@ constexpr std::size_t kAotClosureDisplayOffset = 3 * sizeof(std::uint64_t);
 
 /**
  * On-image layout of an array (PHASE 7c.3): a live length, a capacity and the
- * address of the items block (an array of 16-byte `AotValue`s). The arena never
- * frees, so growth allocates a fresh, larger block and copies the items; the
- * old block is abandoned. An `Array` payload points at the header, so a helper
- * reads the length from `[ptr]` and the first item from `[items]`.
+ * address of the items block (an array of 16-byte `AotValue`s). Growth copies
+ * the items into a fresh, larger block, except when the block is the arena's
+ * most recent allocation and the larger one fits the chunk: then
+ * `oskel_block_ensure` extends it where it stands and only the capacity and the
+ * block's size word change (PHASE 14.19), so the old block is not abandoned. An
+ * `Array` payload points at the header, so a helper reads the length from
+ * `[ptr]` and the first item from `[items]`.
  */
 struct AotArray {
   std::uint64_t length;

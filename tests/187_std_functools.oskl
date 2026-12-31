@@ -1,0 +1,57 @@
+// std.functools: decorators, partial application, composition and caching.
+//
+// The module is pure Oskel over closures, maps and the portable primitive
+// surface, so every expected value here must hold on the VM, under
+// `oskel build` and on WebAssembly (see `tests/native_build_functools.oskl`).
+
+import std.functools;
+import std.functools.*;
+import std.functools as ft;
+import { reduce, partial, memoize, lruCache } from std.functools;
+
+assertEq(identity(7), 7);
+assertEq(const_(3)(99), 3);
+assertEq(flip((a: int, b: int) => a - b)(3, 10), 7);
+
+assertEq(reduce((a: any, b: any) => a + b, [1, 2, 3, 4]), 10);
+assertEq(reduce((a: any, b: any) => a + b, [1, 2, 3], 100), 106);
+assertEq(reduce((a: any, b: any) => a * b, [2, 3, 4], 1), 24);
+
+let add3 = partial2((a: int, b: int, c: int) => a + b + c, 1, 2);
+assertEq(add3(3), 6);
+assertEq(partial((a: int, b: int) => a - b, 10)(3), 7);
+assertEq(partial3((a: int, b: int, c: int, d: int) => a + b + c + d, 1, 2, 3)(4), 10);
+
+let inc = (x: int) => x + 1;
+let dbl = (x: int) => x * 2;
+assertEq(compose(dbl, inc)(3), 8);
+assertEq(pipe(inc, dbl)(3), 8);
+assertEq(composeAll([dbl, inc, dbl])(2), 10);
+assertEq(pipeAll([inc, dbl, inc])(2), 7);
+assertEq(composeAll([])(5), 5);
+assertEq(pipeAll([])(5), 5);
+
+var calls = 0;
+let counted = (x: int) => { calls += 1; return x * 2; };
+let memo = memoize(counted);
+assertEq(memo(3), 6);
+assertEq(memo(3), 6);
+assertEq(calls, 1);
+assertEq(memo(4), 8);
+assertEq(calls, 2);
+
+var lruCalls = 0;
+let lru = lruCache((x: int) => { lruCalls += 1; return x * 10; }, 2);
+assertEq(lru(1), 10);
+assertEq(lru(2), 20);
+assertEq(lru(1), 10);
+assertEq(lruCalls, 2);
+assertEq(lru(3), 30);
+assertEq(lru(2), 20);
+assertEq(lruCalls, 4);
+let unbounded = lruCache((x: int) => x + 1, 0);
+assertEq(unbounded(1), 2);
+assertEq(unbounded(2), 3);
+
+assertEq(ft.identity("x"), "x");
+assertEq(std.functools.reduce((a: any, b: any) => a + b, [1, 2]), 3);

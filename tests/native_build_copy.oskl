@@ -1,0 +1,34 @@
+// std.copy on the VM, a native binary and WebAssembly: deterministic output,
+// so all three engines must print the same lines.
+
+import std.copy.*;
+import { copy, deepcopy } from std.copy;
+
+let inner = [1, 2];
+let orig = {"a": inner, "b": {"c": 3}};
+let shallow = copy(orig);
+print(shallow["a"] == orig["a"]);
+shallow["a"].push(3);
+print(inner);
+
+let deep = deepcopy(orig);
+print(deep["a"] == orig["a"]);
+deep["a"].push(9);
+print(orig["a"]);
+print(deep["a"]);
+print(deep["b"] == orig["b"]);
+deep["b"]["c"] = 7;
+print(orig["b"]["c"]);
+print(deep["b"]["c"]);
+
+print(copy(42));
+print(deepcopy("text"));
+print(deepcopy(nil));
+print(copy([1, 2]));
+print(deepcopy([1, [2, [3]]]));
+
+var cyclic: array = [1];
+cyclic.push(cyclic);
+let cloned = deepcopy(cyclic);
+print(cloned[0]);
+print(cloned[1][0]);
