@@ -2044,29 +2044,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     integers, with the `memory` row (5-11% of a 33.2 MiB peak) as the number
     the change has to beat. The reasoning is in `docs/architecture.md` §3.2.
 
-11. **[P2]** A specialized `int` array: a block of 4- or 8-byte elements plus a
-    kind word in the header, instead of 16-byte `AotValue` slots. It is the one
-    memory item the 16-byte value model leaves on the table, and the numbers
-    say where: after PHASE 14.19 and item 12 the `arrays` row peaks at 6.2 MiB
-    against C's 3.0, and 4.19 MiB of that is the 262 144-slot block (capacity ×
-    16). An `int64` block takes it to 2.1 MiB and an `int32` one to 1.05, which
-    is C's number, and it is the only lever that reaches it now that the chunk
-    waste is gone. 8-bit elements are rejected: promotion has to be monotone (a
-    representation that flips back and forth on a counter crossing 127 costs
-    more than it saves), so an array that ever held a large value would stay
-    generic and pay the branch for nothing. What it costs is a second
-    representation on every array path — `indexGet`/`indexSet`, `push`, `pop`,
-    `shift`, `unshift`, `insert`, `removeAt`, `slice`, `concat`, `join`,
-    `sort`/`sorted`, `contains`, `indexOf`, `repr`, `==`, iteration and
-    `packRest` — in the x86-64 runtime, the arm64 lowering and `wasm.cpp`, plus
-    a de-generalizing write at every store; the VM may keep its generic
-    `vector<Value>`, because peak RSS is not a parity contract. The kind word
-    needs a home: the header is three words and a fourth changes
-    `kAotArrayHeaderSize`, the literal layout and `.oskc`'s view of it, so
-    stealing the top bit of `capacity` is the cheaper door. What unblocks it is
-    a fixture that asserts both representations and the promotion on write,
-    `tests/native_build_array_growth.oskl` extended rather than replaced.
-
 13. **[P3]** Reclaiming an arena chunk on Windows. The sweep hands an empty
     chunk back through the `arenaFree` handle on Linux (both modes); the two
     Windows preludes bind a stub that answers 0, because `VirtualFree` is not

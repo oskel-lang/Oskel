@@ -1,0 +1,118 @@
+// PHASE 14.20: an array whose items are all `int`s stores them as bare 64-bit
+// payloads, so its block is `capacity * 8` bytes instead of `capacity * 16`.
+// The kind lives in the top bit of the header's `capacity`; a store of an `int`
+// into an empty or already-specialized array makes it (or keeps it) `int`, and
+// a store of anything else converts the block back to 16-byte slots. This
+// fixture walks both representations and every path that has to tell them
+// apart: `push`, `pop`, the index get/set, the `for-in` step, and the whole
+// method surface, which widens the receiver first.
+//
+// The output is the VM's, byte for byte -- the AOT backend runs the same file
+// through `tests/build_binary.cmake`, so a helper that reads a bare payload as
+// a tagged value prints a different line here.
+
+fn describe(xs: any): string {
+  return "${xs} len=${len(xs)}";
+}
+
+fn main(): void {
+  // --- promotion on push, then the paths that read a bare payload ---
+  var xs = [];
+  var i = 0;
+  while (i < 5) {
+    xs.push(i * 10);
+    i = i + 1;
+  }
+  print("push ${describe(xs)}");
+  print("index ${xs[0]} ${xs[4]}");
+  xs[2] = 77;
+  print("set ${describe(xs)}");
+  var total = 0;
+  for x in xs {
+    total = total + x;
+  }
+  print("for-in total ${total}");
+  print("pop ${xs.pop()} ${describe(xs)}");
+
+  // --- promotion on the index store into an empty array ---
+  var ys = [];
+  ys[0] = 5;
+  ys[1] = 6;
+  print("store ${describe(ys)}");
+
+  // --- the method surface over a specialized array ---
+  var zs = [];
+  var j = 0;
+  while (j < 4) {
+    zs.push(j);
+    j = j + 1;
+  }
+  print("join ${zs.join(",")}");
+  print("str ${zs}");
+  print("eq ${zs == [0, 1, 2, 3]} ${zs == [0, 1, 2]}");
+  print("slice ${zs.slice(1, 3)}");
+  print("builtin slice ${zs[1:3]}");
+  print("contains ${zs.contains(2)} ${zs.contains(9)}");
+  print("indexOf ${zs.indexOf(3)}");
+  print("sum ${zs.sum()}");
+  print("reversed ${zs.reversed()}");
+  print("concat ${zs.concat([4, 5])}");
+  print("concat generic ${zs.concat(["a"])}");
+  print("sorted ${[3, 1, 2].sorted()}");
+  print("sort ${[3, 1, 2].sort()}");
+  print("map ${zs.map((x) => x * 2)}");
+  print("filter ${zs.filter((x) => x % 2 == 0)}");
+  print("each");
+  zs.each((x) => print("  ${x}"));
+  print("find ${zs.find((x) => x > 1)}");
+  print("any ${zs.any((x) => x > 2)} ${zs.any((x) => x > 9)}");
+  print("all ${zs.all((x) => x < 4)} ${zs.all((x) => x < 3)}");
+  print("reduce ${zs.reduce((acc, x) => acc + x, 0)}");
+  print("clone ${zs.clone()}");
+  print("membership ${2 in zs} ${9 in zs}");
+  print("shift ${zs.shift()} ${describe(zs)}");
+  zs.unshift(7);
+  print("unshift ${describe(zs)}");
+  zs.insert(1, 8);
+  print("insert ${describe(zs)}");
+  print("removeAt ${zs.removeAt(1)} ${describe(zs)}");
+  var rev = [1, 2, 3];
+  print("reverse ${rev.reverse()} ${describe(rev)}");
+
+  // --- widening: a non-int item converts the block back to 16-byte slots ---
+  var mixed = [1, 2, 3];
+  mixed.push("s");
+  print("widened by push ${describe(mixed)}");
+  print("widened join ${mixed.join(",")}");
+  var mixed2 = [1, 2, 3];
+  mixed2[1] = 2.5;
+  print("widened by store ${describe(mixed2)}");
+  var mixed3 = [1, 2, 3];
+  print("widened by concat ${describe(mixed3.concat(["z"]))}");
+
+  // --- a specialized array keeps working after clear() ---
+  var cleared = [1, 2, 3];
+  cleared.clear();
+  print("cleared ${describe(cleared)}");
+  cleared.push(4);
+  print("cleared push ${describe(cleared)}");
+
+  // --- growth: 1000 items cross several block sizes ---
+  var grown = [];
+  var k = 0;
+  while (k < 1000) {
+    grown.push(k);
+    k = k + 1;
+  }
+  print("grown ${len(grown)} ${grown[0]} ${grown[999]} ${grown.sum()}");
+  print("grown slice ${grown.slice(0, 3)} ${grown.slice(997, 1000)}");
+
+  // --- nesting: an int array inside a generic one ---
+  var outer = [[1, 2], [3, 4]];
+  print("nested ${outer}");
+  print("nested join ${outer[0].join("-")}");
+
+  // --- an int array of one item, and the empty shapes ---
+  print("single ${[9].sum()} ${[].sum()}");
+  print("empty ${describe([])} ${[].join(",")}");
+}

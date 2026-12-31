@@ -88,6 +88,10 @@ constexpr std::int64_t kTableMethodsOffset = static_cast<std::int64_t>(kAotMapMe
 // Below this many entries a linear scan beats the index's allocation.
 constexpr std::int64_t kMapHashThreshold = 8;
 constexpr std::int64_t kArrayItemSize = static_cast<std::int64_t>(kAotValueSize);
+// A specialized `int` array's slot (PHASE 14.20): the payload alone, no tag.
+constexpr std::int64_t kArrayIntItemSize = static_cast<std::int64_t>(kAotArrayIntItemSize);
+// The kind bit itself, as a 64-bit immediate (it does not fit an imm32).
+constexpr std::int64_t kArrayIntFlag = static_cast<std::int64_t>(kAotArrayIntFlag);
 constexpr std::int64_t kMapEntrySize = static_cast<std::int64_t>(kAotMapEntrySize);
 constexpr std::int64_t kMapEntryKeyOffset = static_cast<std::int64_t>(kAotMapEntryKeyOffset);
 constexpr std::int64_t kMapEntryValueOffset = static_cast<std::int64_t>(kAotMapEntryValueOffset);
@@ -255,6 +259,10 @@ struct CollectionEnv {
   CodeGen::Label mapIndexFill;    // void oskel_map_index_fill(AotMap* m)
   CodeGen::Label mapIndexInsert;  // void oskel_map_index_insert(AotMap* m, long i)
   CodeGen::Label blockEnsure;  // long oskel_block_ensure(void* h, long n, long itemSize)
+  // void oskel_array_degeneralize(AotArray* a): turn a specialized `int` array
+  // back into 16-byte slots, so every helper that predates the kind can read it
+  // (PHASE 14.20). A generic array is left untouched.
+  CodeGen::Label arrayDegeneralize;
   CodeGen::Label utf8Len;      // long oskel_utf8_len(AotString* s)
   CodeGen::Label utf8CharAt;   // (AotString*, long) -> char* in rax, length in rdx
   CodeGen::Label compare;      // AotValue oskel_compare(AotValue, AotValue, long)
@@ -1795,7 +1803,7 @@ void emitNot(CodeGen& cg, CodeGen::Label label) {
 // of the matching comparison. `mapFind` is needed by the map branch of the
 // structural equality.
 void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
-                 CodeGen::Label mapFind) {
+                 CodeGen::Label mapFind, CodeGen::Label arrayDegeneralize) {
   CodeGen::Label eqBranch = cg.newLabel();
   CodeGen::Label neBranch = cg.newLabel();
   CodeGen::Label order = cg.newLabel();
@@ -2109,6 +2117,12 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   cg.movToMem(Rbp, -64, R11);
   cg.movToMem(Rbp, -24, Rsi);    // array A header
   cg.movToMem(Rbp, -32, Rcx);    // array B header
+  // A specialized `int` array is widened before the walk (PHASE 14.20): the
+  // comparison reads 16-byte slots and the two sides may differ in kind.
+  cg.movReg(Rdi, Rsi);
+  cg.callLabel(arrayDegeneralize);
+  cg.movReg(Rdi, Rcx);
+  cg.callLabel(arrayDegeneralize);
   cg.movImmToMem(Rbp, -40, 0);   // index
   cg.bind(eqArrayLoop);
   cg.movFromMem(R9, Rbp, -40);
@@ -3635,7 +3649,7 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
 // the exact item count.
 void emitArrayConcat(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                      CodeGen::Label blockEnsure, CodeGen::Label fail,
-                     const DataBlob& msgOom) {
+                     const DataBlob& msgOom, CodeGen::Label arrayDegeneralize) {
   CodeGen::Label copyALoop = cg.newLabel();
   CodeGen::Label copyADone = cg.newLabel();
   CodeGen::Label copyBLoop = cg.newLabel();
@@ -3649,6 +3663,12 @@ void emitArrayConcat(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.subRegImm32(Rsp, 16);
   cg.movToMem(Rbp, -24, Rcx);  // b's AotArray
   cg.movToMem(Rbp, -32, Rsi);  // a's AotArray
+  // The copy below reads 16-byte slots, so a specialized operand is widened
+  // first (PHASE 14.20).
+  cg.movReg(Rdi, Rsi);
+  cg.callLabel(arrayDegeneralize);
+  cg.movReg(Rdi, Rcx);
+  cg.callLabel(arrayDegeneralize);
 
   // The new header, zeroed (length/capacity/items all 0).
   cg.movImm(Rdi, static_cast<std::int64_t>(kAotArrayHeaderSize));
@@ -3792,6 +3812,10 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   CodeGen::Label loop = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
+  CodeGen::Label pushInt = cg.newLabel();
+  CodeGen::Label pushGeneric = cg.newLabel();
+  CodeGen::Label pushMaybePromote = cg.newLabel();
+  CodeGen::Label pushBump = cg.newLabel();
 
   cg.bind(label);
   prologue(cg);
@@ -3808,6 +3832,62 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.movFromMem(R8, Rbp, -32);          // index
   cg.cmpReg(R8, R12);
   cg.jcc(Jcc::Ge, done);
+  // The item, once, so both append paths can read it after the growth call.
+  cg.movFromMem(Rcx, Rbp, -32);         // index
+  cg.shlImm8(Rcx, 4);
+  cg.movReg(Rdx, Rbx);
+  cg.subReg(Rdx, Rcx);                  // &args[index]
+  cg.movFromMem(Rcx, Rdx, 0);
+  cg.movToMem(Rbp, -40, Rcx);           // item tag
+  cg.movFromMem(Rcx, Rdx, 8);
+  cg.movToMem(Rbp, -48, Rcx);           // item payload
+  // The kind decides the slot width (PHASE 14.20). A specialized array takes an
+  // `int` as a bare payload and widens for anything else; an empty generic array
+  // specializes on its first `int`; a generic array that already holds an item
+  // stays generic, so a block never flips back and forth.
+  cg.movFromMem(R9, Rbp, -24);          // array
+  cg.movFromMem(R11, R9, kTableCapacityOffset);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Ns, pushMaybePromote);
+  cg.movFromMem(Rcx, Rbp, -40);
+  cg.cmpImm32(Rcx, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Eq, pushInt);
+  cg.movReg(Rdi, R9);
+  cg.callLabel(env.arrayDegeneralize);
+  cg.jmp(pushGeneric);
+  cg.bind(pushMaybePromote);
+  cg.movFromMem(R10, R9, kTableLengthOffset);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Ne, pushGeneric);
+  cg.movFromMem(Rcx, Rbp, -40);
+  cg.cmpImm32(Rcx, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, pushGeneric);
+  // Promote: the block's bytes hold twice the 8-byte slots, so the capacity
+  // doubles and the block stays where it is.
+  cg.movFromMem(R11, R9, kTableCapacityOffset);
+  cg.addReg(R11, R11);
+  cg.movImm(Rax, kArrayIntFlag);
+  cg.orReg(R11, Rax);
+  cg.movToMem(R9, kTableCapacityOffset, R11);
+  cg.bind(pushInt);
+  cg.movFromMem(R9, Rbp, -24);          // array
+  cg.movFromMem(R10, R9, kTableLengthOffset);
+  cg.movReg(Rdi, R9);
+  cg.movReg(Rsi, R10);
+  cg.addImm32(Rsi, 1);
+  cg.movImm(Rdx, kArrayIntItemSize);
+  cg.callLabel(env.blockEnsure);        // rax = items block
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movFromMem(R9, Rbp, -24);          // array
+  cg.movFromMem(R10, R9, kTableLengthOffset);
+  cg.movReg(R11, R10);
+  cg.shlImm8(R11, 3);                   // len * 8
+  cg.addReg(R11, Rax);                  // &block[len]
+  cg.movFromMem(Rcx, Rbp, -48);         // item payload
+  cg.movToMem(R11, 0, Rcx);
+  cg.jmp(pushBump);
+  cg.bind(pushGeneric);
   cg.movFromMem(R9, Rbp, -24);          // array
   cg.movFromMem(R10, R9, kTableLengthOffset);
   cg.movReg(Rdi, R9);
@@ -3822,14 +3902,12 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.movReg(R11, R10);
   cg.shlImm8(R11, 4);                   // len * 16
   cg.addReg(R11, Rax);                  // &block[len]
-  cg.movFromMem(Rcx, Rbp, -32);         // index
-  cg.shlImm8(Rcx, 4);
-  cg.movReg(Rdx, Rbx);
-  cg.subReg(Rdx, Rcx);                  // &args[index]
-  cg.movFromMem(Rcx, Rdx, 0);
+  cg.movFromMem(Rcx, Rbp, -40);
   cg.movToMem(R11, 0, Rcx);
-  cg.movFromMem(Rcx, Rdx, 8);
+  cg.movFromMem(Rcx, Rbp, -48);
   cg.movToMem(R11, 8, Rcx);
+  cg.bind(pushBump);
+  cg.movFromMem(R9, Rbp, -24);          // array
   cg.movFromMem(R10, R9, kTableLengthOffset);
   cg.addImm32(R10, 1);
   cg.movToMem(R9, kTableLengthOffset, R10);
@@ -3855,6 +3933,8 @@ void emitArrayPushMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
 void emitArrayPopMethod(CodeGen& cg, CodeGen::Label label, [[maybe_unused]] const CollectionEnv& env,
                         const DataBlob& msgArgc) {
   CodeGen::Label empty = cg.newLabel();
+  CodeGen::Label intSlot = cg.newLabel();
+  CodeGen::Label popReturn = cg.newLabel();
   CodeGen::Label badArgc = cg.newLabel();
 
   cg.bind(label);
@@ -3870,12 +3950,25 @@ void emitArrayPopMethod(CodeGen& cg, CodeGen::Label label, [[maybe_unused]] cons
   cg.jcc(Jcc::Eq, empty);
   cg.subRegImm32(Rbx, 1);
   cg.movToMem(R12, kTableLengthOffset, Rbx);
+  // A specialized `int` array keeps the payload alone (PHASE 14.20).
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.testReg(R11);
+  cg.jcc(Jcc::S, intSlot);
   cg.movReg(Rax, Rbx);
   cg.shlImm8(Rax, 4);                   // (len - 1) * 16
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R10, Rax);
   cg.movFromMem(Rax, R10, 0);
   cg.movFromMem(Rdx, R10, 8);
+  cg.jmp(popReturn);
+  cg.bind(intSlot);
+  cg.movReg(Rax, Rbx);
+  cg.shlImm8(Rax, 3);                   // (len - 1) * 8
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.addReg(R10, Rax);
+  cg.movFromMem(Rdx, R10, 0);
+  cg.movImm(Rax, kTagInt);
+  cg.bind(popReturn);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -3895,6 +3988,25 @@ void emitArrayPopMethod(CodeGen& cg, CodeGen::Label label, [[maybe_unused]] cons
 void emitLoadArrayReceiver(CodeGen& cg, X64Reg dst, X64Reg selfReg) {
   cg.movFromMem(Rax, selfReg, static_cast<std::int64_t>(kAotClosureHeaderSize));
   cg.movFromMem(dst, Rax, 8);
+}
+
+// Loads the bound array method's receiver and converts it to the generic
+// 16-byte form when it is a specialized `int` array (PHASE 14.20), so the body
+// that follows -- every array method except `push`, `pop` and the `for-in` step
+// -- can read the block without knowing the kind. The converter preserves every
+// register but rax, so a body's argument window and count survive the call.
+void emitLoadGenericArrayReceiver(CodeGen& cg, X64Reg dst, X64Reg selfReg,
+                                  const CollectionEnv& env) {
+  emitLoadArrayReceiver(cg, dst, selfReg);
+  // The converter takes its receiver in rdi, which the caller still needs for
+  // its argument window, so the window is parked across the call -- twice, so
+  // rsp stays 16-byte aligned at the call.
+  cg.push(Rdi);
+  cg.push(Rdi);
+  cg.movReg(Rdi, dst);
+  cg.callLabel(env.arrayDegeneralize);
+  cg.pop(Rdi);
+  cg.pop(Rdi);
 }
 
 // The map twin of `emitLoadArrayReceiver` (PHASE 7c.3g): the bound method's
@@ -3923,7 +4035,7 @@ void emitArrayShiftMethod(CodeGen& cg, CodeGen::Label label, [[maybe_unused]] co
   cg.subRegImm32(Rsp, 16);
   cg.testReg(Rsi);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);
   cg.testReg(R12);
   cg.jcc(Jcc::Eq, empty);
@@ -3984,7 +4096,7 @@ void emitArrayUnshiftMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   cg.subRegImm32(Rsp, 16);
   cg.movToMem(Rbp, -24, Rdi);                   // args
   cg.movToMem(Rbp, -32, Rsi);                   // argc
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);
   // `unshift()` with no arguments inserts nothing; asking `oskel_block_ensure`
   // for the length it already has hands back an empty block as a null one, so
@@ -4078,7 +4190,7 @@ void emitArrayInsertMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.movToMem(Rbp, -24, Rdi);                   // args
   cg.cmpImm32(Rsi, 2);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);
   cg.movFromMem(Rdi, Rbp, -24);                 // args
   cg.movFromMem(Rax, Rdi, 0);                   // index tag
@@ -4169,7 +4281,7 @@ void emitArrayRemoveAtMethod(CodeGen& cg, CodeGen::Label label,
   cg.movToMem(Rbp, -24, Rdi);                   // args
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);
   cg.movFromMem(Rdi, Rbp, -24);                 // args
   cg.movFromMem(Rax, Rdi, 0);                   // index tag
@@ -4245,7 +4357,7 @@ void emitArrayContainsMethod(CodeGen& cg, CodeGen::Label label, const Collection
   cg.subRegImm32(Rsp, 16);
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R13, Rdi, 0);                   // needle tag
   cg.movFromMem(R14, Rdi, 8);                   // needle payload
   cg.movFromMem(Rax, Rbx, kTableLengthOffset);
@@ -4307,7 +4419,7 @@ void emitArrayIndexOfMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   cg.subRegImm32(Rsp, 16);
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R13, Rdi, 0);                   // needle tag
   cg.movFromMem(R14, Rdi, 8);                   // needle payload
   cg.movFromMem(Rax, Rbx, kTableLengthOffset);
@@ -4570,7 +4682,7 @@ void emitArrayCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv
   cg.subRegImm32(Rsp, 48);
   cg.testReg(Rsi);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);
   cg.movToMem(Rbp, -40, R12);           // count
   emitArrayAlloc(cg, env, -40, -48, -56, oom);
@@ -4624,7 +4736,7 @@ void emitArrayReversedMethod(CodeGen& cg, CodeGen::Label label, const Collection
   cg.subRegImm32(Rsp, 48);
   cg.testReg(Rsi);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);
   cg.movToMem(Rbp, -40, R12);           // count
   emitArrayAlloc(cg, env, -40, -48, -56, oom);
@@ -4667,7 +4779,8 @@ void emitArrayReversedMethod(CodeGen& cg, CodeGen::Label label, const Collection
 // and each pair is swapped, so the array is reversed in place and returned --
 // the hosted `bindArray` `reverse`. Nothing is allocated, so it cannot fail on
 // memory.
-void emitArrayReverseMethod(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc) {
+void emitArrayReverseMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                            const DataBlob& msgArgc) {
   CodeGen::Label loop = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
   CodeGen::Label badArgc = cg.newLabel();
@@ -4678,7 +4791,7 @@ void emitArrayReverseMethod(CodeGen& cg, CodeGen::Label label, const DataBlob& m
   cg.push(R12);
   cg.testReg(Rsi);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R10, Rbx, kTableBlockOffset);  // items
   cg.xorReg(R8, R8);                           // low index
   cg.movFromMem(R9, Rbx, kTableLengthOffset);
@@ -4807,7 +4920,7 @@ void emitArrayCallbackMethod(CodeGen& cg, CodeGen::Label label, const Collection
 
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movToMem(Rbp, kReceiverSlot, Rbx);             // receiver
   cg.movFromMem(Rax, Rdi, 0);                       // callback tag
   cg.movToMem(Rbp, kCallbackTagSlot, Rax);
@@ -5014,7 +5127,7 @@ void emitArrayReduceMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.jcc(Jcc::B, badArgc);              // argc < 1
   cg.cmpImm32(Rsi, 2);
   cg.jcc(Jcc::A, badArgc);              // argc > 2
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movToMem(Rbp, kReceiver, Rbx);
   cg.movFromMem(Rax, Rbx, kTableLengthOffset);
   cg.movToMem(Rbp, kLength, Rax);
@@ -5141,7 +5254,7 @@ void emitArraySumMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
 
   cg.testReg(Rsi);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movToMem(Rbp, kReceiver, Rbx);
   cg.movFromMem(Rax, Rbx, kTableLengthOffset);
   cg.movToMem(Rbp, kLength, Rax);
@@ -5276,7 +5389,7 @@ void emitArrayJoinMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
 
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::A, badArgc);              // argc > 1
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movToMem(Rbp, kReceiver, Rbx);
   cg.movFromMem(Rax, Rbx, kTableLengthOffset);
   cg.movToMem(Rbp, kLength, Rax);
@@ -5445,7 +5558,7 @@ void emitArraySortBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::A, badArgc);              // argc > 1
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movToMem(Rbp, kReceiver, Rbx);
 
   // The comparator is optional; absent means the default `lessThan` order, which
@@ -8391,11 +8504,15 @@ void emitArrayConcatMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.subRegImm32(Rsp, 48);
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
-  emitLoadArrayReceiver(cg, Rbx, Rdx);   // receiver array (A)
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(Rax, Rdi, 0);            // args[0] tag
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagArray));
   cg.jcc(Jcc::Ne, badType);
   cg.movFromMem(R12, Rdi, 8);            // other array (B)
+  // The copy below reads 16-byte slots, so a specialized argument is widened
+  // too (PHASE 14.20).
+  cg.movReg(Rdi, R12);
+  cg.callLabel(env.arrayDegeneralize);
   cg.movFromMem(R8, Rbx, kTableLengthOffset);
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.addReg(R8, R9);                     // lenA + lenB
@@ -8486,7 +8603,7 @@ void emitArraySliceMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv
   cg.subRegImm32(Rsp, 48);
   cg.cmpImm32(Rsi, 2);
   cg.jcc(Jcc::A, badArity);             // argc > 2
-  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  emitLoadGenericArrayReceiver(cg, Rbx, Rdx, env);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);  // length
   // start: args[0] when present, else 0.
   cg.testReg(Rsi);
@@ -10644,11 +10761,20 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 16);
+  cg.subRegImm32(Rsp, 32);
   cg.movReg(Rbx, Rdi);  // header
   cg.movReg(R12, Rsi);  // needed
   cg.movToMem(Rbp, -24, Rdx);  // itemSize
+  // A specialized `int` array keeps its kind in the top bit of the capacity
+  // (PHASE 14.20), so every count below is the capacity without it and the bit
+  // goes back on whatever capacity this helper stores.
   cg.movFromMem(R8, Rbx, kTableCapacityOffset);
+  cg.movReg(R11, R8);
+  cg.shrImm8(R11, 63);
+  cg.shlImm8(R11, 63);
+  cg.movToMem(Rbp, -40, R11);  // the kind bit, kept for the two store-backs
+  cg.shlImm8(R8, 1);
+  cg.shrImm8(R8, 1);
   cg.cmpReg(R8, R12);
   cg.jcc(Jcc::Ae, haveCapacity);
   // newCap = cap == 0 ? 8 : cap * 2; while (newCap < needed) newCap *= 2.
@@ -10682,6 +10808,8 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   cg.jcc(Jcc::Eq, copyPath);     // no block yet: capacity is zero
   cg.movFromMem(Rcx, Rbp, -24);  // itemSize
   cg.movFromMem(Rax, Rbx, kTableCapacityOffset);
+  cg.shlImm8(Rax, 1);
+  cg.shrImm8(Rax, 1);    // the capacity without the kind bit
   cg.imulReg(Rax, Rcx);  // oldBytes, a multiple of 8 for both uses
   cg.movReg(R10, R9);
   cg.addReg(R10, Rax);
@@ -10700,6 +10828,8 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   cg.movToMem(R9, -8, Rax);
   cg.movReg(kAotArenaCursor, R10);
   cg.movFromMem(R11, Rbp, -32);
+  cg.movFromMem(Rax, Rbp, -40);
+  cg.orReg(R11, Rax);  // the kind bit travels with the capacity
   cg.movToMem(Rbx, kTableCapacityOffset, R11);
   cg.movReg(Rax, R9);
   cg.jmp(done);
@@ -10724,6 +10854,8 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   cg.bind(noCopy);
   cg.movToMem(Rbx, kTableBlockOffset, R10);
   cg.movFromMem(Rax, Rbp, -32);
+  cg.movFromMem(R11, Rbp, -40);
+  cg.orReg(Rax, R11);  // the kind bit travels with the capacity
   cg.movToMem(Rbx, kTableCapacityOffset, Rax);
   cg.movReg(Rax, R10);
   cg.jmp(done);
@@ -10733,10 +10865,86 @@ void emitBlockEnsure(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env
   cg.bind(oom);
   cg.xorReg(Rax, Rax);
   cg.bind(done);
-  cg.addImm32(Rsp, 16);
+  cg.addImm32(Rsp, 32);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
+}
+
+// `void oskel_array_degeneralize(AotArray* a)`: turn a specialized `int` array
+// (PHASE 14.20) back into 16-byte slots, so every helper written before the
+// kind existed can read it. The block is reallocated at `capacity * 16` -- the
+// capacity is kept rather than doubled, because the new slots are twice as
+// wide -- and the live items are widened one at a time. A generic array is left
+// alone, so a caller may invoke this unconditionally; that is what lets a
+// helper that does not know the kind start with one call and stay generic.
+void emitArrayDegeneralize(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  CodeGen::Label generic = cg.newLabel();
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label loopDone = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  // Only rax comes back changed: every helper calls this one in the middle of
+  // its own body, and `rsi`/`rdi` carry a method's argument window and count.
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.push(Rdi);
+  cg.push(Rcx);
+  cg.push(Rdx);
+  cg.push(Rsi);
+  cg.push(R8);
+  cg.push(R9);
+  cg.push(R10);
+  cg.push(R11);
+  cg.movReg(Rbx, Rdi);  // header
+  cg.movFromMem(R8, Rbx, kTableCapacityOffset);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Ns, generic);  // already generic
+  cg.movReg(R12, R8);
+  cg.shlImm8(R12, 1);
+  cg.shrImm8(R12, 1);  // capacity without the kind bit
+  cg.movReg(Rdi, R12);
+  cg.shlImm8(Rdi, 4);  // capacity * 16
+  cg.callLabel(env.alloc);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(R9, Rax);                          // new block
+  cg.movFromMem(R10, Rbx, kTableBlockOffset);  // old block, 8-byte slots
+  cg.movFromMem(R8, Rbx, kTableLengthOffset);
+  cg.xorReg(Rcx, Rcx);
+  cg.bind(loop);
+  cg.cmpReg(Rcx, R8);
+  cg.jcc(Jcc::Ae, loopDone);
+  cg.movReg(Rdx, Rcx);
+  cg.shlImm8(Rdx, 3);
+  cg.addReg(Rdx, R10);
+  cg.movFromMem(R11, Rdx, 0);  // the payload
+  cg.movReg(Rsi, Rcx);
+  cg.shlImm8(Rsi, 4);
+  cg.addReg(Rsi, R9);
+  cg.movImmToMem(Rsi, 0, static_cast<std::int64_t>(kTagInt));
+  cg.movToMem(Rsi, 8, R11);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop);
+  cg.bind(loopDone);
+  cg.movToMem(Rbx, kTableBlockOffset, R9);
+  cg.movToMem(Rbx, kTableCapacityOffset, R12);
+  cg.bind(generic);
+  cg.pop(R11);
+  cg.pop(R10);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rsi);
+  cg.pop(Rdx);
+  cg.pop(Rcx);
+  cg.pop(Rdi);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+  cg.bind(oom);
+  emitFailCall(cg, env.fail, *env.msgOom);
 }
 
 // `long oskel_utf8_len(AotString* s)`: the number of UTF-8 code points, i.e. the
@@ -11149,6 +11357,7 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label str = cg.newLabel();
   CodeGen::Label map = cg.newLabel();
   CodeGen::Label arrNonNeg = cg.newLabel();
+  CodeGen::Label arrInt = cg.newLabel();
   CodeGen::Label mapMiss = cg.newLabel();
   CodeGen::Label strNonNeg = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -11192,11 +11401,23 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jcc(Jcc::Lt, failArrRange);
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ge, failArrRange);
+  // A specialized `int` array (PHASE 14.20) stores the payload alone: the tag
+  // is implied by the kind bit in the capacity, and the slot is half as wide.
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.testReg(R11);
+  cg.jcc(Jcc::S, arrInt);
   cg.shlImm8(R8, 4);                // i * 16
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R10, R8);
   cg.movFromMem(Rax, R10, 0);
   cg.movFromMem(Rdx, R10, 8);
+  cg.jmp(done);
+  cg.bind(arrInt);
+  cg.shlImm8(R8, 3);                // i * 8
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.addReg(R10, R8);
+  cg.movFromMem(Rdx, R10, 0);
+  cg.movImm(Rax, kTagInt);
   cg.jmp(done);
 
   // --- string[index] ---
@@ -11306,7 +11527,12 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
 void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label arr = cg.newLabel();
   CodeGen::Label arrAppend = cg.newLabel();
+  CodeGen::Label arrAppendInt = cg.newLabel();
+  CodeGen::Label arrAppendGeneric = cg.newLabel();
+  CodeGen::Label arrAppendGrow = cg.newLabel();
   CodeGen::Label arrStore = cg.newLabel();
+  CodeGen::Label arrStoreInt = cg.newLabel();
+  CodeGen::Label arrStoreWiden = cg.newLabel();
   CodeGen::Label arrNonNeg = cg.newLabel();
   CodeGen::Label arrRange = cg.newLabel();
   CodeGen::Label map = cg.newLabel();
@@ -11355,9 +11581,56 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jcc(Jcc::Lt, arrRange);
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ge, arrRange);
+  cg.movToMem(Rbp, -56, R8);  // the normalized index, for the widening store
   cg.jmp(arrStore);
   cg.bind(arrAppend);
+  // Append at index == length. The kind decides the slot width: an array that
+  // is empty or already specialized takes an `int` as a bare payload (PHASE
+  // 14.20), and everything else grows the 16-byte form.
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.testReg(R11);
+  cg.jcc(Jcc::S, arrAppendInt);
+  cg.movFromMem(R9, R12, kTableLengthOffset);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Ne, arrAppendGeneric);
+  cg.movFromMem(R10, Rbp, -40);  // the value's tag
+  cg.cmpImm32(R10, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, arrAppendGeneric);
+  // Promote: the block's bytes hold twice the 8-byte slots, so the capacity
+  // doubles and the block stays where it is.
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.addReg(R11, R11);
+  cg.movImm(Rax, kArrayIntFlag);
+  cg.orReg(R11, Rax);
+  cg.movToMem(R12, kTableCapacityOffset, R11);
+  cg.bind(arrAppendInt);
+  cg.movFromMem(R9, R12, kTableLengthOffset);
+  cg.movReg(Rdi, R12);
+  cg.movReg(Rsi, R9);
+  cg.addImm32(Rsi, 1);
+  cg.movImm(Rdx, kArrayIntItemSize);
+  cg.callLabel(env.blockEnsure);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R10, Rbp, -48);  // the payload
+  cg.movReg(R11, R8);
+  cg.shlImm8(R11, 3);
+  cg.addReg(R11, Rax);
+  cg.movToMem(R11, 0, R10);
+  cg.addImm32(R8, 1);
+  cg.movToMem(R12, kTableLengthOffset, R8);
+  cg.jmp(done);
+  cg.bind(arrAppendGeneric);
+  // A specialized array takes no non-int: convert it back before growing.
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Ns, arrAppendGrow);
+  cg.movReg(Rdi, R12);
+  cg.callLabel(env.arrayDegeneralize);
+  cg.bind(arrAppendGrow);
   // Grow to len + 1, then store at index len and bump the length.
+  cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.movReg(Rdi, R12);
   cg.movReg(Rsi, R9);
   cg.addImm32(Rsi, 1);
@@ -11377,6 +11650,34 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movToMem(R12, kTableLengthOffset, R8);
   cg.jmp(done);
   cg.bind(arrStore);
+  // An in-range store leaves a generic array generic -- promotion has to be
+  // monotone, or a block flips back and forth on the type of the next store --
+  // and widens a specialized one when the value is not an `int`.
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.testReg(R11);
+  cg.jcc(Jcc::S, arrStoreInt);
+  cg.shlImm8(R8, 4);
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.addReg(R10, R8);
+  cg.movFromMem(R9, Rbp, -40);
+  cg.movFromMem(R11, Rbp, -48);
+  cg.movToMem(R10, 0, R9);
+  cg.movToMem(R10, 8, R11);
+  cg.jmp(done);
+  cg.bind(arrStoreInt);
+  cg.movFromMem(R9, Rbp, -40);
+  cg.cmpImm32(R9, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, arrStoreWiden);
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.shlImm8(R8, 3);
+  cg.addReg(R10, R8);
+  cg.movFromMem(R11, Rbp, -48);
+  cg.movToMem(R10, 0, R11);
+  cg.jmp(done);
+  cg.bind(arrStoreWiden);
+  cg.movReg(Rdi, R12);
+  cg.callLabel(env.arrayDegeneralize);
+  cg.movFromMem(R8, Rbp, -56);  // the normalized index, back from the call
   cg.shlImm8(R8, 4);
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R10, R8);
@@ -11663,6 +11964,11 @@ void emitContains(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
 
   cg.bind(arr);
   cg.movFromMem(R8, Rbp, -32);      // array ptr
+  // `in` compares 16-byte slots, so a specialized array is widened first
+  // (PHASE 14.20); the converter leaves every register but rax alone.
+  cg.movReg(Rdi, R8);
+  cg.callLabel(env.arrayDegeneralize);
+  cg.movFromMem(R8, Rbp, -32);
   cg.movImmToMem(Rbp, -40, 0);      // index
   cg.movFromMem(R9, R8, kTableLengthOffset);
   cg.movToMem(Rbp, -48, R9);        // len
@@ -11844,6 +12150,7 @@ void emitIterNextRange(CodeGen& cg, CodeGen::Label range, CodeGen::Label rangeAs
 void emitIterNext(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label zero = cg.newLabel();
   CodeGen::Label arr = cg.newLabel();
+  CodeGen::Label arrInt = cg.newLabel();
   CodeGen::Label map = cg.newLabel();
   CodeGen::Label mapNoValue = cg.newLabel();
   CodeGen::Label str = cg.newLabel();
@@ -11930,12 +12237,24 @@ void emitIterNext(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R10, R12, kTableLengthOffset);
   cg.cmpReg(R9, R10);
   cg.jcc(Jcc::Ae, doneTrue);
+  // A specialized `int` array yields bare payloads (PHASE 14.20).
+  cg.movFromMem(R11, R12, kTableCapacityOffset);
+  cg.testReg(R11);
+  cg.jcc(Jcc::S, arrInt);
   cg.movReg(R11, R9);
   cg.shlImm8(R11, 4);
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R11, R10);
   cg.movFromMem(Rax, R11, 0);
   cg.movFromMem(Rdx, R11, 8);
+  cg.jmp(storeCursor);
+  cg.bind(arrInt);
+  cg.movReg(R11, R9);
+  cg.shlImm8(R11, 3);
+  cg.movFromMem(R10, R12, kTableBlockOffset);
+  cg.addReg(R11, R10);
+  cg.movFromMem(Rdx, R11, 0);
+  cg.movImm(Rax, kTagInt);
   cg.jmp(storeCursor);
 
   cg.bind(map);
@@ -12844,6 +13163,10 @@ void emitSliceBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   cg.jmp(sliceStr);
 
   cg.bind(sliceArray);
+  // The copy reads 16-byte slots, so a specialized array is widened first
+  // (PHASE 14.20).
+  cg.movReg(Rdi, R12);
+  cg.callLabel(env.arrayDegeneralize);
   cg.movFromMem(Rax, R12, kTableLengthOffset);
   cg.movToMem(Rbp, kLength, Rax);
   cg.jmp(computeBounds);
@@ -17727,7 +18050,8 @@ void emitSbAppendEscaped(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbApp
 // recursion at 8, where `...` is appended instead, so a self-referential
 // structure terminates. Every `print` and every `$str` of a collection goes
 // through here, so the two agree byte for byte.
-void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
+void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label arrayDegeneralize,
+                  CodeGen::Label sbAppend,
                   CodeGen::Label sbAppendEscaped, CodeGen::Label sbAppendEscapedBytes,
                   CodeGen::Label formatDouble, CodeGen::Label dtoaBlock, std::int64_t dtoaSlot,
                   const DataBlob& textTrue, const DataBlob& textFalse, const DataBlob& textNil,
@@ -17947,6 +18271,11 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.movImm(Rdx, static_cast<std::int64_t>(textOpenBracket.text.size()));
   cg.callLabel(sbAppend);
   cg.movFromMem(R12, Rbp, -40);        // array header
+  // The walk reads 16-byte slots, so a specialized array is widened first
+  // (PHASE 14.20). r12 is the digit-buffer scratch everywhere else in this
+  // body, so the call goes here, once the header is in it.
+  cg.movReg(Rdi, R12);
+  cg.callLabel(arrayDegeneralize);
   cg.movImmToMem(Rbp, -48, 0);         // index
   cg.bind(arrayLoop);
   cg.movFromMem(R8, Rbp, -48);
@@ -25279,6 +25608,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.mapIndexFill = cg.newLabel();
   env.mapIndexInsert = cg.newLabel();
   env.blockEnsure = cg.newLabel();
+  env.arrayDegeneralize = cg.newLabel();
   env.utf8Len = cg.newLabel();
   env.utf8CharAt = cg.newLabel();
   env.compare = handles.compareValues;
@@ -25624,7 +25954,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   }
   emitConcat(cg, handles.concat, handles.alloc, fail, msgOom);
   emitConcatParts(cg, handles.concatParts, handles.alloc, fail, msgOom);
-  emitArrayConcat(cg, handles.arrayConcat, handles.alloc, env.blockEnsure, fail, msgOom);
+  emitArrayConcat(cg, handles.arrayConcat, handles.alloc, env.blockEnsure, fail, msgOom,
+                  env.arrayDegeneralize);
   if (hasArrayMethods) {
     emitBindArrayMethod(cg, handles.bindArrayMethod, handles.cellNew, handles.closure,
                         {methodLabel("push", handles.arrayPushMethod),
@@ -25676,7 +26007,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitArrayConcatMethod(cg, handles.arrayConcatMethod, env, msgConcatArgc, msgConcatType);
   if (usedMethod("reversed"))
     emitArrayReversedMethod(cg, handles.arrayReversedMethod, env, msgReversedArgc);
-  if (usedMethod("reverse")) emitArrayReverseMethod(cg, handles.arrayReverseMethod, msgReverseArgc);
+  if (usedMethod("reverse"))
+    emitArrayReverseMethod(cg, handles.arrayReverseMethod, env, msgReverseArgc);
   if (usedMethod("clone")) emitArrayCloneMethod(cg, handles.arrayCloneMethod, env, msgCloneArgc);
   if (usedMethod("map"))
     emitArrayCallbackMethod(cg, handles.arrayMapMethod, env, msgMapArgc, msgMapNotFunction,
@@ -26079,7 +26411,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitSbAppendEscaped(cg, sbAppendEscaped, sbAppend, sbAppendByte, textQuote,
                       textEscQuote, textEscBackslash, textEscNL, textEscTab,
                       textEscCR, /*fromString=*/true);
-  emitReprInto(cg, reprInto, sbAppend, sbAppendEscaped, sbAppendEscapedBytes,
+  emitReprInto(cg, reprInto, env.arrayDegeneralize, sbAppend, sbAppendEscaped,
+               sbAppendEscapedBytes,
                dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, textTrue, textFalse, textNil,
                textFunc, textComma, textColon, textOpenBracket, textCloseBracket, textOpenBrace,
                textCloseBrace, textClassOpen, textClassClose, textClassEmpty, textEllipsis,
@@ -26115,11 +26448,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitMapIndexBuild(cg, env.mapIndexBuild, env);
   emitMapIndexFill(cg, env.mapIndexFill, env);
   emitMapIndexInsert(cg, env.mapIndexInsert, env);
-  emitCompare(cg, handles.compareValues, msgCompare, env.mapFind);
+  emitCompare(cg, handles.compareValues, msgCompare, env.mapFind, env.arrayDegeneralize);
   emitStrEq(cg, handles.strEq);
   emitMapFind(cg, env.mapFind, env);
   emitMapCopy(cg, env.mapCopy, env);
   emitBlockEnsure(cg, env.blockEnsure, env);
+  emitArrayDegeneralize(cg, env.arrayDegeneralize, env);
   emitUtf8Len(cg, env.utf8Len);
   emitUtf8CharAt(cg, env.utf8CharAt);
   emitTableNew(cg, handles.tableNew, env);
