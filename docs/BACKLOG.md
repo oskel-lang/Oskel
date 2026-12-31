@@ -397,12 +397,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `(use inf, -inf or nan)` error.
     `print`/`str` of an array or a map answers the whole text as one `AotString`
     from `oskel_repr`, shared by the two: a string is quoted inside a container
-    and bare at the top level, and a value past depth 8 renders `...`. The
-    pieces are joined with `oskel_concat`, so a large container is quadratic
-    until the backend grows a string builder -- do not point a `join`-shaped
-    workload at an arm64 image yet. A map's literal/index key is rendered
-    through `str` by `oskel_map_key`, so `{1: ...}` and `{"1": ...}` name one
-    entry. The four bit casts (`doubleBits`/`bitsDouble`/`floatBits`/
+    and bare at the top level, and a value past depth 8 renders `...`. Both the
+    array and the map branch append into one `AotStringBuilder`
+    (`sbNew`/`sbAppend`/`sbFinish`), so a container renders in a single pass --
+    `join` uses the same builder -- and `oskel.build_arm64_linux_join_large` and
+    `oskel.build_arm64_linux_str_repr_large` run the shapes a per-item
+    `oskel_concat` cannot survive. A class instance carries its name in front,
+    `Point { "x": 1 }` and `Point {}` when it has no field, and a map's key
+    recurses at `depth + 1` like its value, so the cap applies to both halves.
+    A map's literal/index key is rendered through `str` by `oskel_map_key`, so
+    `{1: ...}` and `{"1": ...}` name one entry. The four bit casts (`doubleBits`/`bitsDouble`/`floatBits`/
     `bitsFloat`) are bound: the payload of a Float/Double slot is its binary64
     pattern, so the two 64-bit casts are tag changes and the binary32 pair
     narrows and widens around `fmov`. A runtime error names its source

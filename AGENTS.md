@@ -2576,8 +2576,9 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   must be read before the slot it moves into is written -- and `clear`,
   `contains` (the membership helper with the receiver as the haystack),
   `indexOf` (value equality through `oskel_eq`) and `join` (each item through
-  `str`, so a nested array renders and a string stays bare; the pieces go
-  through `oskel_concat`, which makes a large join quadratic -- §6 item 70). An
+  `str`, so a nested array renders and a string stays bare; the pieces go into
+  one `AotStringBuilder`, which keeps a large join linear -- the same builder
+  the container render uses). An
   `insert`/`removeAt` index outside the array raises the VM's own
   `insert() index out of range (length N)`, assembled from a prefix blob, the
   rendered length and `)`. The copying methods answer a fresh array and never
@@ -2668,11 +2669,13 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `AotString` from `oskel_repr`, so the two share it: a string is *quoted*
   inside a container (the VM's `repr` form) and bare at the top level
   (`print`'s display form), and a value past depth 8 renders `...`, which is
-  what keeps a nest finite without a collector-aware cycle check. The pieces
-  are joined with `oskel_concat`, so a large container is quadratic -- §6 item
-  70 tracks the string builder that both this and `join` need. The map key
-  is the entry's *canonical* key: the arm64 map stores no second copy of the
-  original, and a string key's canonical form is the text itself.
+  what keeps a nest finite without a collector-aware cycle check. The pieces go
+  into one `AotStringBuilder`, so a container renders in one pass; a class
+  instance puts its name in front (`Point { "x": 1 }`, `Point {}` when it has no
+  field) and a key recurses at `depth + 1` like its value, so the cap holds on
+  both halves. The map key is the entry's *canonical* key: the arm64 map stores
+  no second copy of the original, and a string key's canonical form is the text
+  itself.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test

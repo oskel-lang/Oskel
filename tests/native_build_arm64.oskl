@@ -325,6 +325,25 @@ print(type(copy), copy.label, copy.value, len(copy));
 copy.label = "copied";
 print(copy.label, counter.label, type(copy));
 
+// A container render carries a class instance's name in front, in the VM's own
+// wording: `Name { "field": value }`, and `Name {}` when the class declares no
+// field. A clone has no name to show, and the depth cap applies to a map's key
+// as well as to its value, so a nest past depth 8 ends in `{...: ...}`.
+class Marker {
+  fn init() {
+  }
+}
+print(str(counter), repr(named));
+print(str([empty, counter]), str({"k": named}));
+print(str(Marker()), repr(Marker()));
+print(str(copy));
+var deep = counter;
+for i in 0..9 {
+  deep = {"d": deep};
+}
+print(str(deep));
+print(len(str(counter)), str(counter) == str(counter));
+
 // A plain map's entry is a callee: the parent method table is one, and so is a
 // map a program builds by hand.
 let handlers = { twice: (n: int) => n * 2, name: "handlers" };
@@ -534,9 +553,11 @@ print("12 34".parseIntAtByte(3), "+7".parseIntAtByte(0), "0.5".parseDoubleAtByte
 
 // A large join and a large container render are linear, not quadratic: the
 // arm64 image appends into a string builder like the x86-64 one, so a 5000-part
-// join or a 5000-element array renders in one pass (BACKLOG §6 item 70). The
-// fixture prints the lengths rather than the whole text, so the diff stays small
-// and every engine agrees on an integer.
+// join or a 5000-element array renders in one pass. The fixture prints the
+// lengths rather than the whole text, so the diff stays small and every engine
+// agrees on an integer; `oskel.build_arm64_linux_join_large` and
+// `oskel.build_arm64_linux_str_repr_large` run the same shapes at the sizes a
+// quadratic renderer cannot survive.
 let big = [];
 for i in 0..5000 {
   big.push("x");
