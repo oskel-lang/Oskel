@@ -602,6 +602,47 @@ print(rangeLiteral(4), rangeLiteral(5));
 print(pcall(() => rangeContains()).error);
 print(pcall(() => rangeToArray(1)).error);
 
+// A map's bound methods are values too: the receiver travels in the closure,
+// so the default of `get` and the arity checks read the count the *call*
+// carried. A field of the same name still wins, as the VM's `memberGet` does.
+let boundMap = {"a": 1};
+let mapGet = boundMap.get;
+print(type(mapGet), mapGet("a"), mapGet("zz"), mapGet("zz", 5));
+let mapKeys = boundMap.keys;
+print(mapKeys(), boundMap.has("a"));
+let mapHas = boundMap.has;
+print(mapHas("a"), mapHas("zz"));
+print(pcall(() => mapGet()).error);
+print(pcall(() => mapKeys(1)).error);
+print(pcall(() => mapHas()).error);
+let shadowed = {"get": 7};
+print(type(shadowed.get), shadowed.get);
+print(boundMap.clone(), type(boundMap.clone()));
+
+// A string's and an array's bound methods answer values too, and the count the
+// call carried is what the arm reads: `substr` with and without a length, a
+// `split` separator, `join` rendering a separator the VM stringifies, and the
+// callback methods, which only check their callback when they have an item.
+let stringSplit = "a,b,c".split;
+print(stringSplit(","), stringSplit());
+let stringSubstr = "abcdef".substr;
+print(stringSubstr(1), stringSubstr(1, 2));
+let stringPad = "x".padStart;
+print(stringPad(3), stringPad(3, "0"));
+print(pcall(() => stringSubstr()).error);
+let arrayPush = [3, 1].push;
+print(type(arrayPush), arrayPush(4));
+let arraySlice = [3, 1, 2, 4].slice;
+print(arraySlice(1), arraySlice(1, 3));
+let arrayJoin = [1, 2].join;
+print(arrayJoin("-"), arrayJoin(), arrayJoin(1));
+let arrayMap = [1, 2].map;
+print(arrayMap(twice), [].map(1), [].reduce(1, 7));
+print(pcall(() => arrayJoin(1, 2)).error);
+print(pcall(() => arrayMap()).error);
+print(pcall(() => [1, 2].map(1)).error);
+print(pcall(() => arraySlice(1, 2, 3)).error);
+
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);
 print(type(platform()), platform() == "macos" || platform() == "linux");
