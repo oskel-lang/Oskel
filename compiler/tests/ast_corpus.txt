@@ -12,9 +12,13 @@
 # grouping, interpolated strings and ranges -- the built-in attributes `@Test`,
 # `@MustUse`, `@Deprecated`, `@Override` and `@Public` with their placement
 # rules, and lambdas (`x => ...`, `(a, b) => ...`, `(p: any) => ...`, `rest...`,
-# both body forms) and `const` declarations with their folded initializers,
-# including the reordering the reference's second pass performs. `@interface` and
-# the user annotations that need one, `class`/`struct`/`enum`/`interface`,
+# both body forms), `const` declarations with their folded initializers
+# (including the reordering the reference's second pass performs) and `class`
+# declarations -- the whole desugaring: the `$class$fields$X` builder, the
+# `$class$methods$X` builder with one lambda per method, the constructor with
+# its metadata, `extends` with the effective field/method/ancestor shape, and a
+# default field value. `super` calls, `implements` verification, `@interface`
+# and the user annotations that need one, `struct`/`enum`/`interface`,
 # `native`/`extern`/`asm` and `defer` are still refused.
 #
 # `tests/native_build_uuid.oskl` left this list while an array literal was
@@ -48,6 +52,7 @@ examples/ledger/src/ledger/demo.oskl
 examples/ledger/src/ledger/journal.oskl
 examples/ledger/src/ledger/main.oskl
 examples/ledger/src/ledger/money.oskl
+examples/ledger/src/ledger/reports.oskl
 examples/ledger/src/ledger/storage.oskl
 examples/ledger/src/ledger/ui.oskl
 examples/ledger/src/ledger/ui_main.oskl
@@ -129,6 +134,7 @@ tests/06_operators.oskl
 tests/07_scope.oskl
 tests/08_constants.oskl
 tests/09_lambdas.oskl
+tests/100_map_index_threshold.oskl
 tests/101_std_sql.oskl
 tests/103_lambda_inference.oskl
 tests/104_std_sql_builder.oskl
@@ -141,6 +147,10 @@ tests/115_std_collections.oskl
 tests/116_std_io.oskl
 tests/118_std_fs.oskl
 tests/11_cycles.oskl
+tests/120_interfaces_modules.oskl
+tests/121_interfaces_modules_namespace.oskl
+tests/122_interfaces_modules_qualified.oskl
+tests/123_interfaces_modules_wildcard.oskl
 tests/12_float_map_keys.oskl
 tests/131_net_sockets.oskl
 tests/132_http_client.oskl
@@ -170,6 +180,7 @@ tests/167_std_table_trie_set.oskl
 tests/168_builtin_aliases.oskl
 tests/169_array_reverse_unshift.oskl
 tests/16_types.oskl
+tests/171_std_thread_classes.oskl
 tests/172_import_diamond.oskl
 tests/173_entry_point.oskl
 tests/174_std_image.oskl
@@ -191,6 +202,7 @@ tests/39_for_in_parens.oskl
 tests/40_for_in_key_value.oskl
 tests/41_float_literal_range.oskl
 tests/42_double_format.oskl
+tests/43_cyclic_equality.oskl
 tests/44_range_length.oskl
 tests/45_int_conversion.oskl
 tests/46_string_pad.oskl
@@ -204,6 +216,7 @@ tests/55_std_json.oskl
 tests/56_std_datetime.oskl
 tests/57_std_path.oskl
 tests/59_std_strings.oskl
+tests/61_class_field_typo.oskl
 tests/66_std_os_sys.oskl
 tests/67_std_bytes.oskl
 tests/68_std_decimal.oskl
@@ -227,6 +240,7 @@ tests/95_std_stats.oskl
 tests/96_std_rand.oskl
 tests/97_std_ini.oskl
 tests/98_std_glob.oskl
+tests/99_bound_method_cache.oskl
 tests/aot/concurrent_collections_requires_vm.oskl
 tests/aot/http_server_needs_host.oskl
 tests/aot/process_needs_host.oskl
@@ -265,12 +279,24 @@ tests/cxxbind/skia_test.oskl
 tests/cxxbind/skia_window_test.oskl
 tests/errors/ambiguous_wildcard.oskl
 tests/errors/annotation_import_private.oskl
+tests/errors/async_replace_method.oskl
 tests/errors/attribute_before_let.oskl
 tests/errors/braceless_body_two_statements.oskl
 tests/errors/break_inside_function.oskl
 tests/errors/break_outside_loop.oskl
 tests/errors/case_outside_switch.oskl
 tests/errors/chr_surrogate.oskl
+tests/errors/class_duplicate.oskl
+tests/errors/class_duplicate_field.oskl
+tests/errors/class_duplicate_method.oskl
+tests/errors/class_field_type_binding.oskl
+tests/errors/class_field_type_self.oskl
+tests/errors/class_malformed_after_use.oskl
+tests/errors/class_method_reassign_arity.oskl
+tests/errors/class_method_reassign_type.oskl
+tests/errors/class_method_return_type.oskl
+tests/errors/class_not_top_level.oskl
+tests/errors/class_override_arity.oskl
 tests/errors/const_no_init.oskl
 tests/errors/const_non_constant.oskl
 tests/errors/const_reassign.oskl
@@ -326,7 +352,10 @@ tests/errors/native_fn_in_module.oskl
 tests/errors/native_qualified_arg_type.oskl
 tests/errors/native_qualified_arity.oskl
 tests/errors/nesting_chain.oskl
+tests/errors/override_on_field.oskl
 tests/errors/override_on_function.oskl
+tests/errors/override_on_init.oskl
+tests/errors/override_unknown_attribute.oskl
 tests/errors/ptr_from_int.oskl
 tests/errors/public_nested.oskl
 tests/errors/public_on_struct.oskl
@@ -371,7 +400,9 @@ tests/filecheck/list_tests.oskl
 tests/filecheck/overflow_warning.oskl
 tests/filecheck/parse_error.oskl
 tests/filecheck/semicolon_after_block.oskl
+tests/filecheck/semicolon_after_method.oskl
 tests/filecheck/type_error.oskl
+tests/fuzz/corpus/seed_class.oskl
 tests/fuzz/corpus/seed_lambda.oskl
 tests/fuzz/corpus/seed_string.oskl
 tests/import_short_name_conflict.oskl
@@ -379,10 +410,14 @@ tests/ir_emitter_closures.oskl
 tests/ir_emitter_collections.oskl
 tests/ir_emitter_registers.oskl
 tests/ir_emitter_scalar.oskl
+tests/ir_emitter_variadic.oskl
 tests/json_large.oskl
 tests/modules/Empty.oskl
+tests/modules/InheritanceDog.oskl
 tests/modules/Multi.oskl
+tests/modules/Point.oskl
 tests/modules/WrongName.oskl
+tests/modules/classes.oskl
 tests/modules/counter.oskl
 tests/modules/entry_main.oskl
 tests/modules/helper.oskl
@@ -415,6 +450,7 @@ tests/native_build_array_methods_alloc.oskl
 tests/native_build_array_methods_inplace.oskl
 tests/native_build_array_store.oskl
 tests/native_build_blocking_collections.oskl
+tests/native_build_bound_call.oskl
 tests/native_build_builtin_arity.oskl
 tests/native_build_builtin_shadow.oskl
 tests/native_build_builtin_shadow_error.oskl
@@ -435,6 +471,7 @@ tests/native_build_conversions.oskl
 tests/native_build_crypto.oskl
 tests/native_build_crypto_aes.oskl
 tests/native_build_csv.oskl
+tests/native_build_ctor.oskl
 tests/native_build_ctype.oskl
 tests/native_build_database_freestanding.oskl
 tests/native_build_date.oskl
@@ -482,6 +519,7 @@ tests/native_build_math.oskl
 tests/native_build_math_pure.oskl
 tests/native_build_mem.oskl
 tests/native_build_memsize.oskl
+tests/native_build_method_window.oskl
 tests/native_build_net.oskl
 tests/native_build_net_freestanding.oskl
 tests/native_build_operators.oskl
@@ -505,10 +543,12 @@ tests/native_build_random_bytes.oskl
 tests/native_build_range_iter.oskl
 tests/native_build_range_methods.oskl
 tests/native_build_regex.oskl
+tests/native_build_runtime_error_messages.oskl
 tests/native_build_scalar_entry.oskl
 tests/native_build_sdl_freestanding.oskl
 tests/native_build_security.oskl
 tests/native_build_semver.oskl
+tests/native_build_shared_methods.oskl
 tests/native_build_sort_methods.oskl
 tests/native_build_source_snippet.oskl
 tests/native_build_sql.oskl
@@ -592,6 +632,7 @@ tests/native_build_url.oskl
 tests/native_build_uuid.oskl
 tests/native_build_wasm_arena_release.oskl
 tests/native_build_wasm_args.oskl
+tests/native_build_wasm_errors.oskl
 tests/native_build_wasm_fs.oskl
 tests/native_build_wasm_input.oskl
 tests/native_build_wasm_math_builtins.oskl
@@ -603,6 +644,7 @@ tests/native_build_wasm_pointers.oskl
 tests/native_build_wasm_range_iter.oskl
 tests/native_build_wasm_range_methods.oskl
 tests/native_build_wasm_sort_methods.oskl
+tests/native_build_wasm_str_repr_large.oskl
 tests/native_build_webview_freestanding.oskl
 tests/native_build_xml.oskl
 tests/native_build_yaml.oskl

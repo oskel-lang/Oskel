@@ -180,6 +180,22 @@ fn fieldOf(target: Node, name: string): any {
   return nil;
 }
 
+/** Every child named `name` of a list child (`param.0`, `param.1`, ...), in order. */
+fn paramsOf(target: Node): array {
+  let found = [];
+  for entry in target.children {
+    if (entry[0] == "param" && len(entry) == 3) {
+      found.push(entry[2]);
+    }
+  }
+  return found;
+}
+
+/** The comma-joined spelling of a name list, which is how a metadata field prints. */
+fn joinedNames(names: array): string {
+  return _joined(names);
+}
+
 /** The single child named `name`, or nil. A list child answers its index, not a node. */
 fn childOf(target: Node, name: string): any {
   for entry in target.children {
@@ -188,6 +204,19 @@ fn childOf(target: Node, name: string): any {
     }
   }
   return nil;
+}
+
+/** Replaces (or appends) one of the node's own fields, keeping its place. */
+fn setField(target: Node, name: string, value: any): Node {
+  var index = 0;
+  while (index < len(target.fields)) {
+    if (target.fields[index][0] == name) {
+      target.fields[index][1] = value;
+      return target;
+    }
+    index = index + 1;
+  }
+  return field(target, name, value);
 }
 
 /** Replaces (or appends) the single child `name`, keeping its place in the list. */
@@ -484,6 +513,72 @@ fn arrayExpr(position: Pos, elements: array): Node {
   var index = 0;
   for element in elements {
     listChild(created, "element", index, element);
+    index = index + 1;
+  }
+  return created;
+}
+
+// ---------------------------------------------------------------- classes
+
+/** One declared class field: its name, its annotation and its own position. */
+fn structField(position: Pos, name: string, type: TypeRef): Node {
+  let created = node("StructField");
+  field(created, "name", name);
+  field(created, "type", type);
+  return field(created, "at", position);
+}
+
+/** A method signature, as the constructor's metadata records it. */
+fn classMethodSig(name: string, ret: TypeRef, isAsync: bool, params: array): Node {
+  let created = node("ClassMethodSig");
+  field(created, "name", name);
+  field(created, "ret", ret);
+  field(created, "async", isAsync);
+  var index = 0;
+  while (index < len(params)) {
+    listChild(created, "param", index, params[index]);
+    index = index + 1;
+  }
+  return created;
+}
+
+/** A declared method: its body and the two facts `init` is checked against. */
+fn classMethodInfo(position: Pos, name: string, ret: TypeRef, owner: string, isAsync: bool,
+isOverride: bool, callsSuperInit: bool, params: array, body: Node): Node {
+  let created = node("ClassMethodInfo");
+  field(created, "name", name);
+  field(created, "ret", ret);
+  field(created, "owner", owner);
+  field(created, "async", isAsync);
+  field(created, "override", isOverride);
+  field(created, "callsSuperInit", callsSuperInit);
+  field(created, "at", position);
+  var index = 0;
+  while (index < len(params)) {
+    listChild(created, "param", index, params[index]);
+    index = index + 1;
+  }
+  return child(created, "body", body);
+}
+
+/** The resolved shape of a class: what the constructor's metadata carries. */
+fn classInfo(position: Pos, name: string, parent: string, interfaces: array, ancestors: array,
+resolved: bool, fields: array, methods: array): Node {
+  let created = node("ClassInfo");
+  field(created, "name", name);
+  field(created, "parent", parent);
+  field(created, "interfaces", _joined(interfaces));
+  field(created, "ancestors", _joined(ancestors));
+  field(created, "resolved", resolved);
+  field(created, "at", position);
+  var index = 0;
+  while (index < len(fields)) {
+    listChild(created, "field", index, fields[index]);
+    index = index + 1;
+  }
+  index = 0;
+  while (index < len(methods)) {
+    listChild(created, "method", index, methods[index]);
     index = index + 1;
   }
   return created;

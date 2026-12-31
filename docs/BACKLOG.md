@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
-| | **Total** | **0** | **10** | **31** | **16** | **237** | **57** |
+| 20 | Tooling and project | 0 | 0 | 6 | 2 | 34 | 8 |
+| | **Total** | **0** | **10** | **31** | **17** | **237** | **58** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2279,6 +2279,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `withVisible(false)` as the escape -- is documented in `docs/ui.md` and is
     **not** this item: covering a page needs the compositing surface §20 item 54
     describes, not a channel.
+
+77. **[P3] Three `class` diagnostics are not ported yet.** The `class`
+    desugaring itself is (`compiler/src/oskelc/parser.oskl`, PHASE 17.3), so
+    every program the reference accepts produces the same tree, byte for byte.
+    What is missing is the checks that *reject* one, and each is a walk the
+    slice does not carry: a `super(...)` call is not parsed at all (`super` is a
+    keyword the expression grammar has no form for), so a child whose `init`
+    calls one is refused as `expected an expression, found 'super'`; the
+    `@Override` assertion is recorded on the method (`override=1`, which the
+    dump shows) but never verified against the parent or an implemented
+    interface; and `implements` is parsed and merged into the class shape
+    without checking that the class provides what the interface requires. A
+    fourth, `init` must assign every non-nullable field without a default, is a
+    syntactic walk over `init`'s body (`collectSelfWrites` in the reference) and
+    is skipped for the same reason. What unblocks them is the diagnostic slice:
+    the checker's work is `tests/errors/` compared one file at a time, and that
+    is where these four belong, with `super`'s expression form as its own small
+    piece of the grammar. Until then a fixture the reference rejects is reported
+    as a parse error or not at all -- never as a wrong tree.
 
 76. **[P2] The self-hosted front end reads its source through a decoded
     string, so it cannot report an invalid UTF-8 byte.** PHASE 17.1 replaced the
