@@ -94,6 +94,13 @@ fn main(): void {
   for i in 0..20 { scanned.push(i); }
   print("scanned ${scanned.indexOf(19)} ${scanned.contains(20)}");
   print("scanned join ${scanned.join(",")}");
+  // A specialized array is also a *source* for another array's method.
+  var catA = [];
+  catA.push(1);
+  catA.push(2);
+  var catB = [];
+  catB.push(3);
+  print("specialized concat ${catA.concat(catB)} ${catB.concat(catA)} ${catA == catA} ${catA == catB}");
   var mixed3 = [1, 2, 3];
   print("widened by concat ${describe(mixed3.concat(["z"]))}");
   // An append at index == length goes through the same widening as `push`, and

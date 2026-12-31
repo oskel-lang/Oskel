@@ -23064,6 +23064,7 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   CodeGen::Label descriptorOk = cg.newLabel();
   CodeGen::Label notReleased = cg.newLabel();
   CodeGen::Label next = cg.newLabel();
+  CodeGen::Label loopInt = cg.newLabel();
   CodeGen::Label unsupported = cg.newLabel();
   CodeGen::Label supported = cg.newLabel();
 
@@ -23084,6 +23085,7 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   cg.bind(isArray);
   cg.movFromMem(R8, Rdi, 8);  // AotArray*
   cg.movFromMem(Rbx, R8, 0);  // length
+  cg.movFromMem(R10, R8, kTableCapacityOffset);  // the kind bit (PHASE 14.23)
   cg.movFromMem(R8, R8, 16);  // items
   cg.cmpImm32(Rbx, static_cast<std::int32_t>(kMaxDescriptors));
   cg.jcc(Jcc::Le, countOk);
@@ -23099,10 +23101,14 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   cg.bind(isInt);
   cg.movFromMem(R12, Rdi, -8);  // timeoutMs
   cg.subRegImm32(Rsp, kFrameBytes);
+  cg.movToMem(Rbp, -24, R10);  // the kind word, across the loop
   cg.leaMem(R9, Rsp, kBufferOffset);
   cg.movReg(Rcx, Rbx);
   cg.testReg(Rcx);
   cg.jcc(Jcc::Eq, call);
+  cg.movFromMem(R10, Rbp, -24);
+  cg.testReg(R10);
+  cg.jcc(Jcc::S, loopInt);  // a specialized array holds bare descriptors
 
   // Each item is a `ptr` handle or a raw int descriptor. A handle's `data` is
   // the descriptor; a released handle is refused before the kernel sees it.
@@ -23135,6 +23141,15 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   cg.addImm32(R9, 8);
   cg.subRegImm32(Rcx, 1);
   cg.jcc(Jcc::Ne, loop);
+  cg.jmp(call);
+
+  cg.bind(loopInt);
+  cg.movFromMem(R11, R8, 0);  // the descriptor itself
+  cg.movToMem(R9, 0, R11);
+  cg.addImm32(R8, 8);
+  cg.addImm32(R9, 8);
+  cg.subRegImm32(Rcx, 1);
+  cg.jcc(Jcc::Ne, loopInt);
 
   cg.bind(call);
   cg.leaMem(Rdi, Rsp, kBufferOffset);
@@ -23495,7 +23510,8 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
                         const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
                         const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
                         const DataBlob& msgMutexTableFull, int mutexTableSlot,
-                        const DataBlob& msgUnsupported, int gcStateSlot) {
+                        const DataBlob& msgUnsupported, int gcStateSlot,
+                        CodeGen::Label arrayDegeneralize) {
   // threadStart(fn, args)
   {
     CodeGen::Label arityOk = cg.newLabel();
@@ -23530,6 +23546,11 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
     emitFailCall(cg, fail, msgStartArgs);
     cg.bind(argsOk);
 
+    // The argument array may be a specialized `int` array (PHASE 14.23), while
+    // the worker's window is 16-byte slots. Converting the caller's array first
+    // keeps the copy below unchanged; `threadStart` snapshots the values anyway.
+    cg.movFromMem(Rdi, Rbx, -8);  // args[1]'s payload: the AotArray
+    cg.callLabel(arrayDegeneralize);
     cg.movImm(Rdi, kThreadRecordSize);
     cg.callLabel(handles.alloc);
     cg.testReg(Rax);
@@ -24435,7 +24456,8 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runt
                        const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
                        const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
                        const DataBlob& msgChannelIsClosed, int channelTableSlot,
-                       const DataBlob& msgUnsupported, int gcStateSlot) {
+                       const DataBlob& msgUnsupported, int gcStateSlot,
+                       CodeGen::Label arrayDegeneralize) {
   CodeGen::Label threadEntry = cg.newLabel();
   emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom, handles.gcPrepare,
                   handles.gcRegisterChunk, gcStateSlot);
@@ -24444,7 +24466,8 @@ void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runt
                      msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
                      msgSleepId, msgCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                     msgMutexTableFull, mutexTableSlot, msgUnsupported, gcStateSlot);
+                     msgMutexTableFull, mutexTableSlot, msgUnsupported, gcStateSlot,
+                     arrayDegeneralize);
   emitChannelBuiltins(cg, handles, entry, fail, msgOom, msgChannelCreateArgc,
                       msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
                       msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
@@ -26289,7 +26312,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
         msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId, msgChannelReceiveArgc,
         msgChannelReceiveId, msgChannelCloseArgc, msgChannelCloseId, msgChannelTableFull,
         msgChannelPrefix, msgChannelNotExist, msgChannelIsClosed, extras.channelTableSlot,
-        msgThreadUnsupported, extras.gcStateSlot);
+        msgThreadUnsupported, extras.gcStateSlot, env.arrayDegeneralize);
   }
   // A program can have both an `extern "C"` binding and `dlopen`/`dlsym`, and
   // both need the same `void*` box: binding its label twice is a codegen error,
