@@ -356,12 +356,28 @@ its own dump and its own differential gate:
   **lexer** to the token it precedes, so the parser only decides the one thing
   the reference decides: a comment a blank line separates from the first token
   documents the module, and the token stops carrying it.
-  `const` is refused by name for now: its initializer is folded at parse time
-  and the top-level ones are hoisted to the front of the program, which is a
-  slice of its own, and so are attributes, `async`/`export`/`native`/`extern`
-  modifiers, `@interface` and the user annotations that need one,
-  `class`/`struct`/`enum`/`interface` and `defer`. Next comes the declaration
-  keyword set, then the checker's diagnostics against `tests/errors/`.
+  `const` and `class` are ported. A `const` initializer is folded to a literal
+  at the declaration's position and a program's top-level `const`s move to the
+  front of the block in source order, folded to a fixed point, because one may
+  name another declared later. A `class` is the whole desugaring: the parser
+  records the members and returns the constructor `FnDeclStmt` (`ctor=1`), and
+  a second pass -- before the constant pass, as the reference does -- emits
+  `fn $class$fields$X()`, `fn $class$methods$X(self)` and fills the constructor
+  in, which is what lets a class extend one declared later in the file. The
+  effective shape (parent fields first, a child's method of the same name
+  replacing the parent's, ancestors and interfaces merged) is computed once and
+  stamped on the constructor's `classInfo`, and the method builder's lambda
+  body is a *copy* of the method block re-stamped at the method name, because
+  the dump prints a lambda's body at the lambda.
+  A `super` call, the `@Override`/`implements` verification and the
+  `init`-assigns-every-non-nullable-field check are diagnostics the slice does
+  not carry yet: they reject a program rather than shape its tree, so every
+  program that compiles matches, and one that the reference rejects is reported
+  later (BACKLOG §20 item 77 tracks the set). `struct`/`enum`/`interface`,
+  `@interface` with the user annotations that need one, `async`/`export`/
+  `native`/`extern` modifiers and `defer` are still refused by name. Next comes
+  the declaration keyword set, then the checker's diagnostics against
+  `tests/errors/`.
 - **17.4 checker/bytecode** -- `--emit` compared image to image, which is the
   point where the self-hosted compiler can compile itself.
 - **17.5 bootstrap** -- the self-hosted compiler builds itself twice and the two

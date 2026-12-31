@@ -5698,6 +5698,12 @@ function accepts a string (hashed as its UTF-8 bytes) or an array of bytes in
 | `sha512(input)` / `sha512Hex(input)` | The 64-byte SHA-512 digest, or its 128-character hex form. |
 | `sha384(input)` / `sha384Hex(input)` | The 48-byte SHA-384 digest: SHA-512's compression with a different initial value. |
 | `sha1(input)` / `sha1Hex(input)` | The 20-byte SHA-1 digest (legacy; use it only for an old protocol or UUID v5). |
+| `sha3_256(input)` / `sha3_256Hex(input)` | The 32-byte SHA3-256 digest (FIPS 202). |
+| `sha3_224`/`sha3_384`/`sha3_512` (`...Hex`) | The other three SHA-3 widths: 28, 48 and 64 bytes. |
+| `shake128(input, length)` / `shake256(input, length)` | An extensible-output function: `length` bytes of SHAKE, any length the caller needs. |
+| `blake2b(input[, options])` / `blake2bHex(...)` | The BLAKE2b digest (RFC 7693), up to 64 bytes. `key` turns it into a keyed MAC, `salt`/`person` are 16 bytes, `digestSize` picks the width. |
+| `blake2s(input[, options])` / `blake2sHex(...)` | The 32-bit BLAKE2s: up to 32 bytes, a key of up to 32 bytes, 8-byte salt and person. |
+| `hmacSha1(key, message)` / `hmacSha1Hex(key, message)` | The RFC 2104 HMAC-SHA1 tag (legacy; TOTP/HOTP still require it). |
 | `hmacSha256(key, message)` / `hmacSha256Hex(key, message)` | The RFC 2104 HMAC-SHA256 tag. A key longer than the 64-byte block is hashed first. |
 | `hmacSha512(key, message)` / `hmacSha512Hex(key, message)` | The RFC 2104 HMAC-SHA512 tag over the 128-byte block (HS512). |
 | `crc32(input)` | The CRC-32 (IEEE 802.3) checksum as an unsigned 32-bit integer. |
@@ -5714,7 +5720,24 @@ print(crc32("123456789")); // 3421780262 (0xCBF43926)
 SHA-256, SHA-1 and their HMAC forms are implemented over 32-bit arithmetic and
 SHA-512, SHA-384 and HMAC-SHA512 over 64-bit words, so the module is plain Oskel
 and the three engines agree byte for byte (the standard library's fixture pins
-FIPS 180-4's values, including the 111/112-byte padding boundary). It is not a
+FIPS 180-4's values, including the 111/112-byte padding boundary).
+
+SHA-3 and SHAKE are the Keccak sponge (FIPS 202): the permutation is the same
+for all six functions and only the rate (the block the sponge absorbs) and the
+domain-separation suffix differ -- `0x06` for SHA-3, `0x1F` for SHAKE.
+
+BLAKE2 (RFC 7693) is the other modern family, and the only one here with a
+**keyed** form: `key` makes `blake2b`/`blake2s` a MAC in one pass over the
+message, where HMAC hashes twice. `salt` and `person` are fixed-width fields of
+the parameter block, so a value of the wrong length is refused rather than
+padded, and `digestSize` changes the digest length without changing the
+function (a 20-byte BLAKE2b is not a truncated 64-byte one: the width is in the
+initial state). A
+64-bit lane above `2^63-1` is written as its two's-complement negative, because
+an integer literal that large does not parse, which is also how the SHA-512
+round constants are spelled. The fixture pins the empty and `abc` vectors and
+the rate boundary, where the padding suffix and `0x80` share the last byte of a
+block (`136` bytes for SHA3-256) and the neighbours straddle it. It is not a
 streaming API and not a replacement for a vetted crypto library when the threat
 model needs one: it has no AES and no constant-time digest, and key derivation
 lives in `std.security` (`deriveKey` for a password, `hkdf` for a secret).

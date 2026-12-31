@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 9 | 8 | 1 | 59 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 10 | 8 | 1 | 59 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 6 | 4 | 9 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
-| | **Total** | **0** | **10** | **30** | **16** | **238** | **56** |
+| 20 | Tooling and project | 0 | 0 | 6 | 2 | 34 | 8 |
+| | **Total** | **0** | **11** | **30** | **17** | **238** | **58** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2007,6 +2007,34 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     that puts the class in a second module and reads a module-level `let` from
     one of its methods.
 
+79. **[P1]** An arm64 image answers `type 'array' has no member 'push'` (the same
+    for a string or a range method) when a bound method is **read as a value**
+    or when a **jump sits between the `GETTABLE` and the `CALL`**. The second
+    shape is the common one: a ternary, `&&` or `||` in the argument list emits
+    a branch, `fusedMemberCalls` stops at it (a window it cannot prove straight
+    line), and the unfused `GETTABLE` arm of `src/frontend/native/arm64_lower.cpp`
+    answers only `length`/`byteLength` for an array or a string -- every other
+    name reaches `failNoMember`. So `xs.push(c ? a : b)` and `let f = xs.push`
+    both die at run time on arm64 while the VM, x86-64 and WebAssembly answer
+    them, and `std/hash`'s BLAKE2 key block was the first stdlib code to hit it
+    (`message.push(k < len(key) ? key[k] : 0)`); it now assigns the byte to a
+    local first, which is the workaround for a user program too.
+
+    A plain map is not affected: its arm calls `oskel_bind_method`, because a
+    class's methods live in the map's method table. An array, a string and a
+    range have no such table -- their bodies are selected by the *fusion*, at
+    compile time -- so nothing at run time can hand back a closure over one.
+
+    **What unblocks it:** the binder the WebAssembly backend already has.
+    `emitMethodValue` there builds a closure whose first upvalue is a cell
+    holding the receiver and whose `flags` word is the selector, and
+    `methodDispatch` turns that selector into the four-argument call; arm64
+    needs the same pair (a selector-numbered body table plus a
+    `memberGet`-shaped runtime helper that returns such a closure), which is
+    why this is a feature and not a patch. `tests/native_build_bound_call.oskl`
+    already walks every selector of the four families and is on the x86-64 and
+    WebAssembly lists, so it becomes the arm64 gate the day the binder lands.
+
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 3. **[P2]** `Range::length` saturates to `INT64_MAX`; `toArray` then fails for
@@ -2043,6 +2071,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     a deoptimization path in the JIT or a language decision to box wide
     integers, with the `memory` row (5-11% of a 33.2 MiB peak) as the number
     the change has to beat. The reasoning is in `docs/architecture.md` §3.2.
+
 
 13. **[P3]** Reclaiming an arena chunk on Windows. The sweep hands an empty
     chunk back through the `arenaFree` handle on Linux (both modes); the two
@@ -2256,6 +2285,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `withVisible(false)` as the escape -- is documented in `docs/ui.md` and is
     **not** this item: covering a page needs the compositing surface §20 item 54
     describes, not a channel.
+
+77. **[P3] Three `class` diagnostics are not ported yet.** The `class`
+    desugaring itself is (`compiler/src/oskelc/parser.oskl`, PHASE 17.3), so
+    every program the reference accepts produces the same tree, byte for byte.
+    What is missing is the checks that *reject* one, and each is a walk the
+    slice does not carry: a `super(...)` call is not parsed at all (`super` is a
+    keyword the expression grammar has no form for), so a child whose `init`
+    calls one is refused as `expected an expression, found 'super'`; the
+    `@Override` assertion is recorded on the method (`override=1`, which the
+    dump shows) but never verified against the parent or an implemented
+    interface; and `implements` is parsed and merged into the class shape
+    without checking that the class provides what the interface requires. A
+    fourth, `init` must assign every non-nullable field without a default, is a
+    syntactic walk over `init`'s body (`collectSelfWrites` in the reference) and
+    is skipped for the same reason. What unblocks them is the diagnostic slice:
+    the checker's work is `tests/errors/` compared one file at a time, and that
+    is where these four belong, with `super`'s expression form as its own small
+    piece of the grammar. Until then a fixture the reference rejects is reported
+    as a parse error or not at all -- never as a wrong tree.
 
 76. **[P2] The self-hosted front end reads its source through a decoded
     string, so it cannot report an invalid UTF-8 byte.** PHASE 17.1 replaced the

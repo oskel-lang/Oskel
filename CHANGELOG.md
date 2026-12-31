@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.hash`: BLAKE2b and BLAKE2s (RFC 7693).** `blake2b`/`blake2s` (with the
+  `...Hex` forms) take an optional options map: `key` (up to 64/32 bytes) makes
+  the call a keyed MAC in one pass, `digestSize` picks the output width,
+  `salt`/`person` are the parameter block's fixed-width fields, and a value of
+  the wrong width is refused rather than padded. The fixtures pin the empty,
+  `abc`, keyed, short-digest and salted vectors plus the block boundary (128
+  bytes for BLAKE2b, 64 for BLAKE2s) and run byte for byte on the VM, both AOT
+  emitters, WebAssembly and arm64 under qemu.
+- **`std.hash`: SHA-3 and SHAKE (FIPS 202).** `sha3_224/256/384/512` (with the
+  `...Hex` forms) and the extensible-output `shake128`/`shake256`, over one
+  Keccak-f[1600] sponge: only the rate and the domain-separation suffix differ
+  between the six functions. The fixtures pin the standard's empty and `abc`
+  vectors and the rate boundary, where the padding suffix and `0x80` share the
+  last byte of a block, and the module stays plain Oskel, so the VM, both AOT
+  emitters, WebAssembly and arm64 under qemu agree byte for byte.
 - **`std.totp`: HOTP (RFC 4226) and TOTP (RFC 6238).** `hotp` is the
   counter-based code and `totp` the same primitive with the counter read off
   the clock; `verifyHotp`/`verifyTotp` compare in constant time inside a drift
@@ -21,6 +36,7 @@ may change between minor versions.
   SHA-1, SHA-256 and SHA-512 -- and they run byte for byte on the VM, both AOT
   emitters and WebAssembly. `std.hash` gained `hmacSha1`/`hmacSha1Hex` for the
   default algorithm.
+>>>>>>> origin/main
 - **`std.jwt`: JSON Web Tokens over HMAC (`HS256`, `HS384`, `HS512`).**
   `sign` writes the compact token and `tryVerify`/`verify` check it. The three
   decisions that make an HMAC JWT safe are the module's, not the caller's: the

@@ -27,6 +27,85 @@ assert(sha512Hex([0, 1, 2, 255]) == "05fa024a59c6b7005c7cb0fc77e1eba000b8e157d04
 assert(sha384Hex("") == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b", "sha384 empty");
 assert(sha384Hex("abc") == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7", "sha384 abc");
 assert(sha384Hex("a".repeat(112)) == "187d4e07cb306103c69967bf544d0dfbe9042577599c73c330abc0cb64c61236d5ed565ee19119d8c31779a38f791fcd", "sha384 112a");
+// FIPS 202: SHA-3 and SHAKE, pinned to the standard's own vectors (empty and
+// "abc") and to the rate boundary, where the padding suffix and 0x80 share the
+// last byte of a block (136 bytes for SHA3-256) and the neighbours straddle it.
+assert(sha3_224Hex("") == "6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7", "sha3-224 empty");
+assert(sha3_256Hex("") == "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a", "sha3-256 empty");
+assert(sha3_384Hex("") == "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004", "sha3-384 empty");
+assert(sha3_512Hex("") == "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26", "sha3-512 empty");
+assert(sha3_256Hex("abc") == "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532", "sha3-256 abc");
+assert(sha3_512Hex("abc") == "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0", "sha3-512 abc");
+assert(shake128Hex("", 32) == "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26", "shake128 empty");
+assert(shake256Hex("", 64) == "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be", "shake256 empty");
+assert(shake128Hex("abc", 64) == "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc844c50af32acd3f2cdd066568706f509bc1bdde58295dae3f891a9a0fca578378", "shake128 abc");
+assert(shake256Hex("abc", 200) == "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e41385141204f329979fd3047a13c5657724ada64d2470157b3cdc288620944d78dbcddbd912993f0913f164fb2ce95131a2d09a3e6d51cbfc622720d7a75c6334e8a2d7ec71a7cc29cf0ea610eeff1a588290a53000faa79932becec0bd3cd0b33a7e5d397fed1ada9442b99903f4dcfd8559ed3950faf40fe6f3b5d710ed3b677513771af6bfe119", "shake256 abc 200");
+let keccakBlock = [];
+var keccakByte = 0;
+while (keccakByte < 135) {
+  keccakBlock.push((keccakByte * 37 + 11) % 256);
+  keccakByte = keccakByte + 1;
+}
+assert(sha3_256Hex(keccakBlock) == "3aa81a5b233ce753b2ab56b3c922338134eb11b8dc3d877d0bc8d19751684b76", "sha3-256 135 bytes");
+keccakBlock.push(142);
+assert(sha3_256Hex(keccakBlock) == "9f065722983c1b643b3fabbed6e791f6d74f77e6cf5a2d38c07c124465ed5d9f", "sha3-256 136 bytes (padding in one byte)");
+keccakBlock.push(179);
+assert(sha3_256Hex(keccakBlock) == "30efe517346c818828634cb8a3eb3538c14bc2f280132cf0261ed18a7dd85a8b", "sha3-256 137 bytes");
+assert(len(sha3_224("")) == 28 && len(sha3_256("")) == 32 && len(sha3_384("")) == 48 && len(sha3_512("")) == 64, "sha3 lengths");
+assert(len(shake128("x", 0)) == 0 && len(shake128("x", 1)) == 1 && len(shake128("x", 169)) == 169, "shake lengths");
+
+// RFC 7693: BLAKE2b and BLAKE2s, with the keyed, short-digest and salted forms.
+// 128 bytes is exactly one BLAKE2b block and 64 one BLAKE2s block, so the last
+// block is full and the finalisation flag is what separates them from 129/65.
+let blakeKey = [];
+let blakeSalt16 = [];
+let blakeSalt8 = [];
+var blakeByte = 0;
+while (blakeByte < 32) {
+  blakeKey.push(blakeByte);
+  blakeByte = blakeByte + 1;
+}
+blakeByte = 0;
+while (blakeByte < 16) {
+  blakeSalt16.push(0xA0 + blakeByte);
+  blakeByte = blakeByte + 1;
+}
+blakeByte = 0;
+while (blakeByte < 8) {
+  blakeSalt8.push(0x10 + blakeByte);
+  blakeByte = blakeByte + 1;
+}
+assert(blake2bHex("") == "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce", "blake2b empty");
+assert(blake2bHex("abc") == "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923", "blake2b abc");
+assert(blake2sHex("") == "69217a3079908094e11121d042354a7c1f55b6482ca1a51e1b250dfd1ed0eef9", "blake2s empty");
+assert(blake2sHex("abc") == "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982", "blake2s abc");
+assert(blake2bHex("abc", {"key": blakeKey}) == "9af0244b7da7fe29d90a89727e06a0c93977ce1ad7edcb76ac0b24142194ea00c77be4a1d3fededd31d5a593625a508e742fc90d708f8b48a5c246e4e8e42d94", "blake2b keyed");
+assert(blake2sHex("abc", {"key": blakeKey}) == "a281f725754969a702f6fe36fc591b7def866e4b70173ece402fc01c064d6b65", "blake2s keyed");
+assert(blake2bHex("abc", {"digestSize": 20}) == "384264f676f39536840523f284921cdc68b6846b", "blake2b digestSize 20");
+assert(blake2sHex("abc", {"digestSize": 16}) == "aa4938119b1dc7b87cbad0ffd200d0ae", "blake2s digestSize 16");
+assert(blake2bHex("abc", {"salt": blakeSalt16}) == "b47596e85f33a9da98ca24cc3c06af94b64047fcc976ba4ab3b68d82dd707faaa278cd31df90bf6ed23f48148eee54010c60568ddf3bf4ed200a6c8b4048f232", "blake2b salt");
+assert(blake2sHex("abc", {"person": blakeSalt8}) == "0409f98771cbd4333c78d6e2a5f559dce04517c7ec0033c43271a63e4db27256", "blake2s person");
+let blakeBlock = [];
+blakeByte = 0;
+while (blakeByte < 128) {
+  blakeBlock.push((blakeByte * 37 + 11) % 256);
+  blakeByte = blakeByte + 1;
+}
+assert(blake2bHex(blakeBlock) == "d6c9b71996f650444b1c8e121c9440c263d609d8a5fcc70d4dff5fa8ea7c108f3e50c73dc04c3efeb6f03816a4edda920307eacd767dd96f5c46ea1204a253c1", "blake2b 128 bytes");
+assert(blake2bHex(blakeBlock) != "8768b618745af3659b27d0f1fe30760e02d14a42d56abf416c5c907cc0c1d5ac16142e2d506ab9fef557348d599ac03d0166877922f63508aa61fd2f247cbea7", "the 129-byte digest differs");
+blakeBlock.push(139);
+assert(blake2bHex(blakeBlock) == "8768b618745af3659b27d0f1fe30760e02d14a42d56abf416c5c907cc0c1d5ac16142e2d506ab9fef557348d599ac03d0166877922f63508aa61fd2f247cbea7", "blake2b 129 bytes");
+let blakeSmall = [];
+blakeByte = 0;
+while (blakeByte < 64) {
+  blakeSmall.push((blakeByte * 37 + 11) % 256);
+  blakeByte = blakeByte + 1;
+}
+assert(blake2sHex(blakeSmall) == "ea02c165725b42ba04a1e9eb5a12ad5db75d52297b69d83b8ce11895d144a8f4", "blake2s 64 bytes");
+blakeSmall.push(75);
+assert(blake2sHex(blakeSmall) == "ce85d4e6a3820eaca8d06a596b9c8e2dc1564a1f9ff270df917e1c6aad64a019", "blake2s 65 bytes");
+assert(len(blake2b("x")) == 64 && len(blake2s("x")) == 32, "default digest widths");
+
 assert(hmacSha512Hex("key", "The quick brown fox jumps over the lazy dog") == "b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a", "hmac-sha512");
 // RFC 2202 section 3, case 2 (a short key) and case 6's shape: an 80-byte key,
 // longer than the 64-byte block, is hashed before it pads.
