@@ -32,22 +32,22 @@ var _running: bool = false;
 var _nextId: int = 0;
 
 fn _newId(): int {
-  _nextId = _nextId + 1;
-  return _nextId;
+    _nextId = _nextId + 1;
+    return _nextId;
 }
 
 // Identity is the numeric id: `==` is structural for a class instance (a map
 // at run time), so `indexOf`/`contains` would confuse two observers with the
 // same fields.
 fn _indexOfId(items: array, id: int): int {
-  var i = 0;
-  while (i < len(items)) {
-    if (items[i]._id == id) {
-      return i;
+    var i = 0;
+    while (i < len(items)) {
+        if (items[i]._id == id) {
+            return i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return -1;
+    return -1;
 }
 
 /**
@@ -55,63 +55,63 @@ fn _indexOfId(items: array, id: int): int {
  * per `flush` for which something it read changed. `dispose` unsubscribes it.
  */
 class Effect {
-  _id: int;
-  _fn: function;
-  _sources: array = [];
-  _queued: bool = false;
-  _disposed: bool = false;
+    _id: int;
+    _fn: function;
+    _sources: array = [];
+    _queued: bool = false;
+    _disposed: bool = false;
 
-  /** Creates the effect and runs it once. */
-  fn init(body: function) {
-    self._id = _newId();
-    self._fn = body;
-    self.run();
-  }
+    /** Creates the effect and runs it once. */
+    fn init(body: function) {
+        self._id = _newId();
+        self._fn = body;
+        self.run();
+    }
 
-  /** Runs the effect, re-collecting its dependencies. */
-  fn run(): void {
-    self._queued = false;
-    if (self._disposed) {
-      return;
+    /** Runs the effect, re-collecting its dependencies. */
+    fn run(): void {
+        self._queued = false;
+        if (self._disposed) {
+            return;
+        }
+        for source in self._sources {
+            source._removeObserver(self);
+        }
+        self._sources.clear();
+        let previous = _current;
+        _current = self;
+        defer {
+            _current = previous;
+        }
+        self._fn();
     }
-    for source in self._sources {
-      source._removeObserver(self);
-    }
-    self._sources.clear();
-    let previous = _current;
-    _current = self;
-    defer {
-      _current = previous;
-    }
-    self._fn();
-  }
 
-  fn _addSource(source: any): void {
-    if (_indexOfId(self._sources, source._id) < 0) {
-      self._sources.push(source);
-      source._addObserver(self);
+    fn _addSource(source: any): void {
+        if (_indexOfId(self._sources, source._id) < 0) {
+            self._sources.push(source);
+            source._addObserver(self);
+        }
     }
-  }
 
-  /** Queues the effect for the next `flush`. */
-  fn invalidate(): void {
-    if (!self._disposed && !self._queued) {
-      self._queued = true;
-      _pending.push(self);
+    /** Queues the effect for the next `flush`. */
+    fn invalidate(): void {
+        if (!self._disposed && !self._queued) {
+            self._queued = true;
+            _pending.push(self);
+        }
     }
-  }
 
-  /** Unsubscribes the effect; a later change does not run it. */
-  fn dispose(): void {
-    if (self._disposed) {
-      return;
+    /** Unsubscribes the effect; a later change does not run it. */
+    fn dispose(): void {
+        if (self._disposed) {
+            return;
+        }
+        for source in self._sources {
+            source._removeObserver(self);
+        }
+        self._sources.clear();
+        self._disposed = true;
     }
-    for source in self._sources {
-      source._removeObserver(self);
-    }
-    self._sources.clear();
-    self._disposed = true;
-  }
 }
 
 /**
@@ -120,96 +120,96 @@ class Effect {
  * last read; `peek` does the same without subscribing the caller.
  */
 class Computed {
-  _id: int;
-  _compute: function;
-  _value: any;
-  _dirty: bool = true;
-  _sources: array = [];
-  _observers: array = [];
+    _id: int;
+    _compute: function;
+    _value: any;
+    _dirty: bool = true;
+    _sources: array = [];
+    _observers: array = [];
 
-  /** Creates the computed; the first `get` runs `compute`. */
-  fn init(compute: function) {
-    self._id = _newId();
-    self._compute = compute;
-    self._value = nil;
-  }
-
-  /** Returns the value, recomputing when a dependency changed. */
-  fn get(): any {
-    if (_current != nil) {
-      _current._addSource(self);
+    /** Creates the computed; the first `get` runs `compute`. */
+    fn init(compute: function) {
+        self._id = _newId();
+        self._compute = compute;
+        self._value = nil;
     }
-    if (self._dirty) {
-      self._recompute();
-    }
-    return self._value;
-  }
 
-  /** Returns the value without subscribing the current observer. */
-  fn peek(): any {
-    if (self._dirty) {
-      self._recompute();
+    /** Returns the value, recomputing when a dependency changed. */
+    fn get(): any {
+        if (_current != nil) {
+            _current._addSource(self);
+        }
+        if (self._dirty) {
+            self._recompute();
+        }
+        return self._value;
     }
-    return self._value;
-  }
 
-  /** Returns a computed derived from this one. */
-  fn map(body: function): Computed {
-    return Computed(() => body(self.get()));
-  }
-
-  /** Runs `fn` with this value whenever the value changes. */
-  fn watch(body: function): Effect {
-    return Effect(() => {
-      _ = body(self.get());
-    });
-  }
-
-  fn _recompute(): void {
-    for source in self._sources {
-      source._removeObserver(self);
+    /** Returns the value without subscribing the current observer. */
+    fn peek(): any {
+        if (self._dirty) {
+            self._recompute();
+        }
+        return self._value;
     }
-    self._sources.clear();
-    let previous = _current;
-    _current = self;
-    defer {
-      _current = previous;
-    }
-    self._value = self._compute();
-    self._dirty = false;
-  }
 
-  fn _addSource(source: any): void {
-    if (_indexOfId(self._sources, source._id) < 0) {
-      self._sources.push(source);
-      source._addObserver(self);
+    /** Returns a computed derived from this one. */
+    fn map(body: function): Computed {
+        return Computed(() => body(self.get()));
     }
-  }
 
-  fn _addObserver(observer: any): void {
-    if (_indexOfId(self._observers, observer._id) < 0) {
-      self._observers.push(observer);
+    /** Runs `fn` with this value whenever the value changes. */
+    fn watch(body: function): Effect {
+        return Effect(() => {
+            _ = body(self.get());
+        });
     }
-  }
 
-  fn _removeObserver(observer: any): void {
-    let at = _indexOfId(self._observers, observer._id);
-    if (at >= 0) {
-      self._observers.removeAt(at);
+    fn _recompute(): void {
+        for source in self._sources {
+            source._removeObserver(self);
+        }
+        self._sources.clear();
+        let previous = _current;
+        _current = self;
+        defer {
+            _current = previous;
+        }
+        self._value = self._compute();
+        self._dirty = false;
     }
-  }
 
-  /** Marks the value dirty and notifies its observers. */
-  fn invalidate(): void {
-    if (!self._dirty) {
-      self._dirty = true;
-      var i = 0;
-      while (i < len(self._observers)) {
-        self._observers[i].invalidate();
-        i = i + 1;
-      }
+    fn _addSource(source: any): void {
+        if (_indexOfId(self._sources, source._id) < 0) {
+            self._sources.push(source);
+            source._addObserver(self);
+        }
     }
-  }
+
+    fn _addObserver(observer: any): void {
+        if (_indexOfId(self._observers, observer._id) < 0) {
+            self._observers.push(observer);
+        }
+    }
+
+    fn _removeObserver(observer: any): void {
+        let at = _indexOfId(self._observers, observer._id);
+        if (at >= 0) {
+            self._observers.removeAt(at);
+        }
+    }
+
+    /** Marks the value dirty and notifies its observers. */
+    fn invalidate(): void {
+        if (!self._dirty) {
+            self._dirty = true;
+            var i = 0;
+            while (i < len(self._observers)) {
+                self._observers[i].invalidate();
+                i = i + 1;
+            }
+        }
+    }
 }
 
 /**
@@ -217,83 +217,83 @@ class Computed {
  * effects; `flush` runs them. `peek` reads without subscribing.
  */
 class Signal {
-  _id: int;
-  _value: any;
-  _observers: array = [];
+    _id: int;
+    _value: any;
+    _observers: array = [];
 
-  /** Creates the signal with `value`. */
-  fn init(value: any) {
-    self._id = _newId();
-    self._value = value;
-  }
-
-  /** Returns the value, subscribing the current computed or effect. */
-  fn get(): any {
-    if (_current != nil) {
-      _current._addSource(self);
+    /** Creates the signal with `value`. */
+    fn init(value: any) {
+        self._id = _newId();
+        self._value = value;
     }
-    return self._value;
-  }
 
-  /** Returns the value without subscribing the current observer. */
-  fn peek(): any {
-    return self._value;
-  }
-
-  /** Stores `value` and queues the dependents. */
-  fn set(value: any): void {
-    self._value = value;
-    var i = 0;
-    while (i < len(self._observers)) {
-      self._observers[i].invalidate();
-      i = i + 1;
+    /** Returns the value, subscribing the current computed or effect. */
+    fn get(): any {
+        if (_current != nil) {
+            _current._addSource(self);
+        }
+        return self._value;
     }
-  }
 
-  /** Stores `fn(value)`. */
-  fn update(body: function): void {
-    self.set(body(self._value));
-  }
-
-  /** Returns a computed derived from this signal. */
-  fn map(body: function): Computed {
-    return Computed(() => body(self.get()));
-  }
-
-  /** Runs `fn` with the value whenever it changes. */
-  fn watch(body: function): Effect {
-    return Effect(() => {
-      _ = body(self.get());
-    });
-  }
-
-  fn _addObserver(observer: any): void {
-    if (_indexOfId(self._observers, observer._id) < 0) {
-      self._observers.push(observer);
+    /** Returns the value without subscribing the current observer. */
+    fn peek(): any {
+        return self._value;
     }
-  }
 
-  fn _removeObserver(observer: any): void {
-    let at = _indexOfId(self._observers, observer._id);
-    if (at >= 0) {
-      self._observers.removeAt(at);
+    /** Stores `value` and queues the dependents. */
+    fn set(value: any): void {
+        self._value = value;
+        var i = 0;
+        while (i < len(self._observers)) {
+            self._observers[i].invalidate();
+            i = i + 1;
+        }
     }
-  }
+
+    /** Stores `fn(value)`. */
+    fn update(body: function): void {
+        self.set(body(self._value));
+    }
+
+    /** Returns a computed derived from this signal. */
+    fn map(body: function): Computed {
+        return Computed(() => body(self.get()));
+    }
+
+    /** Runs `fn` with the value whenever it changes. */
+    fn watch(body: function): Effect {
+        return Effect(() => {
+            _ = body(self.get());
+        });
+    }
+
+    fn _addObserver(observer: any): void {
+        if (_indexOfId(self._observers, observer._id) < 0) {
+            self._observers.push(observer);
+        }
+    }
+
+    fn _removeObserver(observer: any): void {
+        let at = _indexOfId(self._observers, observer._id);
+        if (at >= 0) {
+            self._observers.removeAt(at);
+        }
+    }
 }
 
 /** Creates a signal holding `value`. */
 fn signal(value: any): Signal {
-  return Signal(value);
+    return Signal(value);
 }
 
 /** Creates a computed value from `compute`. */
 fn computed(compute: function): Computed {
-  return Computed(compute);
+    return Computed(compute);
 }
 
 /** Creates an effect from `fn`; it runs once immediately. */
 fn effect(body: function): Effect {
-  return Effect(body);
+    return Effect(body);
 }
 
 /**
@@ -301,35 +301,35 @@ fn effect(body: function): Effect {
  * calls it once per frame; a headless caller calls it before `layout`.
  */
 fn flush(): bool {
-  if (_running) {
-    return false;
-  }
-  _running = true;
-  defer {
-    _running = false;
-  }
-  var ran = false;
-  var index = 0;
-  var guard = 0;
-  while (index < len(_pending) && guard < 10000) {
-    let effect = _pending[index];
-    index = index + 1;
-    if (!effect._disposed) {
-      effect.run();
-      ran = true;
+    if (_running) {
+        return false;
     }
-    guard = guard + 1;
-  }
-  _pending.clear();
-  return ran;
+    _running = true;
+    defer {
+        _running = false;
+    }
+    var ran = false;
+    var index = 0;
+    var guard = 0;
+    while (index < len(_pending) && guard < 10000) {
+        let effect = _pending[index];
+        index = index + 1;
+        if (!effect._disposed) {
+            effect.run();
+            ran = true;
+        }
+        guard = guard + 1;
+    }
+    _pending.clear();
+    return ran;
 }
 
 /** Runs `fn` without subscribing the current computed or effect. */
 fn untrack(body: function): any {
-  let previous = _current;
-  _current = nil;
-  defer {
-    _current = previous;
-  }
-  return body();
+    let previous = _current;
+    _current = nil;
+    defer {
+        _current = previous;
+    }
+    return body();
 }

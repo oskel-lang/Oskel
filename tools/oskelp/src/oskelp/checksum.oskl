@@ -25,28 +25,28 @@ const _prefix = "sha256:";
 // Every regular file under `directory`, sorted by its `/`-separated relative
 // path. The registry marker is metadata, not content.
 fn _files(directory: string): array {
-  let entries = [];
-  for entry in dirs.walk(directory) {
-    if (dirs.isDir(entry)) {
-      continue;
+    let entries = [];
+    for entry in dirs.walk(directory) {
+        if (dirs.isDir(entry)) {
+            continue;
+        }
+        let relative = path.relative(directory, entry);
+        if (relative == ".yanked") {
+            continue;
+        }
+        entries.push(relative);
     }
-    let relative = path.relative(directory, entry);
-    if (relative == ".yanked") {
-      continue;
-    }
-    entries.push(relative);
-  }
-  entries.sort();
-  return entries;
+    entries.sort();
+    return entries;
 }
 
 /** Returns the `sha256:<hex>` content hash of the package at `directory`. */
 @MustUse
 fn packageHash(directory: string): string {
-  var canonical = "";
-  for relative in _files(directory) {
-    let content = fs.readText(path.join(directory, relative));
-    canonical = canonical + relative + "\n" + str(len(content)) + "\n" + content + "\n";
-  }
-  return _prefix + hash.sha256Hex(canonical);
+    var canonical = "";
+    for relative in _files(directory) {
+        let content = fs.readText(path.join(directory, relative));
+        canonical = canonical + relative + "\n" + str(len(content)) + "\n" + content + "\n";
+    }
+    return _prefix + hash.sha256Hex(canonical);
 }

@@ -14,29 +14,29 @@ var clicks = 0;
 var root = nil;
 
 fn content(): any {
-  return ui.Column(12, [
-  ui.Text("Hello, Oskel!", 28),
-  ui.Text("This window is a tree of widgets.", 16).withColor(0xFF6B7280),
-  ui.Text(clicks == 0 ? "No clicks yet." : "Clicks: " + str(clicks), 16),
-  ui.Button("Say hello", () => {
-    clicks = clicks + 1;
-    root.child = content();
-  }),
-  ]);
+    return ui.Column(12, [
+    ui.Text("Hello, Oskel!", 28),
+    ui.Text("This window is a tree of widgets.", 16).withColor(0xFF6B7280),
+    ui.Text(clicks == 0 ? "No clicks yet." : "Clicks: " + str(clicks), 16),
+    ui.Button("Say hello", () => {
+        clicks = clicks + 1;
+        root.child = content();
+    }),
+    ]);
 }
 
 root = ui.Window("Hello, Oskel", WIDTH, HEIGHT, ui.Padding(24, content()));
 
 let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
-  ui.layout(root, WIDTH, HEIGHT);
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    ui.layout(root, WIDTH, HEIGHT);
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Hello, Oskel", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Hello, Oskel", root, WIDTH, HEIGHT, 0);
 }

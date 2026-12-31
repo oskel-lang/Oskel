@@ -23,188 +23,188 @@ import std.net as _net;
 /** An HTTP/1.1 request: method, target, authority and fields. */
 
 class Request {
-  /** The request method. */
-  method: string;
-  /** The URL scheme, when the target is absolute. */
-  scheme: string?;
-  /** The authority host, when the request carries one. */
-  host: string?;
-  /** The authority port, when the request carries one. */
-  port: int?;
-  /** The request target. */
-  target: string;
-  /** The HTTP version (`HTTP/1.1`). */
-  version: string;
-  /** The header fields, in order. */
-  headers: array;
-  /** The message body, as text when it is valid UTF-8. */
-  body: string;
-  /** The message body, as raw bytes when it is not text. */
-  bodyBytes: array;
-  /** True when the body was set with `setBodyBytes` and is not text. */
-  hasBinaryBody: bool;
+    /** The request method. */
+    method: string;
+    /** The URL scheme, when the target is absolute. */
+    scheme: string?;
+    /** The authority host, when the request carries one. */
+    host: string?;
+    /** The authority port, when the request carries one. */
+    port: int?;
+    /** The request target. */
+    target: string;
+    /** The HTTP version (`HTTP/1.1`). */
+    version: string;
+    /** The header fields, in order. */
+    headers: array;
+    /** The message body, as text when it is valid UTF-8. */
+    body: string;
+    /** The message body, as raw bytes when it is not text. */
+    bodyBytes: array;
+    /** True when the body was set with `setBodyBytes` and is not text. */
+    hasBinaryBody: bool;
 
-  // `url` is an absolute URL, an origin-form target (`/path?q`), `*` or an
-  // authority (`host:port`, the form `CONNECT` sends). A malformed one is
-  // rejected with the message `std.http.parseRequest` would report.
-  /** Builds a request for `method` and `url`. */
-  fn init(method: string, url: any): void {
-    if (!_headers.isValidName(method)) {
-      panic("std.http.Request: '" + str(method) + "' is not a valid method");
+    // `url` is an absolute URL, an origin-form target (`/path?q`), `*` or an
+    // authority (`host:port`, the form `CONNECT` sends). A malformed one is
+    // rejected with the message `std.http.parseRequest` would report.
+    /** Builds a request for `method` and `url`. */
+    fn init(method: string, url: any): void {
+        if (!_headers.isValidName(method)) {
+            panic("std.http.Request: '" + str(method) + "' is not a valid method");
+        }
+        let classified = _target.classify(url);
+        if (!classified.ok) {
+            panic(classified.error);
+        }
+        self.method = method;
+        self.scheme = classified.scheme;
+        self.host = classified.host;
+        self.port = classified.port;
+        self.target = classified.target;
+        self.version = "HTTP/1.1";
+        self.headers = [];
+        self.body = "";
+        self.bodyBytes = [];
+        self.hasBinaryBody = false;
     }
-    let classified = _target.classify(url);
-    if (!classified.ok) {
-      panic(classified.error);
+
+    /** Replaces the method. */
+    fn setMethod(method: string): void {
+        if (!_headers.isValidName(method)) {
+            panic("std.http.Request: '" + str(method) + "' is not a valid method");
+        }
+        self.method = method;
     }
-    self.method = method;
-    self.scheme = classified.scheme;
-    self.host = classified.host;
-    self.port = classified.port;
-    self.target = classified.target;
-    self.version = "HTTP/1.1";
-    self.headers = [];
-    self.body = "";
-    self.bodyBytes = [];
-    self.hasBinaryBody = false;
-  }
 
-  /** Replaces the method. */
-  fn setMethod(method: string): void {
-    if (!_headers.isValidName(method)) {
-      panic("std.http.Request: '" + str(method) + "' is not a valid method");
+    // True when the message carries an authority to send a `Host` field for.
+    /** True when the request target carries an authority. */
+    fn hasAuthority(): bool {
+        return self.host != nil && str(self.host) != "";
     }
-    self.method = method;
-  }
 
-  // True when the message carries an authority to send a `Host` field for.
-  /** True when the request target carries an authority. */
-  fn hasAuthority(): bool {
-    return self.host != nil && str(self.host) != "";
-  }
-
-  // `host:port` text of the authority, with the port only when the URL carried
-  // one. An IPv6 address is always bracketed, port or not: a `Host` field has
-  // to be `[::1]`, and `joinHostPort` only brackets the form that carries a
-  // port.
-  /** Returns the authority of the target, or `nil`. */
-  fn authority(): string ? {
-    if (!self.hasAuthority()) {
-      return nil;
+    // `host:port` text of the authority, with the port only when the URL carried
+    // one. An IPv6 address is always bracketed, port or not: a `Host` field has
+    // to be `[::1]`, and `joinHostPort` only brackets the form that carries a
+    // port.
+    /** Returns the authority of the target, or `nil`. */
+    fn authority(): string ? {
+        if (!self.hasAuthority()) {
+            return nil;
+        }
+        var host = str(self.host);
+        if (host[0] == "[" && host[len(host) - 1] == "]") {
+            host = host[1 : len(host) - 1];
+        }
+        if (self.port == nil || self.port == "") {
+            if (_net.isIPv6(host)) {
+                return "[" + host + "]";
+            }
+            return host;
+        }
+        return _net.joinHostPort(host, self.port);
     }
-    var host = str(self.host);
-    if (host[0] == "[" && host[len(host) - 1] == "]") {
-      host = host[1 : len(host) - 1];
+
+    /** Replaces every value of `name`. */
+    fn setHeader(name: string, value: string): void {
+        _headers.set(self.headers, name, value);
     }
-    if (self.port == nil || self.port == "") {
-      if (_net.isIPv6(host)) {
-        return "[" + host + "]";
-      }
-      return host;
+
+    // Appends `name: value` even when the name is already there, for a
+    // repeatable field.
+    /** Appends a value to `name`. */
+    fn addHeader(name: string, value: string): void {
+        _headers.append(self.headers, name, value);
     }
-    return _net.joinHostPort(host, self.port);
-  }
 
-  /** Replaces every value of `name`. */
-  fn setHeader(name: string, value: string): void {
-    _headers.set(self.headers, name, value);
-  }
-
-  // Appends `name: value` even when the name is already there, for a
-  // repeatable field.
-  /** Appends a value to `name`. */
-  fn addHeader(name: string, value: string): void {
-    _headers.append(self.headers, name, value);
-  }
-
-  /** Returns the first value of `name`, or `nil`. */
-  fn getHeader(name: string): string ? {
-    return _headers.get(self.headers, name);
-  }
-
-  /** Returns every value of `name`. */
-  fn getAllHeaders(name : string): array {
-    return _headers.getAll(self.headers, name);
-  }
-
-  /** True when `name` is present. */
-  fn hasHeader(name: string): bool {
-    return _headers.has(self.headers, name);
-  }
-
-  /** Removes every value of `name` and returns how many it removed. */
-  fn removeHeader(name: string): int {
-    return _headers.remove(self.headers, name);
-  }
-
-  /** Returns the field names in order, without duplicates. */
-  fn headerNames(): array {
-    return _headers.names(self.headers);
-  }
-
-  // Replaces the body with raw bytes. Every value must be 0..255; the body is
-  // not validated as UTF-8, so a caller that has text sets `body` instead.
-  /** Sets a binary body from `values`. */
-  fn setBodyBytes(values: array): void {
-    for value in values {
-      if (type(value) != "int" || value < 0 || value > 255) {
-        panic("std.http.Request.setBodyBytes: '" + str(value) + "' is not a byte");
-      }
+    /** Returns the first value of `name`, or `nil`. */
+    fn getHeader(name: string): string ? {
+        return _headers.get(self.headers, name);
     }
-    self.bodyBytes = values;
-    self.hasBinaryBody = true;
-    self.body = "";
-  }
 
-  /** Returns the body's byte length, binary or text. */
-  fn bodyByteLength(): int {
-    if (self.hasBinaryBody) {
-      return len(self.bodyBytes);
+    /** Returns every value of `name`. */
+    fn getAllHeaders(name : string): array {
+        return _headers.getAll(self.headers, name);
     }
-    return _bytes.byteLength(self.body);
-  }
 
-  // The request line and the header block, ending at the blank line. `Host` is
-  // added from the URL when the header block has none, and `Content-Length`
-  // from the body's byte length when the message declares neither
-  // `Content-Length` nor `Transfer-Encoding`.
-  /** Renders the request line and fields, without the body. */
-  fn head(): string {
-    var out = self.method + " " + self.target + " " + self.version + "\r\n";
-    if (self.hasAuthority() && !_headers.has(self.headers, "Host")) {
-      out = out + "Host: " + self.authority() + "\r\n";
+    /** True when `name` is present. */
+    fn hasHeader(name: string): bool {
+        return _headers.has(self.headers, name);
     }
-    out = out + _headers.text(self.headers);
-    let length = self.bodyByteLength();
-    if (length > 0 && !_headers.has(self.headers, "Content-Length") &&
-    !_headers.has(self.headers, "Transfer-Encoding")) {
-      out = out + "Content-Length: " + str(length) + "\r\n";
-    }
-    return out + "\r\n";
-  }
 
-  // The wire text of the message. A binary body has no text form, so `text()`
-  // refuses it; use `bytes()`.
-  /** Renders the request as HTTP/1.1 text. */
-  fn text(): string {
-    if (self.hasBinaryBody) {
-      panic("std.http.Request.text: the body is binary; use bytes()");
+    /** Removes every value of `name` and returns how many it removed. */
+    fn removeHeader(name: string): int {
+        return _headers.remove(self.headers, name);
     }
-    return self.head() + self.body;
-  }
 
-  // The wire form as bytes, so a binary body reaches the socket unchanged.
-  /** Renders the request as HTTP/1.1 bytes. */
-  fn bytes(): array {
-    let out = _bytes.fromString(self.head());
-    if (self.hasBinaryBody) {
-      for value in self.bodyBytes {
-        out.push(value);
-      }
-    } else {
-      for value in _bytes.fromString(self.body) {
-        out.push(value);
-      }
+    /** Returns the field names in order, without duplicates. */
+    fn headerNames(): array {
+        return _headers.names(self.headers);
     }
-    return out;
-  }
+
+    // Replaces the body with raw bytes. Every value must be 0..255; the body is
+    // not validated as UTF-8, so a caller that has text sets `body` instead.
+    /** Sets a binary body from `values`. */
+    fn setBodyBytes(values: array): void {
+        for value in values {
+            if (type(value) != "int" || value < 0 || value > 255) {
+                panic("std.http.Request.setBodyBytes: '" + str(value) + "' is not a byte");
+            }
+        }
+        self.bodyBytes = values;
+        self.hasBinaryBody = true;
+        self.body = "";
+    }
+
+    /** Returns the body's byte length, binary or text. */
+    fn bodyByteLength(): int {
+        if (self.hasBinaryBody) {
+            return len(self.bodyBytes);
+        }
+        return _bytes.byteLength(self.body);
+    }
+
+    // The request line and the header block, ending at the blank line. `Host` is
+    // added from the URL when the header block has none, and `Content-Length`
+    // from the body's byte length when the message declares neither
+    // `Content-Length` nor `Transfer-Encoding`.
+    /** Renders the request line and fields, without the body. */
+    fn head(): string {
+        var out = self.method + " " + self.target + " " + self.version + "\r\n";
+        if (self.hasAuthority() && !_headers.has(self.headers, "Host")) {
+            out = out + "Host: " + self.authority() + "\r\n";
+        }
+        out = out + _headers.text(self.headers);
+        let length = self.bodyByteLength();
+        if (length > 0 && !_headers.has(self.headers, "Content-Length") &&
+        !_headers.has(self.headers, "Transfer-Encoding")) {
+            out = out + "Content-Length: " + str(length) + "\r\n";
+        }
+        return out + "\r\n";
+    }
+
+    // The wire text of the message. A binary body has no text form, so `text()`
+    // refuses it; use `bytes()`.
+    /** Renders the request as HTTP/1.1 text. */
+    fn text(): string {
+        if (self.hasBinaryBody) {
+            panic("std.http.Request.text: the body is binary; use bytes()");
+        }
+        return self.head() + self.body;
+    }
+
+    // The wire form as bytes, so a binary body reaches the socket unchanged.
+    /** Renders the request as HTTP/1.1 bytes. */
+    fn bytes(): array {
+        let out = _bytes.fromString(self.head());
+        if (self.hasBinaryBody) {
+            for value in self.bodyBytes {
+                out.push(value);
+            }
+        } else {
+            for value in _bytes.fromString(self.body) {
+                out.push(value);
+            }
+        }
+        return out;
+    }
 }

@@ -24,93 +24,93 @@ import std.collections.BlockingQueue;
 
 /** A bounded blocking FIFO queue. */
 class ArrayBlockingQueue {
-  /** The shared blocking-queue implementation. */
-  _queue: BlockingQueue;
+    /** The shared blocking-queue implementation. */
+    _queue: BlockingQueue;
 
-  /** Creates a queue with `capacity` slots; `capacity` must be positive. */
-  fn init(capacity: int): void {
-    if (capacity <= 0) {
-      panic("ArrayBlockingQueue: capacity must be positive");
+    /** Creates a queue with `capacity` slots; `capacity` must be positive. */
+    fn init(capacity: int): void {
+        if (capacity <= 0) {
+            panic("ArrayBlockingQueue: capacity must be positive");
+        }
+        self._queue = BlockingQueue(capacity);
     }
-    self._queue = BlockingQueue(capacity);
-  }
 
-  /** Adds `value`, parking while the queue is full. */
-  fn put(value: any): ArrayBlockingQueue {
-    self._queue.put(value);
-    return self;
-  }
+    /** Adds `value`, parking while the queue is full. */
+    fn put(value: any): ArrayBlockingQueue {
+        self._queue.put(value);
+        return self;
+    }
 
-  /** Adds `value` without blocking; answers whether it fit. */
-  fn offer(value: any): bool {
-    return self._queue.offer(value);
-  }
+    /** Adds `value` without blocking; answers whether it fit. */
+    fn offer(value: any): bool {
+        return self._queue.offer(value);
+    }
 
-  /** Removes and returns the head, parking while empty. */
-  fn take(): any {
-    return self._queue.take();
-  }
+    /** Removes and returns the head, parking while empty. */
+    fn take(): any {
+        return self._queue.take();
+    }
 
-  /** Removes and returns the head without blocking, or `nil` when empty. */
-  fn poll(): any {
-    return self._queue.poll();
-  }
+    /** Removes and returns the head without blocking, or `nil` when empty. */
+    fn poll(): any {
+        return self._queue.poll();
+    }
 
-  /** Returns the head without removing it, or `fallback` when empty. */
-  fn peekOr(fallback: any): any {
-    return self._queue.peekOr(fallback);
-  }
+    /** Returns the head without removing it, or `fallback` when empty. */
+    fn peekOr(fallback: any): any {
+        return self._queue.peekOr(fallback);
+    }
 
-  /** Returns how many values are queued. */
-  fn size(): int {
-    return self._queue.size();
-  }
+    /** Returns how many values are queued. */
+    fn size(): int {
+        return self._queue.size();
+    }
 
-  /** The configured capacity. */
-  fn capacity(): int {
-    return self._queue.capacity();
-  }
+    /** The configured capacity. */
+    fn capacity(): int {
+        return self._queue.capacity();
+    }
 
-  /** How many more values fit. */
-  fn remainingCapacity(): int {
-    return self._queue.remainingCapacity();
-  }
+    /** How many more values fit. */
+    fn remainingCapacity(): int {
+        return self._queue.remainingCapacity();
+    }
 
-  /** True when the queue holds nothing. */
-  fn isEmpty(): bool {
-    return self._queue.isEmpty();
-  }
+    /** True when the queue holds nothing. */
+    fn isEmpty(): bool {
+        return self._queue.isEmpty();
+    }
 
-  /** True when the queue is at capacity. */
-  fn isFull(): bool {
-    return self._queue.isFull();
-  }
+    /** True when the queue is at capacity. */
+    fn isFull(): bool {
+        return self._queue.isFull();
+    }
 
-  /** True after `close`. */
-  fn isClosed(): bool {
-    return self._queue.isClosed();
-  }
+    /** True after `close`. */
+    fn isClosed(): bool {
+        return self._queue.isClosed();
+    }
 
-  /** Closes the queue and wakes every parked caller. */
-  fn close(): ArrayBlockingQueue {
-    self._queue.close();
-    return self;
-  }
+    /** Closes the queue and wakes every parked caller. */
+    fn close(): ArrayBlockingQueue {
+        self._queue.close();
+        return self;
+    }
 
-  /** Removes and returns every queued value. */
-  fn drain(): array {
-    return self._queue.drain();
-  }
+    /** Removes and returns every queued value. */
+    fn drain(): array {
+        return self._queue.drain();
+    }
 
-  /** Removes every queued value and returns the queue. */
-  fn clear(): ArrayBlockingQueue {
-    self._queue.clear();
-    return self;
-  }
+    /** Removes every queued value and returns the queue. */
+    fn clear(): ArrayBlockingQueue {
+        self._queue.clear();
+        return self;
+    }
 
-  /** Calls `f(value)` for every queued value without removing it. */
-  fn each(f: function): ArrayBlockingQueue {
-    self._queue.each(f);
-    return self;
-  }
+    /** Calls `f(value)` for every queued value without removing it. */
+    fn each(f: function): ArrayBlockingQueue {
+        self._queue.each(f);
+        return self;
+    }
 }

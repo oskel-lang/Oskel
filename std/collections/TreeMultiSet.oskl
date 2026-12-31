@@ -20,104 +20,104 @@ import std.collections.TreeBag;
 
 /** A comparator-ordered multiset. */
 class TreeMultiSet {
-  _bag: TreeBag;
+    _bag: TreeBag;
 
-  /** Creates an empty multiset ordered by `less(a, b)`. */
-  fn init(less: function): void {
-    self._bag = TreeBag(less);
-  }
+    /** Creates an empty multiset ordered by `less(a, b)`. */
+    fn init(less: function): void {
+        self._bag = TreeBag(less);
+    }
 
-  /** Adds one occurrence and returns the multiset. */
-  fn add(value: any): TreeMultiSet {
-    self._bag.add(value);
-    return self;
-  }
+    /** Adds one occurrence and returns the multiset. */
+    fn add(value: any): TreeMultiSet {
+        self._bag.add(value);
+        return self;
+    }
 
-  /** Adds `n` occurrences and returns the multiset. */
-  fn addN(value: any, n: int): TreeMultiSet {
-    self._bag.addN(value, n);
-    return self;
-  }
+    /** Adds `n` occurrences and returns the multiset. */
+    fn addN(value: any, n: int): TreeMultiSet {
+        self._bag.addN(value, n);
+        return self;
+    }
 
-  /** How many occurrences of `value` the multiset holds. */
-  fn count(value: any): int {
-    return self._bag.count(value);
-  }
+    /** How many occurrences of `value` the multiset holds. */
+    fn count(value: any): int {
+        return self._bag.count(value);
+    }
 
-  /** True when the multiset holds at least one `value`. */
-  fn contains(value: any): bool {
-    return self._bag.contains(value);
-  }
+    /** True when the multiset holds at least one `value`. */
+    fn contains(value: any): bool {
+        return self._bag.contains(value);
+    }
 
-  /** Removes one occurrence; returns whether it was present. */
-  fn remove(value: any): bool {
-    return self._bag.remove(value);
-  }
+    /** Removes one occurrence; returns whether it was present. */
+    fn remove(value: any): bool {
+        return self._bag.remove(value);
+    }
 
-  /** Removes every occurrence; returns whether any was present. */
-  fn removeAll(value: any): bool {
-    return self._bag.removeAll(value);
-  }
+    /** Removes every occurrence; returns whether any was present. */
+    fn removeAll(value: any): bool {
+        return self._bag.removeAll(value);
+    }
 
-  /** The total number of occurrences. */
-  fn size(): int {
-    return self._bag.size();
-  }
+    /** The total number of occurrences. */
+    fn size(): int {
+        return self._bag.size();
+    }
 
-  /** How many distinct values the multiset holds. */
-  fn uniqueSize(): int {
-    return self._bag.uniqueSize();
-  }
+    /** How many distinct values the multiset holds. */
+    fn uniqueSize(): int {
+        return self._bag.uniqueSize();
+    }
 
-  /** True when the multiset holds nothing. */
-  fn isEmpty(): bool {
-    return self._bag.isEmpty();
-  }
+    /** True when the multiset holds nothing. */
+    fn isEmpty(): bool {
+        return self._bag.isEmpty();
+    }
 
-  /** The first distinct value; panics when empty. */
-  fn first(): any {
-    return self._bag.first();
-  }
+    /** The first distinct value; panics when empty. */
+    fn first(): any {
+        return self._bag.first();
+    }
 
-  /** The first distinct value, or `fallback` when empty. */
-  fn firstOr(fallback: any): any {
-    return self._bag.firstOr(fallback);
-  }
+    /** The first distinct value, or `fallback` when empty. */
+    fn firstOr(fallback: any): any {
+        return self._bag.firstOr(fallback);
+    }
 
-  /** The last distinct value; panics when empty. */
-  fn last(): any {
-    return self._bag.last();
-  }
+    /** The last distinct value; panics when empty. */
+    fn last(): any {
+        return self._bag.last();
+    }
 
-  /** The last distinct value, or `fallback` when empty. */
-  fn lastOr(fallback: any): any {
-    return self._bag.lastOr(fallback);
-  }
+    /** The last distinct value, or `fallback` when empty. */
+    fn lastOr(fallback: any): any {
+        return self._bag.lastOr(fallback);
+    }
 
-  /** Empties the multiset and returns it. */
-  fn clear(): TreeMultiSet {
-    self._bag.clear();
-    return self;
-  }
+    /** Empties the multiset and returns it. */
+    fn clear(): TreeMultiSet {
+        self._bag.clear();
+        return self;
+    }
 
-  /** Every occurrence, in comparator order. */
-  fn toArray(): array {
-    return self._bag.toArray();
-  }
+    /** Every occurrence, in comparator order. */
+    fn toArray(): array {
+        return self._bag.toArray();
+    }
 
-  /** One copy of each distinct value, in comparator order. */
-  fn unique(): array {
-    return self._bag.unique();
-  }
+    /** One copy of each distinct value, in comparator order. */
+    fn unique(): array {
+        return self._bag.unique();
+    }
 
-  /** A map from the multiset's type-tagged key to how many copies it holds. */
-  fn toMap(): map {
-    return self._bag.toMap();
-  }
+    /** A map from the multiset's type-tagged key to how many copies it holds. */
+    fn toMap(): map {
+        return self._bag.toMap();
+    }
 
-  /** Calls `f(element)` once per occurrence, in comparator order. */
-  fn each(f: function): TreeMultiSet {
-    self._bag.each(f);
-    return self;
-  }
+    /** Calls `f(element)` once per occurrence, in comparator order. */
+    fn each(f: function): TreeMultiSet {
+        self._bag.each(f);
+        return self;
+    }
 }

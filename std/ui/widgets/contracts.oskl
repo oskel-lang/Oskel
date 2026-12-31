@@ -8,15 +8,15 @@
  */
 
 interface Widget {
-  fn measure(maxWidth: int, measure: function): array;
-  fn place(x: int, y: int, w: int, h: int, measure: function);
-  fn collect(out: array);
-  fn hitTest(x: int, y: int);
-  fn setHover(x: int, y: int): bool;
-  fn setPressed(x: int, y: int): bool;
-  fn clearPressed(): bool;
+    fn measure(maxWidth: int, measure: function): array;
+    fn place(x: int, y: int, w: int, h: int, measure: function);
+    fn collect(out: array);
+    fn hitTest(x: int, y: int);
+    fn setHover(x: int, y: int): bool;
+    fn setPressed(x: int, y: int): bool;
+    fn clearPressed(): bool;
 }
 
 interface Interactive {
-  fn activate(): bool;
+    fn activate(): bool;
 }

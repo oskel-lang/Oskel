@@ -126,12 +126,12 @@ const kMaxDepth = 64;
  */
 @MustUse
 fn encode(value: any): mem.Buffer {
-  let size = 1 + _sizeOf(value, 0);
-  let out = mem.Buffer(size);
-  let writer = mem.Writer(out);
-  writer.writeU8(kVersion);
-  _write(writer, value, 0);
-  return out;
+    let size = 1 + _sizeOf(value, 0);
+    let out = mem.Buffer(size);
+    let writer = mem.Writer(out);
+    writer.writeU8(kVersion);
+    _write(writer, value, 0);
+    return out;
 }
 
 // The tag of a value, or a raised error naming a type the wire cannot carry.
@@ -139,69 +139,69 @@ fn encode(value: any): mem.Buffer {
 // instance is a map at run time.
 @MustUse
 fn _tagOf(value: any): int {
-  let name = type(value);
-  if (name == "nil") {
-    return kTagNil;
-  }
-  if (name == "bool") {
-    if (value == true) {
-      return kTagTrue;
+    let name = type(value);
+    if (name == "nil") {
+        return kTagNil;
     }
-    return kTagFalse;
-  }
-  if (name == "int") {
-    if (value > kMaxSafeInt || value < -kMaxSafeInt) {
-      return kTagBigInt;
+    if (name == "bool") {
+        if (value == true) {
+            return kTagTrue;
+        }
+        return kTagFalse;
     }
-    return kTagInt;
-  }
-  if (name == "double" || name == "float") {
-    return kTagDouble;
-  }
-  if (name == "string") {
-    return kTagString;
-  }
-  if (name == "array") {
-    return kTagArray;
-  }
-  if (name == "map") {
+    if (name == "int") {
+        if (value > kMaxSafeInt || value < -kMaxSafeInt) {
+            return kTagBigInt;
+        }
+        return kTagInt;
+    }
+    if (name == "double" || name == "float") {
+        return kTagDouble;
+    }
+    if (name == "string") {
+        return kTagString;
+    }
+    if (name == "array") {
+        return kTagArray;
+    }
+    if (name == "map") {
+        return kTagMap;
+    }
+    if (name == "function" || name == "ptr" || name == "cstring" || name == "range"
+    || name == "error") {
+        panic("webview.wire: a value of type '" + name + "' is not transportable");
+    }
     return kTagMap;
-  }
-  if (name == "function" || name == "ptr" || name == "cstring" || name == "range"
-  || name == "error") {
-    panic("webview.wire: a value of type '" + name + "' is not transportable");
-  }
-  return kTagMap;
 }
 
 @MustUse
 fn _sizeOf(value: any, depth: int): int {
-  let tag = _tagOf(value);
-  if (tag == kTagNil || tag == kTagFalse || tag == kTagTrue) {
-    return 1;
-  }
-  if (tag == kTagInt || tag == kTagBigInt || tag == kTagDouble) {
-    return 9;
-  }
-  if (tag == kTagString) {
-    return 5 + std.bytes.byteLength(value);
-  }
-  if (depth >= kMaxDepth) {
-    panic("webview.wire: a value nested deeper than " + str(kMaxDepth)
-    + " levels cannot be encoded");
-  }
-  if (tag == kTagArray) {
+    let tag = _tagOf(value);
+    if (tag == kTagNil || tag == kTagFalse || tag == kTagTrue) {
+        return 1;
+    }
+    if (tag == kTagInt || tag == kTagBigInt || tag == kTagDouble) {
+        return 9;
+    }
+    if (tag == kTagString) {
+        return 5 + std.bytes.byteLength(value);
+    }
+    if (depth >= kMaxDepth) {
+        panic("webview.wire: a value nested deeper than " + str(kMaxDepth)
+        + " levels cannot be encoded");
+    }
+    if (tag == kTagArray) {
+        var total = 5;
+        for item in value {
+            total = total + _sizeOf(item, depth + 1);
+        }
+        return total;
+    }
     var total = 5;
-    for item in value {
-      total = total + _sizeOf(item, depth + 1);
+    for key in _sortedKeys(value) {
+        total = total + 5 + std.bytes.byteLength(key) + _sizeOf(value.get(key), depth + 1);
     }
     return total;
-  }
-  var total = 5;
-  for key in _sortedKeys(value) {
-    total = total + 5 + std.bytes.byteLength(key) + _sizeOf(value.get(key), depth + 1);
-  }
-  return total;
 }
 
 // Sorted so that one map has one encoding: the map's own order is an
@@ -209,45 +209,45 @@ fn _sizeOf(value: any, depth: int): int {
 // see a difference that is not in the value.
 @MustUse
 fn _sortedKeys(value: any): array {
-  let keys = value.keys();
-  keys.sort();
-  return keys;
+    let keys = value.keys();
+    keys.sort();
+    return keys;
 }
 
 fn _write(writer: mem.Writer, value: any, depth: int): void {
-  let tag = _tagOf(value);
-  writer.writeU8(tag);
-  if (tag == kTagNil || tag == kTagFalse || tag == kTagTrue) {
-    return;
-  }
-  if (tag == kTagInt || tag == kTagBigInt) {
-    writer.writeU64BE(value);
-    return;
-  }
-  if (tag == kTagDouble) {
-    writer.writeF64BE(double(value));
-    return;
-  }
-  if (tag == kTagString) {
-    writer.writeU32BE(std.bytes.byteLength(value));
-    writer.writeString(value);
-    return;
-  }
-  if (tag == kTagArray) {
-    writer.writeU32BE(len(value));
-    for item in value {
-      _write(writer, item, depth + 1);
+    let tag = _tagOf(value);
+    writer.writeU8(tag);
+    if (tag == kTagNil || tag == kTagFalse || tag == kTagTrue) {
+        return;
     }
-    return;
-  }
-  let keys = _sortedKeys(value);
-  writer.writeU32BE(len(keys));
-  for key in keys {
-    writer.writeU8(kTagString);
-    writer.writeU32BE(std.bytes.byteLength(key));
-    writer.writeString(key);
-    _write(writer, value.get(key), depth + 1);
-  }
+    if (tag == kTagInt || tag == kTagBigInt) {
+        writer.writeU64BE(value);
+        return;
+    }
+    if (tag == kTagDouble) {
+        writer.writeF64BE(double(value));
+        return;
+    }
+    if (tag == kTagString) {
+        writer.writeU32BE(std.bytes.byteLength(value));
+        writer.writeString(value);
+        return;
+    }
+    if (tag == kTagArray) {
+        writer.writeU32BE(len(value));
+        for item in value {
+            _write(writer, item, depth + 1);
+        }
+        return;
+    }
+    let keys = _sortedKeys(value);
+    writer.writeU32BE(len(keys));
+    for key in keys {
+        writer.writeU8(kTagString);
+        writer.writeU32BE(std.bytes.byteLength(key));
+        writer.writeString(key);
+        _write(writer, value.get(key), depth + 1);
+    }
 }
 
 // --- decoding ---------------------------------------------------------------
@@ -261,11 +261,11 @@ fn _write(writer: mem.Writer, value: any, depth: int): void {
  */
 @MustUse
 fn decode(reader: mem.Reader): any {
-  let result = tryDecode(reader);
-  if (!result.ok) {
-    panic(result.error);
-  }
-  return result.value;
+    let result = tryDecode(reader);
+    if (!result.ok) {
+        panic(result.error);
+    }
+    return result.value;
 }
 
 // Reads one message without aborting: `{ok, value, error}`, `error` nil on
@@ -277,52 +277,52 @@ fn decode(reader: mem.Reader): any {
  */
 @MustUse
 fn tryDecode(reader: mem.Reader): map {
-  if (reader.remaining() < 1) {
-    return _failed("webview.wire: the message is empty (at byte " + str(reader.position()) + ")");
-  }
-  let start = reader.position();
-  let version = reader.readU8();
-  if (version != kVersion) {
-    return _failed("webview.wire: version " + str(version) + " is not " + str(kVersion)
-    + " (at byte " + str(start) + ")");
-  }
-  let state = {error: nil, depth: 0};
-  let value = _value(state, reader);
-  if (state.error == nil && !reader.isAtEnd()) {
-    state.error = "webview.wire: " + str(reader.remaining())
-    + " trailing bytes after the value (at byte " + str(reader.position()) + ")";
-  }
-  if (state.error != nil) {
-    return _failed(state.error);
-  }
-  return {ok: true, value: value, error: nil};
+    if (reader.remaining() < 1) {
+        return _failed("webview.wire: the message is empty (at byte " + str(reader.position()) + ")");
+    }
+    let start = reader.position();
+    let version = reader.readU8();
+    if (version != kVersion) {
+        return _failed("webview.wire: version " + str(version) + " is not " + str(kVersion)
+        + " (at byte " + str(start) + ")");
+    }
+    let state = {error: nil, depth: 0};
+    let value = _value(state, reader);
+    if (state.error == nil && !reader.isAtEnd()) {
+        state.error = "webview.wire: " + str(reader.remaining())
+        + " trailing bytes after the value (at byte " + str(reader.position()) + ")";
+    }
+    if (state.error != nil) {
+        return _failed(state.error);
+    }
+    return {ok: true, value: value, error: nil};
 }
 
 @MustUse
 fn _failed(message: string): map {
-  return {ok: false, value: nil, error: message};
+    return {ok: false, value: nil, error: message};
 }
 
 // Records a failure once: the first error is the one that explains the message,
 // and a nested read that finds a second one must not overwrite it.
 fn _failAt(state: any, at: int, reason: string): void {
-  if (state.error == nil) {
-    state.error = "webview.wire: " + reason + " (at byte " + str(at) + ")";
-  }
+    if (state.error == nil) {
+        state.error = "webview.wire: " + reason + " (at byte " + str(at) + ")";
+    }
 }
 
 fn _fail(state: any, reader: mem.Reader, reason: string): void {
-  _failAt(state, reader.position(), reason);
+    _failAt(state, reader.position(), reason);
 }
 
 @MustUse
 fn _need(state: any, reader: mem.Reader, width: int): bool {
-  if (reader.remaining() < width) {
-    _fail(state, reader, "the message ends inside a value, "
-    + str(width - reader.remaining()) + " bytes short");
-    return false;
-  }
-  return true;
+    if (reader.remaining() < width) {
+        _fail(state, reader, "the message ends inside a value, "
+        + str(width - reader.remaining()) + " bytes short");
+        return false;
+    }
+    return true;
 }
 
 // A u32 length or count. It is not checked against the buffer here: the caller
@@ -330,124 +330,124 @@ fn _need(state: any, reader: mem.Reader, width: int): bool {
 // costing anything.
 @MustUse
 fn _count(state: any, reader: mem.Reader): int {
-  if (!_need(state, reader, 4)) {
-    return 0;
-  }
-  return reader.readU32BE();
+    if (!_need(state, reader, 4)) {
+        return 0;
+    }
+    return reader.readU32BE();
 }
 
 @MustUse
 fn _value(state: any, reader: mem.Reader): any {
-  if (state.error != nil) {
-    return nil;
-  }
-  if (!_need(state, reader, 1)) {
-    return nil;
-  }
-  // The tag's own offset, not the cursor after it: a message that names a byte
-  // must name the byte the reader would have to fix.
-  let at = reader.position();
-  let tag = reader.readU8();
-  if (tag == kTagNil) {
-    return nil;
-  }
-  if (tag == kTagFalse) {
-    return false;
-  }
-  if (tag == kTagTrue) {
-    return true;
-  }
-  // Either integer tag answers the same value: the tag tells the host how to
-  // present it, and Oskel has one `int` either way.
-  if (tag == kTagInt || tag == kTagBigInt) {
-    if (!_need(state, reader, 8)) {
-      return nil;
-    }
-    return reader.readI64BE();
-  }
-  if (tag == kTagDouble) {
-    if (!_need(state, reader, 8)) {
-      return nil;
-    }
-    return reader.readF64BE();
-  }
-  if (tag == kTagString) {
-    let size = _count(state, reader);
     if (state.error != nil) {
-      return nil;
+        return nil;
     }
-    if (!_need(state, reader, size)) {
-      return nil;
+    if (!_need(state, reader, 1)) {
+        return nil;
     }
-    return reader.readString(size);
-  }
-  if (tag == kTagArray) {
-    return _array(state, reader);
-  }
-  if (tag == kTagMap) {
-    return _map(state, reader);
-  }
-  _failAt(state, at, "tag " + str(tag) + " is not one this version knows");
-  return nil;
+    // The tag's own offset, not the cursor after it: a message that names a byte
+    // must name the byte the reader would have to fix.
+    let at = reader.position();
+    let tag = reader.readU8();
+    if (tag == kTagNil) {
+        return nil;
+    }
+    if (tag == kTagFalse) {
+        return false;
+    }
+    if (tag == kTagTrue) {
+        return true;
+    }
+    // Either integer tag answers the same value: the tag tells the host how to
+    // present it, and Oskel has one `int` either way.
+    if (tag == kTagInt || tag == kTagBigInt) {
+        if (!_need(state, reader, 8)) {
+            return nil;
+        }
+        return reader.readI64BE();
+    }
+    if (tag == kTagDouble) {
+        if (!_need(state, reader, 8)) {
+            return nil;
+        }
+        return reader.readF64BE();
+    }
+    if (tag == kTagString) {
+        let size = _count(state, reader);
+        if (state.error != nil) {
+            return nil;
+        }
+        if (!_need(state, reader, size)) {
+            return nil;
+        }
+        return reader.readString(size);
+    }
+    if (tag == kTagArray) {
+        return _array(state, reader);
+    }
+    if (tag == kTagMap) {
+        return _map(state, reader);
+    }
+    _failAt(state, at, "tag " + str(tag) + " is not one this version knows");
+    return nil;
 }
 
 @MustUse
 fn _array(state: any, reader: mem.Reader): any {
-  let count = _count(state, reader);
-  if (state.error != nil) {
-    return nil;
-  }
-  if (state.depth >= kMaxDepth) {
-    _fail(state, reader, "the value nests deeper than " + str(kMaxDepth) + " levels");
-    return nil;
-  }
-  state.depth = state.depth + 1;
-  let out = [];
-  var i = 0;
-  while (i < count && state.error == nil) {
-    out.push(_value(state, reader));
-    i = i + 1;
-  }
-  state.depth = state.depth - 1;
-  return out;
+    let count = _count(state, reader);
+    if (state.error != nil) {
+        return nil;
+    }
+    if (state.depth >= kMaxDepth) {
+        _fail(state, reader, "the value nests deeper than " + str(kMaxDepth) + " levels");
+        return nil;
+    }
+    state.depth = state.depth + 1;
+    let out = [];
+    var i = 0;
+    while (i < count && state.error == nil) {
+        out.push(_value(state, reader));
+        i = i + 1;
+    }
+    state.depth = state.depth - 1;
+    return out;
 }
 
 @MustUse
 fn _map(state: any, reader: mem.Reader): any {
-  let count = _count(state, reader);
-  if (state.error != nil) {
-    return nil;
-  }
-  if (state.depth >= kMaxDepth) {
-    _fail(state, reader, "the value nests deeper than " + str(kMaxDepth) + " levels");
-    return nil;
-  }
-  state.depth = state.depth + 1;
-  let out = {};
-  var i = 0;
-  while (i < count && state.error == nil) {
-    // A key is a string value, tag included, so a decoder cannot be talked into
-    // reading an `int` where the map stores a name.
-    if (!_need(state, reader, 1)) {
-      break;
-    }
-    let at = reader.position();
-    let tag = reader.readU8();
-    if (tag != kTagString) {
-      _failAt(state, at, "a map key must be a string, not tag " + str(tag));
-      break;
-    }
-    let size = _count(state, reader);
+    let count = _count(state, reader);
     if (state.error != nil) {
-      break;
+        return nil;
     }
-    if (!_need(state, reader, size)) {
-      break;
+    if (state.depth >= kMaxDepth) {
+        _fail(state, reader, "the value nests deeper than " + str(kMaxDepth) + " levels");
+        return nil;
     }
-    let key = reader.readString(size);
-    out[key] = _value(state, reader);
-    i = i + 1;
-  }
-  state.depth = state.depth - 1;
-  return out;
+    state.depth = state.depth + 1;
+    let out = {};
+    var i = 0;
+    while (i < count && state.error == nil) {
+        // A key is a string value, tag included, so a decoder cannot be talked into
+        // reading an `int` where the map stores a name.
+        if (!_need(state, reader, 1)) {
+            break;
+        }
+        let at = reader.position();
+        let tag = reader.readU8();
+        if (tag != kTagString) {
+            _failAt(state, at, "a map key must be a string, not tag " + str(tag));
+            break;
+        }
+        let size = _count(state, reader);
+        if (state.error != nil) {
+            break;
+        }
+        if (!_need(state, reader, size)) {
+            break;
+        }
+        let key = reader.readString(size);
+        out[key] = _value(state, reader);
+        i = i + 1;
+    }
+    state.depth = state.depth - 1;
+    return out;
 }

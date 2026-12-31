@@ -19,12 +19,12 @@ const ROWS = 500;
 let teams = ["Alpha", "Beta", "Gamma"];
 let data = [];
 for index in range(0, ROWS) {
-  let score = index * 2;
-  data[len(data)] = ["Row " + str(index).padStart(4, "0"), str(score),
-  teams[index % 3]];
+    let score = index * 2;
+    data[len(data)] = ["Row " + str(index).padStart(4, "0"), str(score),
+    teams[index % 3]];
 }
 fn rowAt(index: int): array {
-  return data[index];
+    return data[index];
 }
 let table = ui.Table(["Name", "Score", "Team"], [])
 .withRowBuilder(ROWS, rowAt).withRowHeight(24)
@@ -41,30 +41,30 @@ let argv = args();
 var dump = false;
 var action = 2;
 if (len(argv) > 0 && argv[0] == "--dump") {
-  dump = true;
-  if (len(argv) > 1) {
-    action = int(argv[1]);
-  }
+    dump = true;
+    if (len(argv) > 1) {
+        action = int(argv[1]);
+    }
 }
 if (dump) {
-  if (action == 1) {
-    _ = table.sortBy(0, true);
-  } else if (action == 2) {
-    _ = table.sortBy(1, true);
-  } else if (action == 3) {
-    _ = table.sortBy(1, false);
-  }
+    if (action == 1) {
+        _ = table.sortBy(0, true);
+    } else if (action == 2) {
+        _ = table.sortBy(1, true);
+    } else if (action == 3) {
+        _ = table.sortBy(1, false);
+    }
 }
 ui.layout(root, WIDTH, HEIGHT);
 
 if (dump) {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "table": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "table": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel typed table", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel typed table", root, WIDTH, HEIGHT, 0);
 }

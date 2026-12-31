@@ -22,243 +22,243 @@ import oskelp.files as files;
 
 /** Returns the Git executable to run. */
 fn command(): string {
-  let override = process.env("GIT");
-  return override == "" ? "git" : override;
+    let override = process.env("GIT");
+    return override == "" ? "git" : override;
 }
 
 /** True when `text` looks like a repository URL rather than a version. */
 fn looksLikeRepository(text: string): bool {
-  let value = text.startsWith("git+") ? text[4 : len(text)]: text;
-  let prefixes = ["https://", "http://", "ssh://", "git://", "file://"];
-  for prefix in prefixes {
-    if (value.startsWith(prefix)) {
-      return true;
+    let value = text.startsWith("git+") ? text[4 : len(text)]: text;
+    let prefixes = ["https://", "http://", "ssh://", "git://", "file://"];
+    for prefix in prefixes {
+        if (value.startsWith(prefix)) {
+            return true;
+        }
     }
-  }
-  return value.startsWith("git@") || value.endsWith(".git");
+    return value.startsWith("git@") || value.endsWith(".git");
 }
 
 /** Strips the optional `git+` prefix a manifest may carry. */
 fn normalizeUrl(url: string): string {
-  if (url.startsWith("git+")) {
-    return url[4: len(url)];
-  }
-  return url;
+    if (url.startsWith("git+")) {
+        return url[4: len(url)];
+    }
+    return url;
 }
 
 fn _query(url: string, kind: string, value: string): string {
-  if (kind == "") {
-    return "";
-  }
-  let separator = url.contains("?") ? "&" : "?";
-  return separator + kind + "=" + value;
+    if (kind == "") {
+        return "";
+    }
+    let separator = url.contains("?") ? "&" : "?";
+    return separator + kind + "=" + value;
 }
 
 /** Returns the lockfile source before the `#<commit>` suffix. */
 fn sourcePrefix(url: string, kind: string, value: string): string {
-  return "git+" + normalizeUrl(url) + _query(normalizeUrl(url), kind, value) + "#";
+    return "git+" + normalizeUrl(url) + _query(normalizeUrl(url), kind, value) + "#";
 }
 
 /** Returns the lockfile source of `url` at `commit`. */
 fn source(url: string, kind: string, value: string, commit: string): string {
-  return sourcePrefix(url, kind, value) + commit;
+    return sourcePrefix(url, kind, value) + commit;
 }
 
 /** Returns the pinned commit of `source`, or "" when it is not a Git source. */
 fn pinnedCommit(source: string, prefix: string): string {
-  if (prefix == "" || !source.startsWith(prefix)) {
-    return "";
-  }
-  let commit = source[len(prefix): len(source)];
-  if (len(commit) != 40) {
-    return "";
-  }
-  for character in commit {
-    if (!((character >= "0" && character <= "9") || (character >= "a" && character <= "f"))) {
-      return "";
+    if (prefix == "" || !source.startsWith(prefix)) {
+        return "";
     }
-  }
-  return commit;
+    let commit = source[len(prefix): len(source)];
+    if (len(commit) != 40) {
+        return "";
+    }
+    for character in commit {
+        if (!((character >= "0" && character <= "9") || (character >= "a" && character <= "f"))) {
+            return "";
+        }
+    }
+    return commit;
 }
 
 /** Returns the short form of a commit, for messages. */
 fn short(commit: string): string {
-  return len(commit) > 12 ? commit[0 : 12]: commit;
+    return len(commit) > 12 ? commit[0 : 12]: commit;
 }
 
 fn _runIn(program: string, arguments: array, cwd: string, logPath: string): int {
-  let previous = dirs.currentDir();
-  if (cwd != "" && cwd != previous) {
-    dirs.changeDir(cwd);
-  }
-  let parts = [];
-  parts.push(process.shellQuote(program));
-  for argument in arguments {
-    parts.push(process.shellQuote(str(argument)));
-  }
-  // The tool must not block on a credential prompt in a non-interactive build.
-  var prefix = "";
-  if (process.env("GIT_TERMINAL_PROMPT") == "") {
-    prefix = platform() == "windows" ? "set \"GIT_TERMINAL_PROMPT=0\" && " : "GIT_TERMINAL_PROMPT=0 ";
-  }
-  let line = prefix + parts.join(" ") + " > " + process.shellQuote(logPath) + " 2>&1";
-  let code = process.exec(line);
-  if (cwd != "" && cwd != previous) {
-    dirs.changeDir(previous);
-  }
-  return code;
+    let previous = dirs.currentDir();
+    if (cwd != "" && cwd != previous) {
+        dirs.changeDir(cwd);
+    }
+    let parts = [];
+    parts.push(process.shellQuote(program));
+    for argument in arguments {
+        parts.push(process.shellQuote(str(argument)));
+    }
+    // The tool must not block on a credential prompt in a non-interactive build.
+    var prefix = "";
+    if (process.env("GIT_TERMINAL_PROMPT") == "") {
+        prefix = platform() == "windows" ? "set \"GIT_TERMINAL_PROMPT=0\" && " : "GIT_TERMINAL_PROMPT=0 ";
+    }
+    let line = prefix + parts.join(" ") + " > " + process.shellQuote(logPath) + " 2>&1";
+    let code = process.exec(line);
+    if (cwd != "" && cwd != previous) {
+        dirs.changeDir(previous);
+    }
+    return code;
 }
 
 fn _log(logPath: string): string {
-  if (!fs.exists(logPath)) {
-    return "";
-  }
-  return fs.readText(logPath).trim();
+    if (!fs.exists(logPath)) {
+        return "";
+    }
+    return fs.readText(logPath).trim();
 }
 
 fn _firstLine(text: string): string {
-  let lines = text.split("\n");
-  for line in lines {
-    let trimmed = line.trim();
-    if (trimmed != "") {
-      return trimmed;
+    let lines = text.split("\n");
+    for line in lines {
+        let trimmed = line.trim();
+        if (trimmed != "") {
+            return trimmed;
+        }
     }
-  }
-  return text.trim();
+    return text.trim();
 }
 
 fn _failure(logPath: string, fallback: string): string {
-  let text = _firstLine(_log(logPath));
-  return text == "" ? fallback : text;
+    let text = _firstLine(_log(logPath));
+    return text == "" ? fallback : text;
 }
 
 fn _isHexCommit(text: string): bool {
-  if (len(text) != 40) {
-    return false;
-  }
-  for character in text {
-    if (!((character >= "0" && character <= "9") || (character >= "a" && character <= "f"))) {
-      return false;
+    if (len(text) != 40) {
+        return false;
     }
-  }
-  return true;
+    for character in text {
+        if (!((character >= "0" && character <= "9") || (character >= "a" && character <= "f"))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // A partial clone prints a warning before the answer: reading an object it does
 // not hold triggers a lazy fetch, and the filter it asks for is reported on the
 // same stream. The commit is the last full-length hexadecimal line.
 fn _lastCommit(text: string): string {
-  var found = "";
-  for line in text.split("\n") {
-    let trimmed = line.trim();
-    if (_isHexCommit(trimmed)) {
-      found = trimmed;
+    var found = "";
+    for line in text.split("\n") {
+        let trimmed = line.trim();
+        if (_isHexCommit(trimmed)) {
+            found = trimmed;
+        }
     }
-  }
-  return found;
+    return found;
 }
 
 // The last non-empty line, for a query whose answer is a single word.
 fn _lastLine(text: string): string {
-  var found = "";
-  for line in text.split("\n") {
-    let trimmed = line.trim();
-    if (trimmed != "") {
-      found = trimmed;
+    var found = "";
+    for line in text.split("\n") {
+        let trimmed = line.trim();
+        if (trimmed != "") {
+            found = trimmed;
+        }
     }
-  }
-  return found;
+    return found;
 }
 
 // Runs Git and answers its standard output. The command is redirected to the
 // log file, so a failure can report Git's own message instead of a bare code.
 fn _capture(program: string, arguments: array, cwd: string, logPath: string): map {
-  let code = _runIn(program, arguments, cwd, logPath);
-  let output = _log(logPath);
-  return {ok: code == 0, code: code, output: output, error: _firstLine(output)};
+    let code = _runIn(program, arguments, cwd, logPath);
+    let output = _log(logPath);
+    return {ok: code == 0, code: code, output: output, error: _firstLine(output)};
 }
 
 fn _hasCommit(program: string, directory: string, commit: string, logPath: string): bool {
-  let captured = _capture(program, ["rev-parse", "--verify", commit + "^{commit}"], directory, logPath);
-  return captured.ok && captured.output.contains(commit);
+    let captured = _capture(program, ["rev-parse", "--verify", commit + "^{commit}"], directory, logPath);
+    return captured.ok && captured.output.contains(commit);
 }
 
 fn _checkout(program: string, directory: string, commit: string, logPath: string): map {
-  let code = _runIn(program, ["checkout", "--quiet", "--detach", commit], directory, logPath);
-  if (code != 0) {
-    return {ok: false, error: "cannot check out '${commit}': ${_failure(logPath, "git checkout failed")}"};
-  }
-  let head = _capture(program, ["rev-parse", "HEAD"], directory, logPath);
-  if (!head.ok) {
-    return {ok: false, error: "cannot read the checked-out commit: ${head.error}"};
-  }
-  if (_lastCommit(head.output) != commit) {
-    return {
-      ok: false,
-      error: "checked out '${_lastCommit(head.output)}' instead of '${commit}'"
-    };
-  }
-  return {ok: true, error: ""};
+    let code = _runIn(program, ["checkout", "--quiet", "--detach", commit], directory, logPath);
+    if (code != 0) {
+        return {ok: false, error: "cannot check out '${commit}': ${_failure(logPath, "git checkout failed")}"};
+    }
+    let head = _capture(program, ["rev-parse", "HEAD"], directory, logPath);
+    if (!head.ok) {
+        return {ok: false, error: "cannot read the checked-out commit: ${head.error}"};
+    }
+    if (_lastCommit(head.output) != commit) {
+        return {
+            ok: false,
+            error: "checked out '${_lastCommit(head.output)}' instead of '${commit}'"
+        };
+    }
+    return {ok: true, error: ""};
 }
 
 // True when the checkout at `directory` is shallow, so a plain `git fetch`
 // would pull the whole history the clone was created to avoid.
 fn _isShallow(directory: string, logPath: string): bool {
-  let captured = _capture(command(), ["rev-parse", "--is-shallow-repository"], directory, logPath);
-  return captured.ok && _lastLine(captured.output) == "true";
+    let captured = _capture(command(), ["rev-parse", "--is-shallow-repository"], directory, logPath);
+    return captured.ok && _lastLine(captured.output) == "true";
 }
 
 fn _fetch(program: string, directory: string, logPath: string): map {
-  let arguments = ["fetch", "--quiet", "--tags", "--prune"];
-  if (_isShallow(directory, logPath)) {
-    arguments.push("--depth", "1");
-  }
-  arguments.push("origin");
-  let code = _runIn(program, arguments, directory, logPath);
-  if (code != 0) {
-    return {ok: false, error: "cannot fetch the repository: ${_failure(logPath, "git fetch failed")}"};
-  }
-  return {ok: true, error: ""};
+    let arguments = ["fetch", "--quiet", "--tags", "--prune"];
+    if (_isShallow(directory, logPath)) {
+        arguments.push("--depth", "1");
+    }
+    arguments.push("origin");
+    let code = _runIn(program, arguments, directory, logPath);
+    if (code != 0) {
+        return {ok: false, error: "cannot fetch the repository: ${_failure(logPath, "git fetch failed")}"};
+    }
+    return {ok: true, error: ""};
 }
 
 fn _resolveRef(program: string, directory: string, kind: string, value: string, logPath: string): map {
-  if (kind == "rev") {
-    let direct = _capture(program, ["rev-parse", "--verify", value + "^{commit}"], directory, logPath);
-    if (direct.ok) {
-      return {ok: true, error: "", value: _lastCommit(direct.output)};
+    if (kind == "rev") {
+        let direct = _capture(program, ["rev-parse", "--verify", value + "^{commit}"], directory, logPath);
+        if (direct.ok) {
+            return {ok: true, error: "", value: _lastCommit(direct.output)};
+        }
+        // A full commit that is not on a fetched branch can still be requested
+        // directly; servers that refuse it answer with the fetch error below.
+        let fetched = _runIn(program, ["fetch", "--quiet", "origin", value], directory, logPath);
+        if (fetched == 0) {
+            let retry = _capture(program, ["rev-parse", "--verify", value + "^{commit}"], directory, logPath);
+            if (retry.ok) {
+                return {ok: true, error: "", value: _lastCommit(retry.output)};
+            }
+        }
+        return {
+            ok: false,
+            error: "cannot resolve rev '${value}': ${_failure(logPath, "git rev-parse failed")}"
+        };
     }
-    // A full commit that is not on a fetched branch can still be requested
-    // directly; servers that refuse it answer with the fetch error below.
-    let fetched = _runIn(program, ["fetch", "--quiet", "origin", value], directory, logPath);
-    if (fetched == 0) {
-      let retry = _capture(program, ["rev-parse", "--verify", value + "^{commit}"], directory, logPath);
-      if (retry.ok) {
-        return {ok: true, error: "", value: _lastCommit(retry.output)};
-      }
+    var ref = "";
+    if (kind == "tag") {
+        ref = "refs/tags/" + value;
+    } else if (kind == "branch") {
+        ref = "refs/remotes/origin/" + value;
+    } else {
+        // Follow the remote's default branch. `set-head -a` refreshes the
+        // symbolic ref a clone created, so a repository that renamed its default
+        // branch is not stuck on the old name.
+        _runIn(program, ["remote", "set-head", "origin", "-a"], directory, logPath);
+        ref = "refs/remotes/origin/HEAD";
     }
-    return {
-      ok: false,
-      error: "cannot resolve rev '${value}': ${_failure(logPath, "git rev-parse failed")}"
-    };
-  }
-  var ref = "";
-  if (kind == "tag") {
-    ref = "refs/tags/" + value;
-  } else if (kind == "branch") {
-    ref = "refs/remotes/origin/" + value;
-  } else {
-    // Follow the remote's default branch. `set-head -a` refreshes the
-    // symbolic ref a clone created, so a repository that renamed its default
-    // branch is not stuck on the old name.
-    _runIn(program, ["remote", "set-head", "origin", "-a"], directory, logPath);
-    ref = "refs/remotes/origin/HEAD";
-  }
-  let captured = _capture(program, ["rev-parse", "--verify", ref + "^{commit}"], directory, logPath);
-  if (!captured.ok) {
-    let label = kind == "" ? "the default branch" : "${kind} '${value}'";
-    return {ok: false, error: "cannot resolve ${label}: ${_failure(logPath, "git rev-parse failed")}"};
-  }
-  return {ok: true, error: "", value: _lastCommit(captured.output)};
+    let captured = _capture(program, ["rev-parse", "--verify", ref + "^{commit}"], directory, logPath);
+    if (!captured.ok) {
+        let label = kind == "" ? "the default branch" : "${kind} '${value}'";
+        return {ok: false, error: "cannot resolve ${label}: ${_failure(logPath, "git rev-parse failed")}"};
+    }
+    return {ok: true, error: "", value: _lastCommit(captured.output)};
 }
 
 /**
@@ -269,71 +269,71 @@ fn _resolveRef(program: string, directory: string, kind: string, value: string, 
  * a build error, never silently treated as a missing dependency.
  */
 fn checkout(cacheRoot: string, name: string, url: string, kind: string, value: string, pin: string): map {
-  let program = command();
-  files.makeDirs(cacheRoot);
-  let directory = path.join(cacheRoot, name);
-  let logPath = path.join(cacheRoot, name + ".log");
-  let probe = _runIn(program, ["--version"], cacheRoot, logPath);
-  if (probe != 0) {
-    let message = _failure(logPath, "git is not available");
-    if (probe == 127 || probe == 9009 || message.contains("not found")
-    || message.contains("not recognized")) {
-      return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+    let program = command();
+    files.makeDirs(cacheRoot);
+    let directory = path.join(cacheRoot, name);
+    let logPath = path.join(cacheRoot, name + ".log");
+    let probe = _runIn(program, ["--version"], cacheRoot, logPath);
+    if (probe != 0) {
+        let message = _failure(logPath, "git is not available");
+        if (probe == 127 || probe == 9009 || message.contains("not found")
+        || message.contains("not recognized")) {
+            return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+        }
+        return {ok: false, error: "cannot run '${program}': ${message}"};
     }
-    return {ok: false, error: "cannot run '${program}': ${message}"};
-  }
-  if (dirs.isDir(directory) && !dirs.isDir(path.join(directory, ".git"))) {
-    files.removeTree(directory);
-  }
-  if (!dirs.isDir(directory)) {
-    let cloned = _clonePartial(program, url, directory, cacheRoot, logPath);
-    if (!cloned.ok) {
-      return cloned;
+    if (dirs.isDir(directory) && !dirs.isDir(path.join(directory, ".git"))) {
+        files.removeTree(directory);
     }
-  } else {
-    let retargeted = _runIn(program, ["remote", "set-url", "origin", normalizeUrl(url)], directory, logPath);
-    if (retargeted != 0) {
-      return {ok: false, error: "cannot set the origin of '${name}': ${_failure(logPath, "git remote failed")}"};
+    if (!dirs.isDir(directory)) {
+        let cloned = _clonePartial(program, url, directory, cacheRoot, logPath);
+        if (!cloned.ok) {
+            return cloned;
+        }
+    } else {
+        let retargeted = _runIn(program, ["remote", "set-url", "origin", normalizeUrl(url)], directory, logPath);
+        if (retargeted != 0) {
+            return {ok: false, error: "cannot set the origin of '${name}': ${_failure(logPath, "git remote failed")}"};
+        }
     }
-  }
 
-  var commit = pin;
-  if (commit == "") {
-    let fetched = _fetch(program, directory, logPath);
-    if (!fetched.ok) {
-      return fetched;
+    var commit = pin;
+    if (commit == "") {
+        let fetched = _fetch(program, directory, logPath);
+        if (!fetched.ok) {
+            return fetched;
+        }
+        let resolved = _resolveRef(program, directory, kind, value, logPath);
+        if (!resolved.ok) {
+            return resolved;
+        }
+        commit = resolved.value;
+    } else if (!_hasCommit(program, directory, commit, logPath)) {
+        let fetched = _fetch(program, directory, logPath);
+        if (!fetched.ok) {
+            return fetched;
+        }
+        if (!_hasCommit(program, directory, commit, logPath)) {
+            // A shallow clone cannot reach a commit it never fetched; ask for that
+            // one commit instead of the whole history. A server that refuses to
+            // serve an unadvertised object still gets the plain fetch below.
+            _runIn(program, ["fetch", "--quiet", "--depth", "1", "origin", commit], directory, logPath);
+            if (!_hasCommit(program, directory, commit, logPath)) {
+                _runIn(program, ["fetch", "--quiet", "origin", commit], directory, logPath);
+            }
+            if (!_hasCommit(program, directory, commit, logPath)) {
+                return {
+                    ok: false,
+                    error: "the pinned commit '${commit}' is not available in '${normalizeUrl(url)}'"
+                };
+            }
+        }
     }
-    let resolved = _resolveRef(program, directory, kind, value, logPath);
-    if (!resolved.ok) {
-      return resolved;
+    let checkedOut = _checkout(program, directory, commit, logPath);
+    if (!checkedOut.ok) {
+        return checkedOut;
     }
-    commit = resolved.value;
-  } else if (!_hasCommit(program, directory, commit, logPath)) {
-    let fetched = _fetch(program, directory, logPath);
-    if (!fetched.ok) {
-      return fetched;
-    }
-    if (!_hasCommit(program, directory, commit, logPath)) {
-      // A shallow clone cannot reach a commit it never fetched; ask for that
-      // one commit instead of the whole history. A server that refuses to
-      // serve an unadvertised object still gets the plain fetch below.
-      _runIn(program, ["fetch", "--quiet", "--depth", "1", "origin", commit], directory, logPath);
-      if (!_hasCommit(program, directory, commit, logPath)) {
-        _runIn(program, ["fetch", "--quiet", "origin", commit], directory, logPath);
-      }
-      if (!_hasCommit(program, directory, commit, logPath)) {
-        return {
-          ok: false,
-          error: "the pinned commit '${commit}' is not available in '${normalizeUrl(url)}'"
-        };
-      }
-    }
-  }
-  let checkedOut = _checkout(program, directory, commit, logPath);
-  if (!checkedOut.ok) {
-    return checkedOut;
-  }
-  return {ok: true, error: "", dir: directory, commit: commit};
+    return {ok: true, error: "", dir: directory, commit: commit};
 }
 
 /**
@@ -346,71 +346,71 @@ fn checkout(cacheRoot: string, name: string, url: string, kind: string, value: s
  * `search` and `info` refresh it so a published version becomes visible.
  */
 fn sync(cacheDir: string, url: string, refresh: bool): map {
-  let program = command();
-  let logPath = cacheDir + ".log";
-  files.makeDirs(path.dirname(cacheDir));
-  let probe = _runIn(program, ["--version"], path.dirname(cacheDir), logPath);
-  if (probe != 0) {
-    let message = _failure(logPath, "git is not available");
-    if (probe == 127 || probe == 9009 || message.contains("not found")
-    || message.contains("not recognized")) {
-      return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+    let program = command();
+    let logPath = cacheDir + ".log";
+    files.makeDirs(path.dirname(cacheDir));
+    let probe = _runIn(program, ["--version"], path.dirname(cacheDir), logPath);
+    if (probe != 0) {
+        let message = _failure(logPath, "git is not available");
+        if (probe == 127 || probe == 9009 || message.contains("not found")
+        || message.contains("not recognized")) {
+            return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+        }
+        return {ok: false, error: "cannot run '${program}': ${message}"};
     }
-    return {ok: false, error: "cannot run '${program}': ${message}"};
-  }
-  if (dirs.isDir(cacheDir) && !dirs.isDir(path.join(cacheDir, ".git"))) {
-    files.removeTree(cacheDir);
-  }
-  var cloned = false;
-  var sparse = false;
-  if (!dirs.isDir(cacheDir)) {
-    let result = _cloneSparse(program, url, cacheDir, logPath);
-    if (!result.ok) {
-      return result;
+    if (dirs.isDir(cacheDir) && !dirs.isDir(path.join(cacheDir, ".git"))) {
+        files.removeTree(cacheDir);
     }
-    sparse = result.sparse;
-    cloned = true;
-  } else {
-    sparse = isSparse(cacheDir);
-    let current = _capture(program, ["remote", "get-url", "origin"], cacheDir, logPath);
-    let changed = !current.ok || current.output.trim() != normalizeUrl(url);
-    if (changed) {
-      let retargeted = _runIn(program, ["remote", "set-url", "origin", normalizeUrl(url)], cacheDir, logPath);
-      if (retargeted != 0) {
-        return {ok: false, error: "cannot set the origin of the registry: ${_failure(logPath, "git remote failed")}"};
-      }
+    var cloned = false;
+    var sparse = false;
+    if (!dirs.isDir(cacheDir)) {
+        let result = _cloneSparse(program, url, cacheDir, logPath);
+        if (!result.ok) {
+            return result;
+        }
+        sparse = result.sparse;
+        cloned = true;
+    } else {
+        sparse = isSparse(cacheDir);
+        let current = _capture(program, ["remote", "get-url", "origin"], cacheDir, logPath);
+        let changed = !current.ok || current.output.trim() != normalizeUrl(url);
+        if (changed) {
+            let retargeted = _runIn(program, ["remote", "set-url", "origin", normalizeUrl(url)], cacheDir, logPath);
+            if (retargeted != 0) {
+                return {ok: false, error: "cannot set the origin of the registry: ${_failure(logPath, "git remote failed")}"};
+            }
+        }
+        if (refresh || changed) {
+            let fetched = sparse ? _fetchSparse(program, cacheDir, logPath) : _fetch(program, cacheDir, logPath);
+            if (!fetched.ok) {
+                return fetched;
+            }
+            _runIn(program, ["remote", "set-head", "origin", "-a"], cacheDir, logPath);
+            let resolved = _capture(program, ["rev-parse", "--verify", "refs/remotes/origin/HEAD"], cacheDir, logPath);
+            if (!resolved.ok) {
+                return {ok: false, error: "cannot resolve the registry's default branch: ${resolved.error}"};
+            }
+            let checkedOut = _checkout(program, cacheDir, _lastCommit(resolved.output), logPath);
+            if (!checkedOut.ok) {
+                return checkedOut;
+            }
+        }
     }
-    if (refresh || changed) {
-      let fetched = sparse ? _fetchSparse(program, cacheDir, logPath) : _fetch(program, cacheDir, logPath);
-      if (!fetched.ok) {
-        return fetched;
-      }
-      _runIn(program, ["remote", "set-head", "origin", "-a"], cacheDir, logPath);
-      let resolved = _capture(program, ["rev-parse", "--verify", "refs/remotes/origin/HEAD"], cacheDir, logPath);
-      if (!resolved.ok) {
-        return {ok: false, error: "cannot resolve the registry's default branch: ${resolved.error}"};
-      }
-      let checkedOut = _checkout(program, cacheDir, _lastCommit(resolved.output), logPath);
-      if (!checkedOut.ok) {
-        return checkedOut;
-      }
+    // The index of a sparse clone is the tree, not the working tree: the
+    // manifests and the yank markers are all a reader needs to list, resolve and
+    // select, so only those are materialised. A package's sources are fetched
+    // when a resolution actually picks that version.
+    if (sparse) {
+        let applied = setSparse(cacheDir, registryPatterns());
+        if (!applied.ok) {
+            return applied;
+        }
     }
-  }
-  // The index of a sparse clone is the tree, not the working tree: the
-  // manifests and the yank markers are all a reader needs to list, resolve and
-  // select, so only those are materialised. A package's sources are fetched
-  // when a resolution actually picks that version.
-  if (sparse) {
-    let applied = setSparse(cacheDir, registryPatterns());
-    if (!applied.ok) {
-      return applied;
+    let head = _capture(program, ["rev-parse", "HEAD"], cacheDir, logPath);
+    if (!head.ok) {
+        return {ok: false, error: "cannot read the registry commit: ${head.error}"};
     }
-  }
-  let head = _capture(program, ["rev-parse", "HEAD"], cacheDir, logPath);
-  if (!head.ok) {
-    return {ok: false, error: "cannot read the registry commit: ${head.error}"};
-  }
-  return {ok: true, error: "", dir: cacheDir, commit: _lastCommit(head.output), cloned: cloned, sparse: sparse};
+    return {ok: true, error: "", dir: cacheDir, commit: _lastCommit(head.output), cloned: cloned, sparse: sparse};
 }
 
 // The sparse patterns a registry reader needs: every manifest and every yank
@@ -418,65 +418,65 @@ fn sync(cacheDir: string, url: string, refresh: bool): map {
 // and resolving cost the same at one package or at a thousand; the sources of a
 // version are fetched only when a resolution picks it.
 fn registryPatterns(): array {
-  return ["/*/*/oskel.toml", "/*/*/.yanked"];
+    return ["/*/*/oskel.toml", "/*/*/.yanked"];
 }
 
 // A log beside the read helpers, inside `.git` so it can never be mistaken for
 // package content or picked up by `git add`.
 fn _helperLog(directory: string): string {
-  return path.join(path.join(directory, ".git"), "oskel-read.log");
+    return path.join(path.join(directory, ".git"), "oskel-read.log");
 }
 
 // Clones `url` shallow and blob-filtered. `sparse` also starts the working tree
 // empty. An older Git or a server without filter support is answered with a
 // full clone: the build must not fail because the clone could be cheaper.
 fn _cloneFiltered(program: string, url: string, directory: string, cwd: string, logPath: string, sparse: bool): map {
-  let arguments = ["clone", "--quiet", "--depth", "1", "--filter=blob:none"];
-  if (sparse) {
-    arguments.push("--sparse");
-  }
-  arguments.push(normalizeUrl(url));
-  arguments.push(directory);
-  let code = _runIn(program, arguments, cwd, logPath);
-  if (code == 0) {
-    return {ok: true, error: "", sparse: sparse};
-  }
-  let message = _failure(logPath, "git clone failed");
-  if (code == 127 || code == 9009 || message.contains("not recognized")) {
-    return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
-  }
-  files.removeTree(directory);
-  let full = _runIn(program, ["clone", "--quiet", normalizeUrl(url), directory], cwd, logPath);
-  if (full != 0) {
-    return {ok: false, error: "cannot clone '${normalizeUrl(url)}': ${_failure(logPath, "git clone failed")}"};
-  }
-  return {ok: true, error: "", sparse: false};
+    let arguments = ["clone", "--quiet", "--depth", "1", "--filter=blob:none"];
+    if (sparse) {
+        arguments.push("--sparse");
+    }
+    arguments.push(normalizeUrl(url));
+    arguments.push(directory);
+    let code = _runIn(program, arguments, cwd, logPath);
+    if (code == 0) {
+        return {ok: true, error: "", sparse: sparse};
+    }
+    let message = _failure(logPath, "git clone failed");
+    if (code == 127 || code == 9009 || message.contains("not recognized")) {
+        return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+    }
+    files.removeTree(directory);
+    let full = _runIn(program, ["clone", "--quiet", normalizeUrl(url), directory], cwd, logPath);
+    if (full != 0) {
+        return {ok: false, error: "cannot clone '${normalizeUrl(url)}': ${_failure(logPath, "git clone failed")}"};
+    }
+    return {ok: true, error: "", sparse: false};
 }
 
 fn _cloneSparse(program: string, url: string, directory: string, logPath: string): map {
-  return _cloneFiltered(program, url, directory, path.dirname(directory), logPath, true);
+    return _cloneFiltered(program, url, directory, path.dirname(directory), logPath, true);
 }
 
 fn _clonePartial(program: string, url: string, directory: string, cwd: string, logPath: string): map {
-  return _cloneFiltered(program, url, directory, cwd, logPath, false);
+    return _cloneFiltered(program, url, directory, cwd, logPath, false);
 }
 
 fn _fetchSparse(program: string, directory: string, logPath: string): map {
-  let code = _runIn(program,
-  ["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "--prune", "origin"], directory, logPath);
-  if (code != 0) {
-    return {ok: false, error: "cannot fetch the repository: ${_failure(logPath, "git fetch failed")}"};
-  }
-  return {ok: true, error: ""};
+    let code = _runIn(program,
+    ["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "--prune", "origin"], directory, logPath);
+    if (code != 0) {
+        return {ok: false, error: "cannot fetch the repository: ${_failure(logPath, "git fetch failed")}"};
+    }
+    return {ok: true, error: ""};
 }
 
 /** True when the checkout at `directory` is a sparse one. */
 fn isSparse(directory: string): bool {
-  if (!dirs.isDir(path.join(directory, ".git"))) {
-    return false;
-  }
-  let captured = _capture(command(), ["config", "--bool", "core.sparseCheckout"], directory, _helperLog(directory));
-  return captured.ok && _lastLine(captured.output) == "true";
+    if (!dirs.isDir(path.join(directory, ".git"))) {
+        return false;
+    }
+    let captured = _capture(command(), ["config", "--bool", "core.sparseCheckout"], directory, _helperLog(directory));
+    return captured.ok && _lastLine(captured.output) == "true";
 }
 
 /**
@@ -487,76 +487,76 @@ fn isSparse(directory: string): bool {
  * disagree with the content the way a generated index file can.
  */
 fn listTree(directory: string, subpath: string): map {
-  let arguments = ["ls-tree", "-d", "--name-only", "HEAD"];
-  if (subpath != "") {
-    arguments.push(subpath + "/");
-  }
-  let captured = _capture(command(), arguments, directory, _helperLog(directory));
-  if (!captured.ok) {
-    return {ok: false, error: "cannot list the registry tree: ${captured.error}"};
-  }
-  let names = [];
-  for line in captured.output.split("\n") {
-    let trimmed = line.trim();
-    if (trimmed == "") {
-      continue;
+    let arguments = ["ls-tree", "-d", "--name-only", "HEAD"];
+    if (subpath != "") {
+        arguments.push(subpath + "/");
     }
-    let pieces = trimmed.split("/");
-    names.push(pieces[len(pieces) - 1]);
-  }
-  names.sort();
-  return {ok: true, error: "", value: names};
+    let captured = _capture(command(), arguments, directory, _helperLog(directory));
+    if (!captured.ok) {
+        return {ok: false, error: "cannot list the registry tree: ${captured.error}"};
+    }
+    let names = [];
+    for line in captured.output.split("\n") {
+        let trimmed = line.trim();
+        if (trimmed == "") {
+            continue;
+        }
+        let pieces = trimmed.split("/");
+        names.push(pieces[len(pieces) - 1]);
+    }
+    names.sort();
+    return {ok: true, error: "", value: names};
 }
 
 /** Returns the sparse patterns in effect for `directory`. */
 fn sparseList(directory: string): map {
-  let captured = _capture(command(), ["sparse-checkout", "list"], directory, _helperLog(directory));
-  if (!captured.ok) {
-    return {ok: false, error: "cannot read the registry's sparse checkout: ${captured.error}"};
-  }
-  let patterns = [];
-  for line in captured.output.split("\n") {
-    let trimmed = line.trim();
-    if (trimmed != "") {
-      patterns.push(trimmed);
+    let captured = _capture(command(), ["sparse-checkout", "list"], directory, _helperLog(directory));
+    if (!captured.ok) {
+        return {ok: false, error: "cannot read the registry's sparse checkout: ${captured.error}"};
     }
-  }
-  return {ok: true, error: "", value: patterns};
+    let patterns = [];
+    for line in captured.output.split("\n") {
+        let trimmed = line.trim();
+        if (trimmed != "") {
+            patterns.push(trimmed);
+        }
+    }
+    return {ok: true, error: "", value: patterns};
 }
 
 /** Replaces the sparse patterns of `directory`. */
 fn setSparse(directory: string, patterns: array): map {
-  let arguments = ["sparse-checkout", "set", "--no-cone"];
-  for pattern in patterns {
-    arguments.push(pattern);
-  }
-  let code = _runIn(command(), arguments, directory, _helperLog(directory));
-  if (code != 0) {
-    return {
-      ok: false,
-      error: "cannot update the registry's sparse checkout: ${_failure(_helperLog(directory), "git sparse-checkout failed")}"
-    };
-  }
-  return {ok: true, error: ""};
+    let arguments = ["sparse-checkout", "set", "--no-cone"];
+    for pattern in patterns {
+        arguments.push(pattern);
+    }
+    let code = _runIn(command(), arguments, directory, _helperLog(directory));
+    if (code != 0) {
+        return {
+            ok: false,
+            error: "cannot update the registry's sparse checkout: ${_failure(_helperLog(directory), "git sparse-checkout failed")}"
+        };
+    }
+    return {ok: true, error: ""};
 }
 
 /** Materialises `wanted` (a repo-relative path) if the clone is sparse. */
 fn ensureSparse(directory: string, wanted: string): map {
-  let current = sparseList(directory);
-  if (!current.ok) {
-    return current;
-  }
-  if (current.value.contains(wanted)) {
-    return {ok: true, error: ""};
-  }
-  let patterns = current.value;
-  patterns.push(wanted);
-  return setSparse(directory, patterns);
+    let current = sparseList(directory);
+    if (!current.ok) {
+        return current;
+    }
+    if (current.value.contains(wanted)) {
+        return {ok: true, error: ""};
+    }
+    let patterns = current.value;
+    patterns.push(wanted);
+    return setSparse(directory, patterns);
 }
 
 /** True when `directory` is the root of a Git checkout the tool can write to. */
 fn isWorkTree(directory: string): bool {
-  return dirs.isDir(path.join(directory, ".git"));
+    return dirs.isDir(path.join(directory, ".git"));
 }
 
 /**
@@ -568,21 +568,21 @@ fn isWorkTree(directory: string): bool {
  * commit pathspec may not name a path Git does not track.
  */
 fn commitPaths(directory: string, paths: array, message: string): map {
-  if (len(paths) == 0) {
+    if (len(paths) == 0) {
+        return {ok: true, error: ""};
+    }
+    let program = command();
+    let logPath = _helperLog(directory);
+    let staged = _runIn(program, ["add", "--"] + paths, directory, logPath);
+    if (staged != 0) {
+        return {ok: false, error: "cannot stage the registry files: ${_failure(logPath, "git add failed")}"};
+    }
+    let committed = _runIn(program, ["commit", "--quiet", "-m", message, "--"] + paths,
+    directory, logPath);
+    if (committed != 0) {
+        return {ok: false, error: "cannot commit the registry files: ${_failure(logPath, "git commit failed")}"};
+    }
     return {ok: true, error: ""};
-  }
-  let program = command();
-  let logPath = _helperLog(directory);
-  let staged = _runIn(program, ["add", "--"] + paths, directory, logPath);
-  if (staged != 0) {
-    return {ok: false, error: "cannot stage the registry files: ${_failure(logPath, "git add failed")}"};
-  }
-  let committed = _runIn(program, ["commit", "--quiet", "-m", message, "--"] + paths,
-  directory, logPath);
-  if (committed != 0) {
-    return {ok: false, error: "cannot commit the registry files: ${_failure(logPath, "git commit failed")}"};
-  }
-  return {ok: true, error: ""};
 }
 
 /**
@@ -594,10 +594,10 @@ fn commitPaths(directory: string, paths: array, message: string): map {
  * always attended (`_runIn` sets `GIT_TERMINAL_PROMPT=0` when it is unset).
  */
 fn push(directory: string): map {
-  let logPath = _helperLog(directory);
-  let code = _runIn(command(), ["push", "--quiet"], directory, logPath);
-  if (code != 0) {
-    return {ok: false, error: "cannot push the registry: ${_failure(logPath, "git push failed")}"};
-  }
-  return {ok: true, error: ""};
+    let logPath = _helperLog(directory);
+    let code = _runIn(command(), ["push", "--quiet"], directory, logPath);
+    if (code != 0) {
+        return {ok: false, error: "cannot push the registry: ${_failure(logPath, "git push failed")}"};
+    }
+    return {ok: true, error: ""};
 }

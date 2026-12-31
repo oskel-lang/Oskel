@@ -30,29 +30,29 @@ import std.log as _log;
 /** Returns an appender that appends formatted lines to `path`. */
 @MustUse
 fn fileAppender(path: string, rest: any...): map {
-  var options = {};
-  if (len(rest) > 0 && rest[0] != nil) {
-    if (type(rest[0]) != "map") {
-      panic("std.log.file.fileAppender: expected an options map");
+    var options = {};
+    if (len(rest) > 0 && rest[0] != nil) {
+        if (type(rest[0]) != "map") {
+            panic("std.log.file.fileAppender: expected an options map");
+        }
+        options = rest[0];
     }
-    options = rest[0];
-  }
-  let append = options.append ?? true;
-  let encoder = options.encoder ?? _log.format;
-  if (type(encoder) != "function") {
-    panic("std.log.file.fileAppender: encoder must be a function taking a record");
-  }
-  var level = 0;
-  if (options.level != nil) {
-    level = _log.levelOf(options.level);
-  }
-  let file = _fs.File(path, append ? "a" : "w");
-  return {
-    name: "file",
-    level: level,
-    append: (record: any) => { file.writeln(encoder(record)); },
-    close: () => { file.close(); },
-  };
+    let append = options.append ?? true;
+    let encoder = options.encoder ?? _log.format;
+    if (type(encoder) != "function") {
+        panic("std.log.file.fileAppender: encoder must be a function taking a record");
+    }
+    var level = 0;
+    if (options.level != nil) {
+        level = _log.levelOf(options.level);
+    }
+    let file = _fs.File(path, append ? "a" : "w");
+    return {
+        name: "file",
+        level: level,
+        append: (record: any) => { file.writeln(encoder(record)); },
+        close: () => { file.close(); },
+    };
 }
 
 // An appender that writes to `path` and rotates it before a line would pass
@@ -63,67 +63,67 @@ fn fileAppender(path: string, rest: any...): map {
 /** Returns an appender that appends to `path` and rotates it when it grows too large. */
 @MustUse
 fn rollingFileAppender(path: string, rest: any...): map {
-  var options = {};
-  if (len(rest) > 0 && rest[0] != nil) {
-    if (type(rest[0]) != "map") {
-      panic("std.log.file.rollingFileAppender: expected an options map");
+    var options = {};
+    if (len(rest) > 0 && rest[0] != nil) {
+        if (type(rest[0]) != "map") {
+            panic("std.log.file.rollingFileAppender: expected an options map");
+        }
+        options = rest[0];
     }
-    options = rest[0];
-  }
-  let maxBytes = options.maxBytes ?? 1048576;
-  if (maxBytes <= 0) {
-    panic("std.log.file.rollingFileAppender: maxBytes must be positive");
-  }
-  let maxFiles = options.maxFiles ?? 3;
-  if (maxFiles < 1) {
-    panic("std.log.file.rollingFileAppender: maxFiles must be at least 1");
-  }
-  let encoder = options.encoder ?? _log.format;
-  if (type(encoder) != "function") {
-    panic("std.log.file.rollingFileAppender: encoder must be a function taking a record");
-  }
-  var level = 0;
-  if (options.level != nil) {
-    level = _log.levelOf(options.level);
-  }
-  let state = {file: _fs.File(path, "a"), size: 0};
-  state.size = state.file.size();
-  return {
-    name: "file",
-    level: level,
-    append: (record: any) => {
-      let line = encoder(record) + "\n";
-      let length = _bytes.byteLength(line);
-      if (state.size > 0 && state.size + length > maxBytes) {
-        state.file.close();
-        _rotate(path, maxFiles);
-        state.file = _fs.File(path, "w");
-        state.size = 0;
-      }
-      state.file.write(line);
-      state.size = state.size + length;
-    },
-    close: () => { state.file.close(); },
-  };
+    let maxBytes = options.maxBytes ?? 1048576;
+    if (maxBytes <= 0) {
+        panic("std.log.file.rollingFileAppender: maxBytes must be positive");
+    }
+    let maxFiles = options.maxFiles ?? 3;
+    if (maxFiles < 1) {
+        panic("std.log.file.rollingFileAppender: maxFiles must be at least 1");
+    }
+    let encoder = options.encoder ?? _log.format;
+    if (type(encoder) != "function") {
+        panic("std.log.file.rollingFileAppender: encoder must be a function taking a record");
+    }
+    var level = 0;
+    if (options.level != nil) {
+        level = _log.levelOf(options.level);
+    }
+    let state = {file: _fs.File(path, "a"), size: 0};
+    state.size = state.file.size();
+    return {
+        name: "file",
+        level: level,
+        append: (record: any) => {
+            let line = encoder(record) + "\n";
+            let length = _bytes.byteLength(line);
+            if (state.size > 0 && state.size + length > maxBytes) {
+                state.file.close();
+                _rotate(path, maxFiles);
+                state.file = _fs.File(path, "w");
+                state.size = 0;
+            }
+            state.file.write(line);
+            state.size = state.size + length;
+        },
+        close: () => { state.file.close(); },
+    };
 }
 
 // Shifts `path` and its backups: the oldest is removed, `path.N` becomes
 // `path.N+1`, and `path` becomes `path.1`. The caller has closed its handle.
 fn _rotate(path: string, maxFiles: int): void {
-  let oldest = path + "." + str(maxFiles);
-  if (_dir.exists(oldest)) {
-    _dir.remove(oldest);
-  }
-  var i = maxFiles - 1;
-  while (i >= 1) {
-    let from = path + "." + str(i);
-    let to = path + "." + str(i + 1);
-    if (_dir.exists(from)) {
-      _dir.rename(from, to);
+    let oldest = path + "." + str(maxFiles);
+    if (_dir.exists(oldest)) {
+        _dir.remove(oldest);
     }
-    i = i - 1;
-  }
-  if (_dir.exists(path)) {
-    _dir.rename(path, path + ".1");
-  }
+    var i = maxFiles - 1;
+    while (i >= 1) {
+        let from = path + "." + str(i);
+        let to = path + "." + str(i + 1);
+        if (_dir.exists(from)) {
+            _dir.rename(from, to);
+        }
+        i = i - 1;
+    }
+    if (_dir.exists(path)) {
+        _dir.rename(path, path + ".1");
+    }
 }

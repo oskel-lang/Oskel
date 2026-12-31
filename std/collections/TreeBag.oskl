@@ -16,104 +16,104 @@ import std.collections.SortedBag;
 
 /** A comparator-ordered multiset backed by an AVL tree. */
 class TreeBag {
-  _bag: SortedBag;
+    _bag: SortedBag;
 
-  /** Creates an empty bag ordered by `less(a, b)`. */
-  fn init(less: function): void {
-    self._bag = SortedBag(less);
-  }
+    /** Creates an empty bag ordered by `less(a, b)`. */
+    fn init(less: function): void {
+        self._bag = SortedBag(less);
+    }
 
-  /** Adds one occurrence and returns the bag, for chaining. */
-  fn add(value: any): TreeBag {
-    self._bag.add(value);
-    return self;
-  }
+    /** Adds one occurrence and returns the bag, for chaining. */
+    fn add(value: any): TreeBag {
+        self._bag.add(value);
+        return self;
+    }
 
-  /** Adds `n` occurrences and returns the bag, for chaining. */
-  fn addN(value: any, n: int): TreeBag {
-    self._bag.addN(value, n);
-    return self;
-  }
+    /** Adds `n` occurrences and returns the bag, for chaining. */
+    fn addN(value: any, n: int): TreeBag {
+        self._bag.addN(value, n);
+        return self;
+    }
 
-  /** How many occurrences of `value` the bag holds. */
-  fn count(value: any): int {
-    return self._bag.count(value);
-  }
+    /** How many occurrences of `value` the bag holds. */
+    fn count(value: any): int {
+        return self._bag.count(value);
+    }
 
-  /** True when the bag holds at least one `value`. */
-  fn contains(value: any): bool {
-    return self._bag.contains(value);
-  }
+    /** True when the bag holds at least one `value`. */
+    fn contains(value: any): bool {
+        return self._bag.contains(value);
+    }
 
-  /** Removes one occurrence; returns whether it was present. */
-  fn remove(value: any): bool {
-    return self._bag.remove(value);
-  }
+    /** Removes one occurrence; returns whether it was present. */
+    fn remove(value: any): bool {
+        return self._bag.remove(value);
+    }
 
-  /** Removes every occurrence; returns whether any was present. */
-  fn removeAll(value: any): bool {
-    return self._bag.removeAll(value);
-  }
+    /** Removes every occurrence; returns whether any was present. */
+    fn removeAll(value: any): bool {
+        return self._bag.removeAll(value);
+    }
 
-  /** The total number of occurrences. */
-  fn size(): int {
-    return self._bag.size();
-  }
+    /** The total number of occurrences. */
+    fn size(): int {
+        return self._bag.size();
+    }
 
-  /** How many distinct values the bag holds. */
-  fn uniqueSize(): int {
-    return self._bag.uniqueSize();
-  }
+    /** How many distinct values the bag holds. */
+    fn uniqueSize(): int {
+        return self._bag.uniqueSize();
+    }
 
-  /** True when the bag holds nothing. */
-  fn isEmpty(): bool {
-    return self._bag.isEmpty();
-  }
+    /** True when the bag holds nothing. */
+    fn isEmpty(): bool {
+        return self._bag.isEmpty();
+    }
 
-  /** The first distinct value; panics when empty. */
-  fn first(): any {
-    return self._bag.first();
-  }
+    /** The first distinct value; panics when empty. */
+    fn first(): any {
+        return self._bag.first();
+    }
 
-  /** The first distinct value, or `fallback` when empty. */
-  fn firstOr(fallback: any): any {
-    return self._bag.firstOr(fallback);
-  }
+    /** The first distinct value, or `fallback` when empty. */
+    fn firstOr(fallback: any): any {
+        return self._bag.firstOr(fallback);
+    }
 
-  /** The last distinct value; panics when empty. */
-  fn last(): any {
-    return self._bag.last();
-  }
+    /** The last distinct value; panics when empty. */
+    fn last(): any {
+        return self._bag.last();
+    }
 
-  /** The last distinct value, or `fallback` when empty. */
-  fn lastOr(fallback: any): any {
-    return self._bag.lastOr(fallback);
-  }
+    /** The last distinct value, or `fallback` when empty. */
+    fn lastOr(fallback: any): any {
+        return self._bag.lastOr(fallback);
+    }
 
-  /** Empties the bag and returns it. */
-  fn clear(): TreeBag {
-    self._bag.clear();
-    return self;
-  }
+    /** Empties the bag and returns it. */
+    fn clear(): TreeBag {
+        self._bag.clear();
+        return self;
+    }
 
-  /** Every occurrence, in comparator order. */
-  fn toArray(): array {
-    return self._bag.toArray();
-  }
+    /** Every occurrence, in comparator order. */
+    fn toArray(): array {
+        return self._bag.toArray();
+    }
 
-  /** One copy of each distinct value, in comparator order. */
-  fn unique(): array {
-    return self._bag.unique();
-  }
+    /** One copy of each distinct value, in comparator order. */
+    fn unique(): array {
+        return self._bag.unique();
+    }
 
-  /** A map from the bag's type-tagged key to how many copies it holds. */
-  fn toMap(): map {
-    return self._bag.toMap();
-  }
+    /** A map from the bag's type-tagged key to how many copies it holds. */
+    fn toMap(): map {
+        return self._bag.toMap();
+    }
 
-  /** Calls `f(element)` once per occurrence, in comparator order. */
-  fn each(f: function): TreeBag {
-    self._bag.each(f);
-    return self;
-  }
+    /** Calls `f(element)` once per occurrence, in comparator order. */
+    fn each(f: function): TreeBag {
+        self._bag.each(f);
+        return self;
+    }
 }

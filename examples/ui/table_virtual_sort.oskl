@@ -19,14 +19,14 @@ const ROWS = 1000;
 
 let data = [];
 for index in range(0, ROWS) {
-  data[len(data)] = ["Row " + str(index).padStart(4, "0"),
-  "V" + str((index * 37) % ROWS).padStart(4, "0")];
+    data[len(data)] = ["Row " + str(index).padStart(4, "0"),
+    "V" + str((index * 37) % ROWS).padStart(4, "0")];
 }
 fn rowAt(index: int): array {
-  return data[index];
+    return data[index];
 }
 fn onEdit(row: int, column: int, value: string): void {
-  data[row][column] = value;
+    data[row][column] = value;
 }
 let table = ui.Table(["Name", "Value"], [])
 .withRowBuilder(ROWS, rowAt).withRowHeight(24)
@@ -43,32 +43,32 @@ let argv = args();
 var dump = false;
 var action = 2;
 if (len(argv) > 0 && argv[0] == "--dump") {
-  dump = true;
-  if (len(argv) > 1) {
-    action = int(argv[1]);
-  }
+    dump = true;
+    if (len(argv) > 1) {
+        action = int(argv[1]);
+    }
 }
 if (dump) {
-  if (action == 1) {
-    _ = table.sortBy(0, true);
-  } else if (action == 2) {
-    _ = table.sortBy(0, false);
-  } else if (action == 3) {
-    _ = table.sortBy(1, true);
-  } else if (action >= 100) {
-    _ = scroll.scrollTo(action);
-  }
+    if (action == 1) {
+        _ = table.sortBy(0, true);
+    } else if (action == 2) {
+        _ = table.sortBy(0, false);
+    } else if (action == 3) {
+        _ = table.sortBy(1, true);
+    } else if (action >= 100) {
+        _ = scroll.scrollTo(action);
+    }
 }
 ui.layout(root, WIDTH, HEIGHT);
 
 if (dump) {
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "table": ui.describe(root),
-  }));
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "table": ui.describe(root),
+    }));
 } else {
-  ui_window.run("Oskel virtual table", root, WIDTH, HEIGHT, 0);
+    ui_window.run("Oskel virtual table", root, WIDTH, HEIGHT, 0);
 }

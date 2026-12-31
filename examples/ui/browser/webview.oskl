@@ -36,40 +36,40 @@ var viewHeight = 620;
 var page: any = nil;
 
 fn show(source: string): void {
-  if (page != nil) {
-    _ = page.navigate(source);
-  }
+    if (page != nil) {
+        _ = page.navigate(source);
+    }
 }
 
 fn build(): any {
-  page = WebView(LANDING, 852, 380).withRadius(12);
-  return ui.Window("Oskel WebView", viewWidth, viewHeight,
-  ui.Padding(24, ui.Column(12, [
-  ui.Text("Web view", 24).withColor(0xFF0F172A),
-  ui.Text("The widget is a hole in the display list; the host embeds the page.",
-  13).withColor(0xFF64748B),
-  ui.Row(8, [
-  ui.Button("Landing", () => show(LANDING)),
-  ui.Button("Docs", () => show(DOCS)),
-  ]),
-  page,
-  ]))).withResponsive();
+    page = WebView(LANDING, 852, 380).withRadius(12);
+    return ui.Window("Oskel WebView", viewWidth, viewHeight,
+    ui.Padding(24, ui.Column(12, [
+    ui.Text("Web view", 24).withColor(0xFF0F172A),
+    ui.Text("The widget is a hole in the display list; the host embeds the page.",
+    13).withColor(0xFF64748B),
+    ui.Row(8, [
+    ui.Button("Landing", () => show(LANDING)),
+    ui.Button("Docs", () => show(DOCS)),
+    ]),
+    page,
+    ]))).withResponsive();
 }
 
 var root: any = build();
 
 export fn oskelFrame(width: int, height: int): int {
-  if (width > 0) {
-    viewWidth = width;
-  }
-  if (height > 0) {
-    viewHeight = height;
-  }
-  _ = browser.frame(root, viewWidth, viewHeight);
-  return 0;
+    if (width > 0) {
+        viewWidth = width;
+    }
+    if (height > 0) {
+        viewHeight = height;
+    }
+    _ = browser.frame(root, viewWidth, viewHeight);
+    return 0;
 }
 
 export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
-  _ = browser.dispatch(root, kind, a, b, c);
-  return 0;
+    _ = browser.dispatch(root, kind, a, b, c);
+    return 0;
 }

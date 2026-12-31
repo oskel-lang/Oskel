@@ -18,11 +18,11 @@ print("null   = ${parse("null")}");
 // A small configuration document: the kind of thing a program reads from a
 // file, edits as a map, and writes back.
 let config = {
-  name: "demo",
-  version: 2,
-  debug: true,
-  limits: {retries: 3, timeout: 1.5},
-  tags: ["alpha", "beta"],
+    name: "demo",
+    version: 2,
+    debug: true,
+    limits: {retries: 3, timeout: 1.5},
+    tags: ["alpha", "beta"],
 };
 
 let text = stringify(config);

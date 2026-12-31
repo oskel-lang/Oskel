@@ -1,17 +1,17 @@
 // Closures: functions that remember their environment.
 
 fn makeCounter(start: int): map {
-  var count = start;
-  return {
-    next: () => {
-      count += 1;
-      return count;
-    },
-    current: () => count,
-    reset: () => {
-      count = start;
-    },
-  };
+    var count = start;
+    return {
+        next: () => {
+            count += 1;
+            return count;
+        },
+        current: () => count,
+        reset: () => {
+            count = start;
+        },
+    };
 }
 
 var a = makeCounter(0);

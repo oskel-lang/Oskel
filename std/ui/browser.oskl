@@ -87,247 +87,247 @@ var compositionBuffer = [];
 // the caret instead of at the field's top-left corner.
 @MustUse
 fn frame(root: any, width: int, height: int): array {
-  ui.layout(root, width, height);
-  let commands = ui.commands(root);
-  print("@@frame " + std.json.stringify(commands));
-  // The web views are holes the canvas cannot paint: the host positions one
-  // `<iframe>` per entry. The line is printed even when the list is empty, so
-  // the host knows to remove the view a hidden or clipped widget left behind.
-  print("@@webviews " + std.json.stringify(ui.webviews(commands, width, height)));
-  let area = ui.textInputArea(root);
-  if (len(area) == 5) {
-    print("@@ime " + std.json.stringify(area));
-  }
-  return commands;
+    ui.layout(root, width, height);
+    let commands = ui.commands(root);
+    print("@@frame " + std.json.stringify(commands));
+    // The web views are holes the canvas cannot paint: the host positions one
+    // `<iframe>` per entry. The line is printed even when the list is empty, so
+    // the host knows to remove the view a hidden or clipped widget left behind.
+    print("@@webviews " + std.json.stringify(ui.webviews(commands, width, height)));
+    let area = ui.textInputArea(root);
+    if (len(area) == 5) {
+        print("@@ime " + std.json.stringify(area));
+    }
+    return commands;
 }
 
 // Dispatch one host event. Returns whether the tree changed, so a host can
 // repaint immediately; the frame callback lays the tree out again either way.
 @MustUse
 fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
-  if (kind == EVENT_POINTER_MOVE) {
-    let moved = ui.pointerMove(root, a, b);
-    let dragged = ui.pointerDrag(root, a, b);
-    return moved || dragged;
-  }
-  if (kind == EVENT_POINTER_DOWN) {
-    return ui.pointerDownWithShift(root, a, b, (c & MOD_SHIFT) != 0);
-  }
-  if (kind == EVENT_POINTER_UP) {
-    return ui.pointerUp(root, a, b);
-  }
-  if (kind == EVENT_POINTER_LEAVE) {
-    return ui.pointerCancel(root);
-  }
-  if (kind == EVENT_WHEEL) {
-    let scroll = ui.scrollAt(root, a, b);
-    if (scroll == nil) {
-      return false;
+    if (kind == EVENT_POINTER_MOVE) {
+        let moved = ui.pointerMove(root, a, b);
+        let dragged = ui.pointerDrag(root, a, b);
+        return moved || dragged;
     }
-    return scroll.scrollBy(c);
-  }
-  if (kind == EVENT_TEXT_BEGIN) {
-    textBuffer = [];
-    return false;
-  }
-  if (kind == EVENT_TEXT_CHAR) {
-    if (a > 0) {
-      textBuffer.push(chr(a));
+    if (kind == EVENT_POINTER_DOWN) {
+        return ui.pointerDownWithShift(root, a, b, (c & MOD_SHIFT) != 0);
     }
-    return false;
-  }
-  if (kind == EVENT_TEXT_END) {
-    let text = textBuffer.join("");
-    textBuffer = [];
-    if (text == "") {
-      return false;
+    if (kind == EVENT_POINTER_UP) {
+        return ui.pointerUp(root, a, b);
     }
-    return ui.insertText(root, text);
-  }
-  if (kind == EVENT_COMPOSE_BEGIN) {
-    compositionBuffer = [];
-    return ui.cancelCompositionFocused(root);
-  }
-  if (kind == EVENT_COMPOSE_CHAR) {
-    if (a > 0) {
-      compositionBuffer.push(chr(a));
+    if (kind == EVENT_POINTER_LEAVE) {
+        return ui.pointerCancel(root);
     }
-    return ui.composeFocused(root, compositionBuffer.join(""), b, c);
-  }
-  if (kind == EVENT_COMPOSE_END) {
-    compositionBuffer = [];
-    return ui.cancelCompositionFocused(root);
-  }
-  if (kind == EVENT_TEXT) {
-    if (a <= 0) {
-      return false;
+    if (kind == EVENT_WHEEL) {
+        let scroll = ui.scrollAt(root, a, b);
+        if (scroll == nil) {
+            return false;
+        }
+        return scroll.scrollBy(c);
     }
-    return ui.insertText(root, chr(a));
-  }
-  if (kind == EVENT_RESIZE) {
-    return a > 0 && b > 0;
-  }
-  if (kind == EVENT_CLOSE) {
-    return false;
-  }
-  if (kind != EVENT_KEY_DOWN) {
-    return false;
-  }
+    if (kind == EVENT_TEXT_BEGIN) {
+        textBuffer = [];
+        return false;
+    }
+    if (kind == EVENT_TEXT_CHAR) {
+        if (a > 0) {
+            textBuffer.push(chr(a));
+        }
+        return false;
+    }
+    if (kind == EVENT_TEXT_END) {
+        let text = textBuffer.join("");
+        textBuffer = [];
+        if (text == "") {
+            return false;
+        }
+        return ui.insertText(root, text);
+    }
+    if (kind == EVENT_COMPOSE_BEGIN) {
+        compositionBuffer = [];
+        return ui.cancelCompositionFocused(root);
+    }
+    if (kind == EVENT_COMPOSE_CHAR) {
+        if (a > 0) {
+            compositionBuffer.push(chr(a));
+        }
+        return ui.composeFocused(root, compositionBuffer.join(""), b, c);
+    }
+    if (kind == EVENT_COMPOSE_END) {
+        compositionBuffer = [];
+        return ui.cancelCompositionFocused(root);
+    }
+    if (kind == EVENT_TEXT) {
+        if (a <= 0) {
+            return false;
+        }
+        return ui.insertText(root, chr(a));
+    }
+    if (kind == EVENT_RESIZE) {
+        return a > 0 && b > 0;
+    }
+    if (kind == EVENT_CLOSE) {
+        return false;
+    }
+    if (kind != EVENT_KEY_DOWN) {
+        return false;
+    }
 
-  let key = a;
-  let mods = b;
-  if ((mods & MOD_CTRL) != 0) {
-    if (key == KEY_Z) {
-      if ((mods & MOD_SHIFT) != 0) {
-        return ui.redoFocused(root);
-      }
-      return ui.undoFocused(root);
+    let key = a;
+    let mods = b;
+    if ((mods & MOD_CTRL) != 0) {
+        if (key == KEY_Z) {
+            if ((mods & MOD_SHIFT) != 0) {
+                return ui.redoFocused(root);
+            }
+            return ui.undoFocused(root);
+        }
+        if (key == KEY_Y) {
+            return ui.redoFocused(root);
+        }
+        if (key == KEY_LEFT) {
+            if ((mods & MOD_SHIFT) != 0) {
+                return ui.selectWordLeftFocused(root);
+            }
+            return ui.wordLeftFocused(root);
+        }
+        if (key == KEY_RIGHT) {
+            if ((mods & MOD_SHIFT) != 0) {
+                return ui.selectWordRightFocused(root);
+            }
+            return ui.wordRightFocused(root);
+        }
+        if (key == KEY_BACKSPACE) {
+            return ui.deleteWordBackwardFocused(root);
+        }
+        if (key == KEY_DELETE) {
+            return ui.deleteWordForwardFocused(root);
+        }
+        if (key == KEY_A) {
+            return ui.selectAllFocused(root);
+        }
+        if (key == KEY_C) {
+            let copied = ui.copyFocused(root);
+            if (copied != "") {
+                print("@@clipboard " + std.json.stringify(copied));
+                return true;
+            }
+            return false;
+        }
+        if (key == KEY_X) {
+            let cut = ui.cutFocused(root);
+            if (cut != "") {
+                print("@@clipboard " + std.json.stringify(cut));
+                return true;
+            }
+            return false;
+        }
+        if (key == KEY_V) {
+            // The host owns the asynchronous clipboard read and sends the text back
+            // through EVENT_TEXT_BEGIN/CHAR/END.
+            return false;
+        }
     }
-    if (key == KEY_Y) {
-      return ui.redoFocused(root);
+    if (key == KEY_TAB) {
+        if ((mods & MOD_SHIFT) != 0) {
+            return ui.focusPrevious(root) != nil;
+        }
+        return ui.focusNext(root) != nil;
     }
-    if (key == KEY_LEFT) {
-      if ((mods & MOD_SHIFT) != 0) {
-        return ui.selectWordLeftFocused(root);
-      }
-      return ui.wordLeftFocused(root);
+    if (key == KEY_ENTER) {
+        return ui.submitFocused(root);
     }
-    if (key == KEY_RIGHT) {
-      if ((mods & MOD_SHIFT) != 0) {
-        return ui.selectWordRightFocused(root);
-      }
-      return ui.wordRightFocused(root);
+    if (key == KEY_SPACE) {
+        if (ui.insertText(root, " ")) {
+            return true;
+        }
+        return ui.activateFocused(root);
+    }
+    if (key == KEY_ESCAPE) {
+        return ui.dismissPopups(root);
     }
     if (key == KEY_BACKSPACE) {
-      return ui.deleteWordBackwardFocused(root);
+        return ui.backspaceFocused(root);
     }
     if (key == KEY_DELETE) {
-      return ui.deleteWordForwardFocused(root);
+        return ui.deleteFocused(root);
     }
-    if (key == KEY_A) {
-      return ui.selectAllFocused(root);
-    }
-    if (key == KEY_C) {
-      let copied = ui.copyFocused(root);
-      if (copied != "") {
-        print("@@clipboard " + std.json.stringify(copied));
-        return true;
-      }
-      return false;
-    }
-    if (key == KEY_X) {
-      let cut = ui.cutFocused(root);
-      if (cut != "") {
-        print("@@clipboard " + std.json.stringify(cut));
-        return true;
-      }
-      return false;
-    }
-    if (key == KEY_V) {
-      // The host owns the asynchronous clipboard read and sends the text back
-      // through EVENT_TEXT_BEGIN/CHAR/END.
-      return false;
-    }
-  }
-  if (key == KEY_TAB) {
-    if ((mods & MOD_SHIFT) != 0) {
-      return ui.focusPrevious(root) != nil;
-    }
-    return ui.focusNext(root) != nil;
-  }
-  if (key == KEY_ENTER) {
-    return ui.submitFocused(root);
-  }
-  if (key == KEY_SPACE) {
-    if (ui.insertText(root, " ")) {
-      return true;
-    }
-    return ui.activateFocused(root);
-  }
-  if (key == KEY_ESCAPE) {
-    return ui.dismissPopups(root);
-  }
-  if (key == KEY_BACKSPACE) {
-    return ui.backspaceFocused(root);
-  }
-  if (key == KEY_DELETE) {
-    return ui.deleteFocused(root);
-  }
-  if (key == KEY_HOME) {
-    if ((mods & MOD_CTRL) != 0) {
-      if ((mods & MOD_SHIFT) != 0) {
-        if (ui.selectDocumentHomeFocused(root)) {
-          return true;
+    if (key == KEY_HOME) {
+        if ((mods & MOD_CTRL) != 0) {
+            if ((mods & MOD_SHIFT) != 0) {
+                if (ui.selectDocumentHomeFocused(root)) {
+                    return true;
+                }
+            } else if (ui.documentHomeFocused(root)) {
+                return true;
+            }
         }
-      } else if (ui.documentHomeFocused(root)) {
-        return true;
-      }
-    }
-    if ((mods & MOD_SHIFT) != 0) {
-      return ui.selectHomeFocused(root);
-    }
-    return ui.homeFocused(root);
-  }
-  if (key == KEY_END) {
-    if ((mods & MOD_CTRL) != 0) {
-      if ((mods & MOD_SHIFT) != 0) {
-        if (ui.selectDocumentEndFocused(root)) {
-          return true;
+        if ((mods & MOD_SHIFT) != 0) {
+            return ui.selectHomeFocused(root);
         }
-      } else if (ui.documentEndFocused(root)) {
-        return true;
-      }
+        return ui.homeFocused(root);
     }
-    if ((mods & MOD_SHIFT) != 0) {
-      return ui.selectEndFocused(root);
+    if (key == KEY_END) {
+        if ((mods & MOD_CTRL) != 0) {
+            if ((mods & MOD_SHIFT) != 0) {
+                if (ui.selectDocumentEndFocused(root)) {
+                    return true;
+                }
+            } else if (ui.documentEndFocused(root)) {
+                return true;
+            }
+        }
+        if ((mods & MOD_SHIFT) != 0) {
+            return ui.selectEndFocused(root);
+        }
+        return ui.endFocused(root);
     }
-    return ui.endFocused(root);
-  }
-  if (key == KEY_PAGE_UP) {
-    if ((mods & MOD_SHIFT) != 0) {
-      if (ui.selectPageFocused(root, -1)) {
-        return true;
-      }
+    if (key == KEY_PAGE_UP) {
+        if ((mods & MOD_SHIFT) != 0) {
+            if (ui.selectPageFocused(root, -1)) {
+                return true;
+            }
+        }
+        return ui.pageFocused(root, -1);
     }
-    return ui.pageFocused(root, -1);
-  }
-  if (key == KEY_PAGE_DOWN) {
-    if ((mods & MOD_SHIFT) != 0) {
-      if (ui.selectPageFocused(root, 1)) {
-        return true;
-      }
+    if (key == KEY_PAGE_DOWN) {
+        if ((mods & MOD_SHIFT) != 0) {
+            if (ui.selectPageFocused(root, 1)) {
+                return true;
+            }
+        }
+        return ui.pageFocused(root, 1);
     }
-    return ui.pageFocused(root, 1);
-  }
-  if (key == KEY_LEFT) {
-    if ((mods & MOD_SHIFT) != 0) {
-      return ui.extendCaretFocused(root, -1);
+    if (key == KEY_LEFT) {
+        if ((mods & MOD_SHIFT) != 0) {
+            return ui.extendCaretFocused(root, -1);
+        }
+        return ui.moveCaretFocused(root, -1) || ui.collapseFocused(root) ||
+        ui.adjustFocused(root, -1);
     }
-    return ui.moveCaretFocused(root, -1) || ui.collapseFocused(root) ||
-    ui.adjustFocused(root, -1);
-  }
-  if (key == KEY_RIGHT) {
-    if ((mods & MOD_SHIFT) != 0) {
-      return ui.extendCaretFocused(root, 1);
+    if (key == KEY_RIGHT) {
+        if ((mods & MOD_SHIFT) != 0) {
+            return ui.extendCaretFocused(root, 1);
+        }
+        return ui.moveCaretFocused(root, 1) || ui.expandFocused(root) ||
+        ui.adjustFocused(root, 1);
     }
-    return ui.moveCaretFocused(root, 1) || ui.expandFocused(root) ||
-    ui.adjustFocused(root, 1);
-  }
-  if (key == KEY_UP) {
-    if ((mods & MOD_SHIFT) != 0) {
-      if (ui.selectAdjustFocused(root, -1)) {
-        return true;
-      }
+    if (key == KEY_UP) {
+        if ((mods & MOD_SHIFT) != 0) {
+            if (ui.selectAdjustFocused(root, -1)) {
+                return true;
+            }
+        }
+        return ui.adjustFocused(root, -1);
     }
-    return ui.adjustFocused(root, -1);
-  }
-  if (key == KEY_DOWN) {
-    if ((mods & MOD_SHIFT) != 0) {
-      if (ui.selectAdjustFocused(root, 1)) {
-        return true;
-      }
+    if (key == KEY_DOWN) {
+        if ((mods & MOD_SHIFT) != 0) {
+            if (ui.selectAdjustFocused(root, 1)) {
+                return true;
+            }
+        }
+        return ui.adjustFocused(root, 1);
     }
-    return ui.adjustFocused(root, 1);
-  }
-  return false;
+    return false;
 }

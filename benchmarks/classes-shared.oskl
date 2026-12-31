@@ -9,24 +9,24 @@
 // The other languages have no such switch -- a constructor is a constructor --
 // so the row is Oskel-only and every other column reports `n/a`.
 class Point {
-  x: int;
-  y: int;
+    x: int;
+    y: int;
 
-  fn add(o: Point): Point {
-    var r = Point();
-    r.x = self.x + o.x;
-    r.y = self.y + o.y;
-    return r;
-  }
+    fn add(o: Point): Point {
+        var r = Point();
+        r.x = self.x + o.x;
+        r.y = self.y + o.y;
+        return r;
+    }
 
-  fn dot(o: Point): int {
-    return self.x * o.x + self.y * o.y;
-  }
+    fn dot(o: Point): int {
+        return self.x * o.x + self.y * o.y;
+    }
 
-  fn shift(dx: int): Point {
-    self.x = self.x + dx;
-    return self;
-  }
+    fn shift(dx: int): Point {
+        self.x = self.x + dx;
+        return self;
+    }
 }
 
 var n = 200000;
@@ -39,9 +39,9 @@ q.y = 5;
 var acc = 0;
 var i = 0;
 while (i < n) {
-  var r = p.add(q);
-  acc = acc + r.dot(p);
-  p = p.shift(1);
-  i = i + 1;
+    var r = p.add(q);
+    acc = acc + r.dot(p);
+    p = p.shift(1);
+    i = i + 1;
 }
 print("classes ${acc} ${n}");

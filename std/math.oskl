@@ -58,139 +58,139 @@ let INFINITY: double = double("inf");
 let NAN: double = double("nan");
 /** Returns the absolute value of `x`, keeping its type (`int` or `double`). */
 fn abs(x: any): any {
-  return x < 0 ? -x : x;
+    return x < 0 ? -x : x;
 }
 
 /** Returns the smallest of the arguments. */
 fn min(first: any, rest: any...): any {
-  var best = first;
-  for x in rest {
-    if (x < best) {
-      best = x;
+    var best = first;
+    for x in rest {
+        if (x < best) {
+            best = x;
+        }
     }
-  }
-  return best;
+    return best;
 }
 
 /** Returns the largest of the arguments. */
 fn max(first: any, rest: any...): any {
-  var best = first;
-  for x in rest {
-    if (x > best) {
-      best = x;
+    var best = first;
+    for x in rest {
+        if (x > best) {
+            best = x;
+        }
     }
-  }
-  return best;
+    return best;
 }
 
 /** Limits `x` to the inclusive range `[lo, hi]`. */
 fn clamp(x: any, lo: any, hi: any): any {
-  return min(max(x, lo), hi);
+    return min(max(x, lo), hi);
 }
 
 /** Converts an angle in degrees to radians. */
 fn toRadians(angdeg: double): double {
-  return angdeg * DEGREES_TO_RADIANS;
+    return angdeg * DEGREES_TO_RADIANS;
 }
 
 /** Converts an angle in radians to degrees. */
 fn toDegrees(angrad: double): double {
-  return angrad * RADIANS_TO_DEGREES;
+    return angrad * RADIANS_TO_DEGREES;
 }
 
 // The sign of `x`: -1, 0 or 1.
 /** Returns `-1`, `0` or `1` for a negative, zero or positive `x`. */
 @MustUse
 fn sign(x: any): int {
-  if (x > 0) {
-    return 1;
-  }
-  if (x < 0) {
-    return -1;
-  }
-  return 0;
+    if (x > 0) {
+        return 1;
+    }
+    if (x < 0) {
+        return -1;
+    }
+    return 0;
 }
 
 // Base-2 logarithm; a non-positive value is the same error as `log`.
 /** Returns the base-2 logarithm of `x`. */
 @MustUse
 fn log2(x: double): double {
-  return log(x) / LN2;
+    return log(x) / LN2;
 }
 
 // Base-10 logarithm; a non-positive value is the same error as `log`.
 /** Returns the base-10 logarithm of `x`. */
 @MustUse
 fn log10(x: double): double {
-  return log(x) / LN10;
+    return log(x) / LN10;
 }
 
 // The length of the hypotenuse, `sqrt(x*x + y*y)`.
 /** Returns `sqrt(x * x + y * y)` without intermediate overflow. */
 @MustUse
 fn hypot(x: double, y: double): double {
-  return sqrt(x * x + y * y);
+    return sqrt(x * x + y * y);
 }
 
 // Linear interpolation: `a` at `t == 0`, `b` at `t == 1`.
 /** Linearly interpolates from `a` to `b` by `t` (`t = 0` is `a`, `t = 1` is `b`). */
 @MustUse
 fn lerp(a: double, b: double, t: double): double {
-  return a + (b - a) * t;
+    return a + (b - a) * t;
 }
 
 // True when `a` and `b` are within `epsilon` of each other.
 /** True when `a` and `b` differ by at most `epsilon`. */
 @MustUse
 fn approxEqual(a: double, b: double, epsilon: double): bool {
-  let d = a - b;
-  return (d < 0 ? -d : d) <= epsilon;
+    let d = a - b;
+    return (d < 0 ? -d : d) <= epsilon;
 }
 
 // True for a NaN.
 /** True when `x` is NaN. */
 @MustUse
 fn isNaN(x: double): bool {
-  return x != x;
+    return x != x;
 }
 
 // True for a finite number (neither NaN nor an infinity).
 /** True when `x` is neither infinite nor NaN. */
 @MustUse
 fn isFinite(x: double): bool {
-  return x == x && x != INFINITY && x != -INFINITY;
+    return x == x && x != INFINITY && x != -INFINITY;
 }
 
 // True for `+inf` or `-inf`.
 /** True when `x` is positive or negative infinity. */
 @MustUse
 fn isInfinite(x: double): bool {
-  return x == INFINITY || x == -INFINITY;
+    return x == INFINITY || x == -INFINITY;
 }
 
 // `x` rounded to `digits` decimal places.
 /** Rounds `x` to `digits` decimal places. */
 @MustUse
 fn roundTo(x: double, digits: int): double {
-  if (digits < 0) {
-    panic("roundTo: digits must not be negative");
-  }
-  let scale = pow(10.0, double(digits));
-  return round(x * scale) / scale;
+    if (digits < 0) {
+        panic("roundTo: digits must not be negative");
+    }
+    let scale = pow(10.0, double(digits));
+    return round(x * scale) / scale;
 }
 
 // The greatest common divisor of two integers (always non-negative).
 /** Returns the greatest common divisor of `a` and `b`. */
 @MustUse
 fn gcd(a: int, b: int): int {
-  var x = a < 0 ? -a : a;
-  var y = b < 0 ? -b : b;
-  while (y != 0) {
-    let t = x % y;
-    x = y;
-    y = t;
-  }
-  return x;
+    var x = a < 0 ? -a : a;
+    var y = b < 0 ? -b : b;
+    while (y != 0) {
+        let t = x % y;
+        x = y;
+        y = t;
+    }
+    return x;
 }
 
 // The least common multiple of two integers (non-negative; `0` when either is
@@ -198,9 +198,9 @@ fn gcd(a: int, b: int): int {
 /** Returns the least common multiple of `a` and `b`. */
 @MustUse
 fn lcm(a: int, b: int): int {
-  if (a == 0 || b == 0) {
-    return 0;
-  }
-  let product = a / gcd(a, b) * b;
-  return product < 0 ? -product : product;
+    if (a == 0 || b == 0) {
+        return 0;
+    }
+    let product = a / gcd(a, b) * b;
+    return product < 0 ? -product : product;
 }

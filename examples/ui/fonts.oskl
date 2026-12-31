@@ -30,14 +30,14 @@ ui.applyTheme(root, theme);
 
 let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
-  ui.layout(root, WIDTH, HEIGHT);
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    ui.layout(root, WIDTH, HEIGHT);
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  _ = ui_window.run("Oskel fonts", root, WIDTH, HEIGHT, 0);
+    _ = ui_window.run("Oskel fonts", root, WIDTH, HEIGHT, 0);
 }

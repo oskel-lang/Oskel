@@ -11,46 +11,46 @@ import std.ctype as _ctype;
 
 /** True for the first character of a C identifier. */
 fn isIdentStart(c: string): bool {
-  return _ctype.isAsciiAlpha(c) || c == "_";
+    return _ctype.isAsciiAlpha(c) || c == "_";
 }
 
 /** True for a later character of a C identifier. */
 fn isIdentPart(c: string): bool {
-  return _ctype.isAsciiAlpha(c) || _ctype.isAsciiDigit(c) || c == "_";
+    return _ctype.isAsciiAlpha(c) || _ctype.isAsciiDigit(c) || c == "_";
 }
 
 /** Returns `text` without leading and trailing whitespace. */
 fn trim(text: string): string {
-  var begin = 0;
-  while (begin < len(text) && _ctype.isAsciiSpace(text[begin])) {
-    begin = begin + 1;
-  }
-  var end = len(text);
-  while (end > begin && _ctype.isAsciiSpace(text[end - 1])) {
-    end = end - 1;
-  }
-  return text[begin: end];
+    var begin = 0;
+    while (begin < len(text) && _ctype.isAsciiSpace(text[begin])) {
+        begin = begin + 1;
+    }
+    var end = len(text);
+    while (end > begin && _ctype.isAsciiSpace(text[end - 1])) {
+        end = end - 1;
+    }
+    return text[begin: end];
 }
 
 /** Returns `text` from `start` to the end (empty when `start` is past it). */
 fn from(text: string, start: int): string {
-  if (start >= len(text)) {
-    return "";
-  }
-  if (start < 0) {
-    return text;
-  }
-  return text[start: len(text)];
+    if (start >= len(text)) {
+        return "";
+    }
+    if (start < 0) {
+        return text;
+    }
+    return text[start: len(text)];
 }
 
 /** Returns the index of `needle` in `haystack` at or after `start`, or -1. */
 fn indexFrom(haystack: string, needle: string, start: int): int {
-  if (start < 0) {
-    start = 0;
-  }
-  if (start >= len(haystack)) {
-    return -1;
-  }
-  let found = haystack[start: len(haystack)].indexOf(needle);
-  return found < 0 ? -1 : found + start;
+    if (start < 0) {
+        start = 0;
+    }
+    if (start >= len(haystack)) {
+        return -1;
+    }
+    let found = haystack[start: len(haystack)].indexOf(needle);
+    return found < 0 ? -1 : found + start;
 }

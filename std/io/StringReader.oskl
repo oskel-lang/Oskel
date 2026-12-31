@@ -14,158 +14,158 @@ import std.io.text as textlib;
 /** A reader over a string. */
 
 class StringReader {
-  /** The text being read. */
-  text: string;
-  /** The index of the next character to read. */
-  pos: int;
+    /** The text being read. */
+    text: string;
+    /** The index of the next character to read. */
+    pos: int;
 
-  /** Creates a reader over `text`, positioned at the start. */
-  fn init(text: string): void {
-    self.text = text;
-    self.pos = 0;
-  }
-
-  // True when every code point has been consumed.
-  /** True when every character has been consumed. */
-  fn eof(): bool {
-    return self.pos >= len(self.text);
-  }
-
-  // The index of the next code point, in code points from the start.
-  /** Returns the current index, in characters. */
-  fn position(): int {
-    return self.pos;
-  }
-
-  // How many code points are left.
-  /** Returns how many characters are left. */
-  fn remaining(): int {
-    return len(self.text) - self.pos;
-  }
-
-  // The unconsumed text, without advancing.
-  /** Returns the text that has not been read yet. */
-  fn rest(): string {
-    return self.text[self.pos: len(self.text)];
-  }
-
-  // The next code point, or `""` at the end. Does not advance.
-  /** Returns the next character without consuming it, or `""` at the end. */
-  fn peek(): string {
-    if (self.eof()) {
-      return "";
+    /** Creates a reader over `text`, positioned at the start. */
+    fn init(text: string): void {
+        self.text = text;
+        self.pos = 0;
     }
-    return self.text[self.pos];
-  }
 
-  // The next code point and advance, or `""` at the end.
-  /** Consumes and returns the next character, or `""` at the end. */
-  fn readChar(): string {
-    let c = self.peek();
-    if (c != "") {
-      self.pos = self.pos + 1;
+    // True when every code point has been consumed.
+    /** True when every character has been consumed. */
+    fn eof(): bool {
+        return self.pos >= len(self.text);
     }
-    return c;
-  }
 
-  // Up to `count` code points. A non-positive count returns `""`.
-  /** Consumes and returns up to `count` characters. */
-  fn read(count: int): string {
-    if (count <= 0) {
-      return "";
+    // The index of the next code point, in code points from the start.
+    /** Returns the current index, in characters. */
+    fn position(): int {
+        return self.pos;
     }
-    let end = self.pos + count < len(self.text) ? self.pos + count : len(self.text);
-    let out = self.text[self.pos: end];
-    self.pos = end;
-    return out;
-  }
 
-  // The next line, consuming its `\n` and dropping one trailing `\r`. Returns
-  // `""` at the end; check `eof()` first to tell the two apart.
-  /** Consumes the rest of the current line, without its `\n`. */
-  fn readLine(): string {
-    if (self.eof()) {
-      return "";
+    // How many code points are left.
+    /** Returns how many characters are left. */
+    fn remaining(): int {
+        return len(self.text) - self.pos;
     }
-    let start = self.pos;
-    while (self.pos < len(self.text) && self.text[self.pos] != "\n") {
-      self.pos = self.pos + 1;
-    }
-    let line = self.text[start: self.pos];
-    if (self.pos < len(self.text)) {
-      self.pos = self.pos + 1;
-    }
-    return textlib.stripCR(line);
-  }
 
-  // Reads up to `delimiter` (excluded) and consumes it when present. When it is
-  // absent, returns the rest and advances to the end. An empty delimiter
-  // returns `""` without advancing.
-  /** Reads up to `separator` and consumes it. */
-  fn readUntil(delimiter: string): string {
-    if (delimiter == "") {
-      return "";
+    // The unconsumed text, without advancing.
+    /** Returns the text that has not been read yet. */
+    fn rest(): string {
+        return self.text[self.pos: len(self.text)];
     }
-    let at = self.rest().indexOf(delimiter);
-    if (at < 0) {
-      return self.readAll();
+
+    // The next code point, or `""` at the end. Does not advance.
+    /** Returns the next character without consuming it, or `""` at the end. */
+    fn peek(): string {
+        if (self.eof()) {
+            return "";
+        }
+        return self.text[self.pos];
     }
-    let out = self.text[self.pos: self.pos + at];
-    self.pos = self.pos + at + len(delimiter);
-    return out;
-  }
 
-  // The rest of the text and advance to the end.
-  /** Consumes and returns everything that is left. */
-  fn readAll(): string {
-    let out = self.rest();
-    self.pos = len(self.text);
-    return out;
-  }
-
-  // Advances up to `count` code points; returns how many it actually skipped.
-  /** Skips up to `count` characters and returns how many it skipped. */
-  fn skip(count: int): int {
-    if (count <= 0) {
-      return 0;
+    // The next code point and advance, or `""` at the end.
+    /** Consumes and returns the next character, or `""` at the end. */
+    fn readChar(): string {
+        let c = self.peek();
+        if (c != "") {
+            self.pos = self.pos + 1;
+        }
+        return c;
     }
-    let end = self.pos + count < len(self.text) ? self.pos + count : len(self.text);
-    let skipped = end - self.pos;
-    self.pos = end;
-    return skipped;
-  }
 
-  // The run of code points for which `pred` is truthy, and advance past it.
-  /** Consumes the characters for which `pred` is true. */
-  fn readWhile(pred: function): string {
-    let start = self.pos;
-    while (self.pos < len(self.text) && pred(self.text[self.pos])) {
-      self.pos = self.pos + 1;
+    // Up to `count` code points. A non-positive count returns `""`.
+    /** Consumes and returns up to `count` characters. */
+    fn read(count: int): string {
+        if (count <= 0) {
+            return "";
+        }
+        let end = self.pos + count < len(self.text) ? self.pos + count : len(self.text);
+        let out = self.text[self.pos: end];
+        self.pos = end;
+        return out;
     }
-    return self.text[start: self.pos];
-  }
 
-  // Skips the run of code points for which `pred` is truthy; returns its length.
-  /** Skips the characters for which `pred` is true and returns the count. */
-  fn skipWhile(pred: function): int {
-    let start = self.pos;
-    while (self.pos < len(self.text) && pred(self.text[self.pos])) {
-      self.pos = self.pos + 1;
+    // The next line, consuming its `\n` and dropping one trailing `\r`. Returns
+    // `""` at the end; check `eof()` first to tell the two apart.
+    /** Consumes the rest of the current line, without its `\n`. */
+    fn readLine(): string {
+        if (self.eof()) {
+            return "";
+        }
+        let start = self.pos;
+        while (self.pos < len(self.text) && self.text[self.pos] != "\n") {
+            self.pos = self.pos + 1;
+        }
+        let line = self.text[start: self.pos];
+        if (self.pos < len(self.text)) {
+            self.pos = self.pos + 1;
+        }
+        return textlib.stripCR(line);
     }
-    return self.pos - start;
-  }
 
-  // Skips ASCII whitespace, then reads up to the next whitespace. `""` at the
-  // end. `int(r.readToken())` parses a number.
-  /** Consumes the next run of non-whitespace characters. */
-  fn readToken(): string {
-    self.skipWhile((c: string) => textlib.isSpace(c));
-    return self.readWhile((c: string) => !textlib.isSpace(c));
-  }
+    // Reads up to `delimiter` (excluded) and consumes it when present. When it is
+    // absent, returns the rest and advances to the end. An empty delimiter
+    // returns `""` without advancing.
+    /** Reads up to `separator` and consumes it. */
+    fn readUntil(delimiter: string): string {
+        if (delimiter == "") {
+            return "";
+        }
+        let at = self.rest().indexOf(delimiter);
+        if (at < 0) {
+            return self.readAll();
+        }
+        let out = self.text[self.pos: self.pos + at];
+        self.pos = self.pos + at + len(delimiter);
+        return out;
+    }
 
-  // The remaining lines (see `splitLines`), consuming all of them.
-  /** Returns the remaining lines, consuming the reader. */
-  fn lines(): array {
-    return textlib.splitLines(self.readAll());
-  }
+    // The rest of the text and advance to the end.
+    /** Consumes and returns everything that is left. */
+    fn readAll(): string {
+        let out = self.rest();
+        self.pos = len(self.text);
+        return out;
+    }
+
+    // Advances up to `count` code points; returns how many it actually skipped.
+    /** Skips up to `count` characters and returns how many it skipped. */
+    fn skip(count: int): int {
+        if (count <= 0) {
+            return 0;
+        }
+        let end = self.pos + count < len(self.text) ? self.pos + count : len(self.text);
+        let skipped = end - self.pos;
+        self.pos = end;
+        return skipped;
+    }
+
+    // The run of code points for which `pred` is truthy, and advance past it.
+    /** Consumes the characters for which `pred` is true. */
+    fn readWhile(pred: function): string {
+        let start = self.pos;
+        while (self.pos < len(self.text) && pred(self.text[self.pos])) {
+            self.pos = self.pos + 1;
+        }
+        return self.text[start: self.pos];
+    }
+
+    // Skips the run of code points for which `pred` is truthy; returns its length.
+    /** Skips the characters for which `pred` is true and returns the count. */
+    fn skipWhile(pred: function): int {
+        let start = self.pos;
+        while (self.pos < len(self.text) && pred(self.text[self.pos])) {
+            self.pos = self.pos + 1;
+        }
+        return self.pos - start;
+    }
+
+    // Skips ASCII whitespace, then reads up to the next whitespace. `""` at the
+    // end. `int(r.readToken())` parses a number.
+    /** Consumes the next run of non-whitespace characters. */
+    fn readToken(): string {
+        self.skipWhile((c: string) => textlib.isSpace(c));
+        return self.readWhile((c: string) => !textlib.isSpace(c));
+    }
+
+    // The remaining lines (see `splitLines`), consuming all of them.
+    /** Returns the remaining lines, consuming the reader. */
+    fn lines(): array {
+        return textlib.splitLines(self.readAll());
+    }
 }

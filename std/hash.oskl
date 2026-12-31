@@ -66,141 +66,141 @@ let _H256 = [
 // Rotate a 32-bit word right by `n` bits. The mask drops the bits a left
 // shift pushes past bit 31, which is what keeps the result a 32-bit word.
 fn _rotr32(x: int, n: int): int {
-  return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF;
+    return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF;
 }
 
 // Rotate a 32-bit word left by `n` bits.
 fn _rotl32(x: int, n: int): int {
-  return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF;
+    return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF;
 }
 
 // A copy of `input` (a string or a byte array) as a byte array. The public
 // functions share this validation, so the message names the caller.
 @MustUse
 fn _inputBytes(input: any, name: string): array {
-  if (type(input) == "string") {
-    return _bytes.fromString(input);
-  }
-  if (!_bytes.isValid(input)) {
-    panic("std.hash." + name + ": expected a string or an array of bytes");
-  }
-  return input;
+    if (type(input) == "string") {
+        return _bytes.fromString(input);
+    }
+    if (!_bytes.isValid(input)) {
+        panic("std.hash." + name + ": expected a string or an array of bytes");
+    }
+    return input;
 }
 
 // The SHA-256 padding: the message, `0x80`, zero bytes up to 56 modulo 64 and
 // the bit length as a big-endian 64-bit integer.
 @MustUse
 fn _pad64(bytes: array): array {
-  let bitLen = len(bytes) * 8;
-  let out = [];
-  for b in bytes {
-    out[len(out)] = b;
-  }
-  out[len(out)] = 0x80;
-  while (len(out) % 64 != 56) {
-    out[len(out)] = 0;
-  }
-  var shift = 56;
-  while (shift >= 0) {
-    out[len(out)] = (bitLen >> shift) & 0xFF;
-    shift = shift - 8;
-  }
-  return out;
+    let bitLen = len(bytes) * 8;
+    let out = [];
+    for b in bytes {
+        out[len(out)] = b;
+    }
+    out[len(out)] = 0x80;
+    while (len(out) % 64 != 56) {
+        out[len(out)] = 0;
+    }
+    var shift = 56;
+    while (shift >= 0) {
+        out[len(out)] = (bitLen >> shift) & 0xFF;
+        shift = shift - 8;
+    }
+    return out;
 }
 
 // The big-endian 32-bit word at `offset`.
 @MustUse
 fn _wordBE(bytes: array, offset: int): int {
-  return (bytes[offset] << 24) | (bytes[offset + 1] << 16)
-  | (bytes[offset + 2] << 8) | bytes[offset + 3];
+    return (bytes[offset] << 24) | (bytes[offset + 1] << 16)
+    | (bytes[offset + 2] << 8) | bytes[offset + 3];
 }
 
 // Appends the four big-endian bytes of `word`.
 fn _pushWordBE(out: array, word: int): void {
-  out[len(out)] = (word >> 24) & 0xFF;
-  out[len(out)] = (word >> 16) & 0xFF;
-  out[len(out)] = (word >> 8) & 0xFF;
-  out[len(out)] = word & 0xFF;
+    out[len(out)] = (word >> 24) & 0xFF;
+    out[len(out)] = (word >> 16) & 0xFF;
+    out[len(out)] = (word >> 8) & 0xFF;
+    out[len(out)] = word & 0xFF;
 }
 
 // The 64-byte SHA-512 digest of a byte array.
 @MustUse
 fn _sha512(bytes: array): array {
-  return _sha512Compress(bytes, _H512, 64);
+    return _sha512Compress(bytes, _H512, 64);
 }
 
 // The 32-byte SHA-256 digest of a byte array.
 @MustUse
 fn _sha256(bytes: array): array {
-  let msg = _pad64(bytes);
-  var h0 = _H256[0];
-  var h1 = _H256[1];
-  var h2 = _H256[2];
-  var h3 = _H256[3];
-  var h4 = _H256[4];
-  var h5 = _H256[5];
-  var h6 = _H256[6];
-  var h7 = _H256[7];
-  var offset = 0;
-  while (offset < len(msg)) {
-    let w = [];
-    var i = 0;
-    while (i < 16) {
-      w[len(w)] = _wordBE(msg, offset + i * 4);
-      i = i + 1;
+    let msg = _pad64(bytes);
+    var h0 = _H256[0];
+    var h1 = _H256[1];
+    var h2 = _H256[2];
+    var h3 = _H256[3];
+    var h4 = _H256[4];
+    var h5 = _H256[5];
+    var h6 = _H256[6];
+    var h7 = _H256[7];
+    var offset = 0;
+    while (offset < len(msg)) {
+        let w = [];
+        var i = 0;
+        while (i < 16) {
+            w[len(w)] = _wordBE(msg, offset + i * 4);
+            i = i + 1;
+        }
+        while (i < 64) {
+            let s0 = _rotr32(w[i - 15], 7) ^ _rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            let s1 = _rotr32(w[i - 2], 17) ^ _rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[len(w)] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xFFFFFFFF;
+            i = i + 1;
+        }
+        var a = h0;
+        var b = h1;
+        var c = h2;
+        var d = h3;
+        var e = h4;
+        var f = h5;
+        var g = h6;
+        var h = h7;
+        i = 0;
+        while (i < 64) {
+            let S1 = _rotr32(e, 6) ^ _rotr32(e, 11) ^ _rotr32(e, 25);
+            let ch = (e & f) ^ ((e ^ 0xFFFFFFFF) & g);
+            let t1 = (h + S1 + ch + _K256[i] + w[i]) & 0xFFFFFFFF;
+            let S0 = _rotr32(a, 2) ^ _rotr32(a, 13) ^ _rotr32(a, 22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = (S0 + maj) & 0xFFFFFFFF;
+            h = g;
+            g = f;
+            f = e;
+            e = (d + t1) & 0xFFFFFFFF;
+            d = c;
+            c = b;
+            b = a;
+            a = (t1 + t2) & 0xFFFFFFFF;
+            i = i + 1;
+        }
+        h0 = (h0 + a) & 0xFFFFFFFF;
+        h1 = (h1 + b) & 0xFFFFFFFF;
+        h2 = (h2 + c) & 0xFFFFFFFF;
+        h3 = (h3 + d) & 0xFFFFFFFF;
+        h4 = (h4 + e) & 0xFFFFFFFF;
+        h5 = (h5 + f) & 0xFFFFFFFF;
+        h6 = (h6 + g) & 0xFFFFFFFF;
+        h7 = (h7 + h) & 0xFFFFFFFF;
+        offset = offset + 64;
     }
-    while (i < 64) {
-      let s0 = _rotr32(w[i - 15], 7) ^ _rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-      let s1 = _rotr32(w[i - 2], 17) ^ _rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-      w[len(w)] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xFFFFFFFF;
-      i = i + 1;
-    }
-    var a = h0;
-    var b = h1;
-    var c = h2;
-    var d = h3;
-    var e = h4;
-    var f = h5;
-    var g = h6;
-    var h = h7;
-    i = 0;
-    while (i < 64) {
-      let S1 = _rotr32(e, 6) ^ _rotr32(e, 11) ^ _rotr32(e, 25);
-      let ch = (e & f) ^ ((e ^ 0xFFFFFFFF) & g);
-      let t1 = (h + S1 + ch + _K256[i] + w[i]) & 0xFFFFFFFF;
-      let S0 = _rotr32(a, 2) ^ _rotr32(a, 13) ^ _rotr32(a, 22);
-      let maj = (a & b) ^ (a & c) ^ (b & c);
-      let t2 = (S0 + maj) & 0xFFFFFFFF;
-      h = g;
-      g = f;
-      f = e;
-      e = (d + t1) & 0xFFFFFFFF;
-      d = c;
-      c = b;
-      b = a;
-      a = (t1 + t2) & 0xFFFFFFFF;
-      i = i + 1;
-    }
-    h0 = (h0 + a) & 0xFFFFFFFF;
-    h1 = (h1 + b) & 0xFFFFFFFF;
-    h2 = (h2 + c) & 0xFFFFFFFF;
-    h3 = (h3 + d) & 0xFFFFFFFF;
-    h4 = (h4 + e) & 0xFFFFFFFF;
-    h5 = (h5 + f) & 0xFFFFFFFF;
-    h6 = (h6 + g) & 0xFFFFFFFF;
-    h7 = (h7 + h) & 0xFFFFFFFF;
-    offset = offset + 64;
-  }
-  let out = [];
-  _pushWordBE(out, h0);
-  _pushWordBE(out, h1);
-  _pushWordBE(out, h2);
-  _pushWordBE(out, h3);
-  _pushWordBE(out, h4);
-  _pushWordBE(out, h5);
-  _pushWordBE(out, h6);
-  _pushWordBE(out, h7);
-  return out;
+    let out = [];
+    _pushWordBE(out, h0);
+    _pushWordBE(out, h1);
+    _pushWordBE(out, h2);
+    _pushWordBE(out, h3);
+    _pushWordBE(out, h4);
+    _pushWordBE(out, h5);
+    _pushWordBE(out, h6);
+    _pushWordBE(out, h7);
+    return out;
 }
 
 // --- SHA-1 ------------------------------------------------------------------
@@ -211,68 +211,68 @@ let _H1 = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
 // UUID v5, not for a new signature.
 @MustUse
 fn _sha1(bytes: array): array {
-  let msg = _pad64(bytes);
-  var h0 = _H1[0];
-  var h1 = _H1[1];
-  var h2 = _H1[2];
-  var h3 = _H1[3];
-  var h4 = _H1[4];
-  var offset = 0;
-  while (offset < len(msg)) {
-    let w = [];
-    var i = 0;
-    while (i < 16) {
-      w[len(w)] = _wordBE(msg, offset + i * 4);
-      i = i + 1;
+    let msg = _pad64(bytes);
+    var h0 = _H1[0];
+    var h1 = _H1[1];
+    var h2 = _H1[2];
+    var h3 = _H1[3];
+    var h4 = _H1[4];
+    var offset = 0;
+    while (offset < len(msg)) {
+        let w = [];
+        var i = 0;
+        while (i < 16) {
+            w[len(w)] = _wordBE(msg, offset + i * 4);
+            i = i + 1;
+        }
+        while (i < 80) {
+            w[len(w)] = _rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+            i = i + 1;
+        }
+        var a = h0;
+        var b = h1;
+        var c = h2;
+        var d = h3;
+        var e = h4;
+        i = 0;
+        while (i < 80) {
+            var f = 0;
+            var k = 0;
+            if (i < 20) {
+                f = (b & c) | ((b ^ 0xFFFFFFFF) & d);
+                k = 0x5A827999;
+            } else if (i < 40) {
+                f = b ^ c ^ d;
+                k = 0x6ED9EBA1;
+            } else if (i < 60) {
+                f = (b & c) | (b & d) | (c & d);
+                k = 0x8F1BBCDC;
+            } else {
+                f = b ^ c ^ d;
+                k = 0xCA62C1D6;
+            }
+            let temp = (_rotl32(a, 5) + f + e + k + w[i]) & 0xFFFFFFFF;
+            e = d;
+            d = c;
+            c = _rotl32(b, 30);
+            b = a;
+            a = temp;
+            i = i + 1;
+        }
+        h0 = (h0 + a) & 0xFFFFFFFF;
+        h1 = (h1 + b) & 0xFFFFFFFF;
+        h2 = (h2 + c) & 0xFFFFFFFF;
+        h3 = (h3 + d) & 0xFFFFFFFF;
+        h4 = (h4 + e) & 0xFFFFFFFF;
+        offset = offset + 64;
     }
-    while (i < 80) {
-      w[len(w)] = _rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-      i = i + 1;
-    }
-    var a = h0;
-    var b = h1;
-    var c = h2;
-    var d = h3;
-    var e = h4;
-    i = 0;
-    while (i < 80) {
-      var f = 0;
-      var k = 0;
-      if (i < 20) {
-        f = (b & c) | ((b ^ 0xFFFFFFFF) & d);
-        k = 0x5A827999;
-      } else if (i < 40) {
-        f = b ^ c ^ d;
-        k = 0x6ED9EBA1;
-      } else if (i < 60) {
-        f = (b & c) | (b & d) | (c & d);
-        k = 0x8F1BBCDC;
-      } else {
-        f = b ^ c ^ d;
-        k = 0xCA62C1D6;
-      }
-      let temp = (_rotl32(a, 5) + f + e + k + w[i]) & 0xFFFFFFFF;
-      e = d;
-      d = c;
-      c = _rotl32(b, 30);
-      b = a;
-      a = temp;
-      i = i + 1;
-    }
-    h0 = (h0 + a) & 0xFFFFFFFF;
-    h1 = (h1 + b) & 0xFFFFFFFF;
-    h2 = (h2 + c) & 0xFFFFFFFF;
-    h3 = (h3 + d) & 0xFFFFFFFF;
-    h4 = (h4 + e) & 0xFFFFFFFF;
-    offset = offset + 64;
-  }
-  let out = [];
-  _pushWordBE(out, h0);
-  _pushWordBE(out, h1);
-  _pushWordBE(out, h2);
-  _pushWordBE(out, h3);
-  _pushWordBE(out, h4);
-  return out;
+    let out = [];
+    _pushWordBE(out, h0);
+    _pushWordBE(out, h1);
+    _pushWordBE(out, h2);
+    _pushWordBE(out, h3);
+    _pushWordBE(out, h4);
+    return out;
 }
 
 // --- SHA-512 / SHA-384 ------------------------------------------------------
@@ -343,8 +343,8 @@ let _H384 = [
 // bits the rotation actually moves down, and the left half supplies the rest.
 @MustUse
 fn _rotr64(x: int, n: int): int {
-  let mask = (1 << (64 - n)) - 1;
-  return ((x >> n) & mask) | (x << (64 - n));
+    let mask = (1 << (64 - n)) - 1;
+    return ((x >> n) & mask) | (x << (64 - n));
 }
 
 // Shift a 64-bit word right by `n` bits without the sign: the `>>` operator of
@@ -353,27 +353,27 @@ fn _rotr64(x: int, n: int): int {
 // 32/64-bit words, which is why this is not simply `x >> n`.
 @MustUse
 fn _shr64(x: int, n: int): int {
-  let mask = (1 << (64 - n)) - 1;
-  return (x >> n) & mask;
+    let mask = (1 << (64 - n)) - 1;
+    return (x >> n) & mask;
 }
 
 // The big-endian 64-bit word at `offset`. The shifts that run past bit 63 are
 // what a word above 2^63 loses, which is the value the caller wants anyway.
 @MustUse
 fn _wordBE64(bytes: array, offset: int): int {
-  return (bytes[offset] << 56) | (bytes[offset + 1] << 48)
-  | (bytes[offset + 2] << 40) | (bytes[offset + 3] << 32)
-  | (bytes[offset + 4] << 24) | (bytes[offset + 5] << 16)
-  | (bytes[offset + 6] << 8) | bytes[offset + 7];
+    return (bytes[offset] << 56) | (bytes[offset + 1] << 48)
+    | (bytes[offset + 2] << 40) | (bytes[offset + 3] << 32)
+    | (bytes[offset + 4] << 24) | (bytes[offset + 5] << 16)
+    | (bytes[offset + 6] << 8) | bytes[offset + 7];
 }
 
 // Appends the eight big-endian bytes of `word`.
 fn _pushWordBE64(out: array, word: int): void {
-  var shift = 56;
-  while (shift >= 0) {
-    out[len(out)] = (word >> shift) & 0xFF;
-    shift = shift - 8;
-  }
+    var shift = 56;
+    while (shift >= 0) {
+        out[len(out)] = (word >> shift) & 0xFF;
+        shift = shift - 8;
+    }
 }
 
 // The SHA-512 padding: the message, `0x80`, zero bytes up to 112 modulo 128 and
@@ -382,26 +382,26 @@ fn _pushWordBE64(out: array, word: int): void {
 // the high eight bytes are zero.
 @MustUse
 fn _pad128(bytes: array): array {
-  let bitLen = len(bytes) * 8;
-  let out = [];
-  for b in bytes {
-    out[len(out)] = b;
-  }
-  out[len(out)] = 0x80;
-  while (len(out) % 128 != 112) {
-    out[len(out)] = 0;
-  }
-  var i = 0;
-  while (i < 8) {
-    out[len(out)] = 0;
-    i = i + 1;
-  }
-  var shift = 56;
-  while (shift >= 0) {
-    out[len(out)] = (bitLen >> shift) & 0xFF;
-    shift = shift - 8;
-  }
-  return out;
+    let bitLen = len(bytes) * 8;
+    let out = [];
+    for b in bytes {
+        out[len(out)] = b;
+    }
+    out[len(out)] = 0x80;
+    while (len(out) % 128 != 112) {
+        out[len(out)] = 0;
+    }
+    var i = 0;
+    while (i < 8) {
+        out[len(out)] = 0;
+        i = i + 1;
+    }
+    var shift = 56;
+    while (shift >= 0) {
+        out[len(out)] = (bitLen >> shift) & 0xFF;
+        shift = shift - 8;
+    }
+    return out;
 }
 
 // The SHA-512 compression function over `bytes`, starting from `iv` and keeping
@@ -410,73 +410,73 @@ fn _pad128(bytes: array): array {
 // share this body instead of a second copy of eighty rounds.
 @MustUse
 fn _sha512Compress(bytes: array, iv: array, outLen: int): array {
-  let msg = _pad128(bytes);
-  var h0 = iv[0];
-  var h1 = iv[1];
-  var h2 = iv[2];
-  var h3 = iv[3];
-  var h4 = iv[4];
-  var h5 = iv[5];
-  var h6 = iv[6];
-  var h7 = iv[7];
-  var offset = 0;
-  while (offset < len(msg)) {
-    let w = [];
-    var i = 0;
-    while (i < 16) {
-      w[len(w)] = _wordBE64(msg, offset + i * 8);
-      i = i + 1;
+    let msg = _pad128(bytes);
+    var h0 = iv[0];
+    var h1 = iv[1];
+    var h2 = iv[2];
+    var h3 = iv[3];
+    var h4 = iv[4];
+    var h5 = iv[5];
+    var h6 = iv[6];
+    var h7 = iv[7];
+    var offset = 0;
+    while (offset < len(msg)) {
+        let w = [];
+        var i = 0;
+        while (i < 16) {
+            w[len(w)] = _wordBE64(msg, offset + i * 8);
+            i = i + 1;
+        }
+        while (i < 80) {
+            let s0 = _rotr64(w[i - 15], 1) ^ _rotr64(w[i - 15], 8) ^ _shr64(w[i - 15], 7);
+            let s1 = _rotr64(w[i - 2], 19) ^ _rotr64(w[i - 2], 61) ^ _shr64(w[i - 2], 6);
+            w[len(w)] = w[i - 16] + s0 + w[i - 7] + s1;
+            i = i + 1;
+        }
+        var a = h0;
+        var b = h1;
+        var c = h2;
+        var d = h3;
+        var e = h4;
+        var f = h5;
+        var g = h6;
+        var h = h7;
+        i = 0;
+        while (i < 80) {
+            let S1 = _rotr64(e, 14) ^ _rotr64(e, 18) ^ _rotr64(e, 41);
+            let ch = (e & f) ^ (~e & g);
+            let t1 = h + S1 + ch + _K512[i] + w[i];
+            let S0 = _rotr64(a, 28) ^ _rotr64(a, 34) ^ _rotr64(a, 39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = S0 + maj;
+            h = g;
+            g = f;
+            f = e;
+            e = d + t1;
+            d = c;
+            c = b;
+            b = a;
+            a = t1 + t2;
+            i = i + 1;
+        }
+        h0 = h0 + a;
+        h1 = h1 + b;
+        h2 = h2 + c;
+        h3 = h3 + d;
+        h4 = h4 + e;
+        h5 = h5 + f;
+        h6 = h6 + g;
+        h7 = h7 + h;
+        offset = offset + 128;
     }
-    while (i < 80) {
-      let s0 = _rotr64(w[i - 15], 1) ^ _rotr64(w[i - 15], 8) ^ _shr64(w[i - 15], 7);
-      let s1 = _rotr64(w[i - 2], 19) ^ _rotr64(w[i - 2], 61) ^ _shr64(w[i - 2], 6);
-      w[len(w)] = w[i - 16] + s0 + w[i - 7] + s1;
-      i = i + 1;
+    let state = [h0, h1, h2, h3, h4, h5, h6, h7];
+    let out = [];
+    var j = 0;
+    while (j < 8 && len(out) < outLen) {
+        _pushWordBE64(out, state[j]);
+        j = j + 1;
     }
-    var a = h0;
-    var b = h1;
-    var c = h2;
-    var d = h3;
-    var e = h4;
-    var f = h5;
-    var g = h6;
-    var h = h7;
-    i = 0;
-    while (i < 80) {
-      let S1 = _rotr64(e, 14) ^ _rotr64(e, 18) ^ _rotr64(e, 41);
-      let ch = (e & f) ^ (~e & g);
-      let t1 = h + S1 + ch + _K512[i] + w[i];
-      let S0 = _rotr64(a, 28) ^ _rotr64(a, 34) ^ _rotr64(a, 39);
-      let maj = (a & b) ^ (a & c) ^ (b & c);
-      let t2 = S0 + maj;
-      h = g;
-      g = f;
-      f = e;
-      e = d + t1;
-      d = c;
-      c = b;
-      b = a;
-      a = t1 + t2;
-      i = i + 1;
-    }
-    h0 = h0 + a;
-    h1 = h1 + b;
-    h2 = h2 + c;
-    h3 = h3 + d;
-    h4 = h4 + e;
-    h5 = h5 + f;
-    h6 = h6 + g;
-    h7 = h7 + h;
-    offset = offset + 128;
-  }
-  let state = [h0, h1, h2, h3, h4, h5, h6, h7];
-  let out = [];
-  var j = 0;
-  while (j < 8 && len(out) < outLen) {
-    _pushWordBE64(out, state[j]);
-    j = j + 1;
-  }
-  return out;
+    return out;
 }
 
 // --- BLAKE2 (RFC 7693) -------------------------------------------------------
@@ -500,162 +500,162 @@ let _SIGMA_BLAKE2 = [
 // blocks in (the SHA-2 half is big-endian).
 @MustUse
 fn _wordLE64(bytes: array, offset: int): int {
-  return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)
-  | (bytes[offset + 3] << 24) | (bytes[offset + 4] << 32) | (bytes[offset + 5] << 40)
-  | (bytes[offset + 6] << 48) | (bytes[offset + 7] << 56);
+    return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)
+    | (bytes[offset + 3] << 24) | (bytes[offset + 4] << 32) | (bytes[offset + 5] << 40)
+    | (bytes[offset + 6] << 48) | (bytes[offset + 7] << 56);
 }
 
 @MustUse
 fn _wordLE32(bytes: array, offset: int): int {
-  return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)
-  | (bytes[offset + 3] << 24);
+    return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16)
+    | (bytes[offset + 3] << 24);
 }
 
 fn _pushWordLE64(out: array, word: int): void {
-  var shift = 0;
-  while (shift < 64) {
-    out[len(out)] = (word >> shift) & 0xFF;
-    shift = shift + 8;
-  }
+    var shift = 0;
+    while (shift < 64) {
+        out[len(out)] = (word >> shift) & 0xFF;
+        shift = shift + 8;
+    }
 }
 
 fn _pushWordLE32(out: array, word: int): void {
-  var shift = 0;
-  while (shift < 32) {
-    out[len(out)] = (word >> shift) & 0xFF;
-    shift = shift + 8;
-  }
+    var shift = 0;
+    while (shift < 32) {
+        out[len(out)] = (word >> shift) & 0xFF;
+        shift = shift + 8;
+    }
 }
 
 // One BLAKE2b mixing step: two additions, four xors and four rotations of the
 // 64-bit word size.
 fn _b2bG(v: array, a: int, b: int, c: int, d: int, x: int, y: int): void {
-  v[a] = v[a] + v[b] + x;
-  v[d] = _rotr64(v[d] ^ v[a], 32);
-  v[c] = v[c] + v[d];
-  v[b] = _rotr64(v[b] ^ v[c], 24);
-  v[a] = v[a] + v[b] + y;
-  v[d] = _rotr64(v[d] ^ v[a], 16);
-  v[c] = v[c] + v[d];
-  v[b] = _rotr64(v[b] ^ v[c], 63);
+    v[a] = v[a] + v[b] + x;
+    v[d] = _rotr64(v[d] ^ v[a], 32);
+    v[c] = v[c] + v[d];
+    v[b] = _rotr64(v[b] ^ v[c], 24);
+    v[a] = v[a] + v[b] + y;
+    v[d] = _rotr64(v[d] ^ v[a], 16);
+    v[c] = v[c] + v[d];
+    v[b] = _rotr64(v[b] ^ v[c], 63);
 }
 
 // One BLAKE2s mixing step: the same shape at 32 bits, with 16/12/8/7
 // rotations, and every sum masked back to a 32-bit word.
 fn _b2sG(v: array, a: int, b: int, c: int, d: int, x: int, y: int): void {
-  v[a] = (v[a] + v[b] + x) & 0xFFFFFFFF;
-  v[d] = _rotr32(v[d] ^ v[a], 16);
-  v[c] = (v[c] + v[d]) & 0xFFFFFFFF;
-  v[b] = _rotr32(v[b] ^ v[c], 12);
-  v[a] = (v[a] + v[b] + y) & 0xFFFFFFFF;
-  v[d] = _rotr32(v[d] ^ v[a], 8);
-  v[c] = (v[c] + v[d]) & 0xFFFFFFFF;
-  v[b] = _rotr32(v[b] ^ v[c], 7);
+    v[a] = (v[a] + v[b] + x) & 0xFFFFFFFF;
+    v[d] = _rotr32(v[d] ^ v[a], 16);
+    v[c] = (v[c] + v[d]) & 0xFFFFFFFF;
+    v[b] = _rotr32(v[b] ^ v[c], 12);
+    v[a] = (v[a] + v[b] + y) & 0xFFFFFFFF;
+    v[d] = _rotr32(v[d] ^ v[a], 8);
+    v[c] = (v[c] + v[d]) & 0xFFFFFFFF;
+    v[b] = _rotr32(v[b] ^ v[c], 7);
 }
 
 // The BLAKE2b compression function over the 128-byte block at `offset`. The
 // counter is the number of bytes the message has produced so far, and `last`
 // sets the finalisation flag in v[14].
 fn _blake2bCompress(h: array, block: array, offset: int, counter: int, last: bool): void {
-  let m = [];
-  var i = 0;
-  while (i < 16) {
-    m.push(_wordLE64(block, offset + i * 8));
-    i = i + 1;
-  }
-  let v = [];
-  i = 0;
-  while (i < 8) {
-    v.push(h[i]);
-    i = i + 1;
-  }
-  i = 0;
-  while (i < 8) {
-    v.push(_H512[i]);
-    i = i + 1;
-  }
-  v[12] = v[12] ^ counter;
-  if (last) {
-    v[14] = ~v[14];
-  }
-  var round = 0;
-  while (round < 12) {
-    let base = (round % 10) * 16;
-    _b2bG(v, 0, 4, 8, 12, m[_SIGMA_BLAKE2[base]], m[_SIGMA_BLAKE2[base + 1]]);
-    _b2bG(v, 1, 5, 9, 13, m[_SIGMA_BLAKE2[base + 2]], m[_SIGMA_BLAKE2[base + 3]]);
-    _b2bG(v, 2, 6, 10, 14, m[_SIGMA_BLAKE2[base + 4]], m[_SIGMA_BLAKE2[base + 5]]);
-    _b2bG(v, 3, 7, 11, 15, m[_SIGMA_BLAKE2[base + 6]], m[_SIGMA_BLAKE2[base + 7]]);
-    _b2bG(v, 0, 5, 10, 15, m[_SIGMA_BLAKE2[base + 8]], m[_SIGMA_BLAKE2[base + 9]]);
-    _b2bG(v, 1, 6, 11, 12, m[_SIGMA_BLAKE2[base + 10]], m[_SIGMA_BLAKE2[base + 11]]);
-    _b2bG(v, 2, 7, 8, 13, m[_SIGMA_BLAKE2[base + 12]], m[_SIGMA_BLAKE2[base + 13]]);
-    _b2bG(v, 3, 4, 9, 14, m[_SIGMA_BLAKE2[base + 14]], m[_SIGMA_BLAKE2[base + 15]]);
-    round = round + 1;
-  }
-  i = 0;
-  while (i < 8) {
-    h[i] = h[i] ^ v[i] ^ v[i + 8];
-    i = i + 1;
-  }
+    let m = [];
+    var i = 0;
+    while (i < 16) {
+        m.push(_wordLE64(block, offset + i * 8));
+        i = i + 1;
+    }
+    let v = [];
+    i = 0;
+    while (i < 8) {
+        v.push(h[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 8) {
+        v.push(_H512[i]);
+        i = i + 1;
+    }
+    v[12] = v[12] ^ counter;
+    if (last) {
+        v[14] = ~v[14];
+    }
+    var round = 0;
+    while (round < 12) {
+        let base = (round % 10) * 16;
+        _b2bG(v, 0, 4, 8, 12, m[_SIGMA_BLAKE2[base]], m[_SIGMA_BLAKE2[base + 1]]);
+        _b2bG(v, 1, 5, 9, 13, m[_SIGMA_BLAKE2[base + 2]], m[_SIGMA_BLAKE2[base + 3]]);
+        _b2bG(v, 2, 6, 10, 14, m[_SIGMA_BLAKE2[base + 4]], m[_SIGMA_BLAKE2[base + 5]]);
+        _b2bG(v, 3, 7, 11, 15, m[_SIGMA_BLAKE2[base + 6]], m[_SIGMA_BLAKE2[base + 7]]);
+        _b2bG(v, 0, 5, 10, 15, m[_SIGMA_BLAKE2[base + 8]], m[_SIGMA_BLAKE2[base + 9]]);
+        _b2bG(v, 1, 6, 11, 12, m[_SIGMA_BLAKE2[base + 10]], m[_SIGMA_BLAKE2[base + 11]]);
+        _b2bG(v, 2, 7, 8, 13, m[_SIGMA_BLAKE2[base + 12]], m[_SIGMA_BLAKE2[base + 13]]);
+        _b2bG(v, 3, 4, 9, 14, m[_SIGMA_BLAKE2[base + 14]], m[_SIGMA_BLAKE2[base + 15]]);
+        round = round + 1;
+    }
+    i = 0;
+    while (i < 8) {
+        h[i] = h[i] ^ v[i] ^ v[i + 8];
+        i = i + 1;
+    }
 }
 
 // The BLAKE2s compression function over the 64-byte block at `offset`.
 fn _blake2sCompress(h: array, block: array, offset: int, counter: int, last: bool): void {
-  let m = [];
-  var i = 0;
-  while (i < 16) {
-    m.push(_wordLE32(block, offset + i * 4));
-    i = i + 1;
-  }
-  let v = [];
-  i = 0;
-  while (i < 8) {
-    v.push(h[i]);
-    i = i + 1;
-  }
-  i = 0;
-  while (i < 8) {
-    v.push(_H256[i]);
-    i = i + 1;
-  }
-  v[12] = v[12] ^ (counter & 0xFFFFFFFF);
-  if (last) {
-    v[14] = (~v[14]) & 0xFFFFFFFF;
-  }
-  var round = 0;
-  while (round < 10) {
-    let base = round * 16;
-    _b2sG(v, 0, 4, 8, 12, m[_SIGMA_BLAKE2[base]], m[_SIGMA_BLAKE2[base + 1]]);
-    _b2sG(v, 1, 5, 9, 13, m[_SIGMA_BLAKE2[base + 2]], m[_SIGMA_BLAKE2[base + 3]]);
-    _b2sG(v, 2, 6, 10, 14, m[_SIGMA_BLAKE2[base + 4]], m[_SIGMA_BLAKE2[base + 5]]);
-    _b2sG(v, 3, 7, 11, 15, m[_SIGMA_BLAKE2[base + 6]], m[_SIGMA_BLAKE2[base + 7]]);
-    _b2sG(v, 0, 5, 10, 15, m[_SIGMA_BLAKE2[base + 8]], m[_SIGMA_BLAKE2[base + 9]]);
-    _b2sG(v, 1, 6, 11, 12, m[_SIGMA_BLAKE2[base + 10]], m[_SIGMA_BLAKE2[base + 11]]);
-    _b2sG(v, 2, 7, 8, 13, m[_SIGMA_BLAKE2[base + 12]], m[_SIGMA_BLAKE2[base + 13]]);
-    _b2sG(v, 3, 4, 9, 14, m[_SIGMA_BLAKE2[base + 14]], m[_SIGMA_BLAKE2[base + 15]]);
-    round = round + 1;
-  }
-  i = 0;
-  while (i < 8) {
-    h[i] = (h[i] ^ v[i] ^ v[i + 8]) & 0xFFFFFFFF;
-    i = i + 1;
-  }
+    let m = [];
+    var i = 0;
+    while (i < 16) {
+        m.push(_wordLE32(block, offset + i * 4));
+        i = i + 1;
+    }
+    let v = [];
+    i = 0;
+    while (i < 8) {
+        v.push(h[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 8) {
+        v.push(_H256[i]);
+        i = i + 1;
+    }
+    v[12] = v[12] ^ (counter & 0xFFFFFFFF);
+    if (last) {
+        v[14] = (~v[14]) & 0xFFFFFFFF;
+    }
+    var round = 0;
+    while (round < 10) {
+        let base = round * 16;
+        _b2sG(v, 0, 4, 8, 12, m[_SIGMA_BLAKE2[base]], m[_SIGMA_BLAKE2[base + 1]]);
+        _b2sG(v, 1, 5, 9, 13, m[_SIGMA_BLAKE2[base + 2]], m[_SIGMA_BLAKE2[base + 3]]);
+        _b2sG(v, 2, 6, 10, 14, m[_SIGMA_BLAKE2[base + 4]], m[_SIGMA_BLAKE2[base + 5]]);
+        _b2sG(v, 3, 7, 11, 15, m[_SIGMA_BLAKE2[base + 6]], m[_SIGMA_BLAKE2[base + 7]]);
+        _b2sG(v, 0, 5, 10, 15, m[_SIGMA_BLAKE2[base + 8]], m[_SIGMA_BLAKE2[base + 9]]);
+        _b2sG(v, 1, 6, 11, 12, m[_SIGMA_BLAKE2[base + 10]], m[_SIGMA_BLAKE2[base + 11]]);
+        _b2sG(v, 2, 7, 8, 13, m[_SIGMA_BLAKE2[base + 12]], m[_SIGMA_BLAKE2[base + 13]]);
+        _b2sG(v, 3, 4, 9, 14, m[_SIGMA_BLAKE2[base + 14]], m[_SIGMA_BLAKE2[base + 15]]);
+        round = round + 1;
+    }
+    i = 0;
+    while (i < 8) {
+        h[i] = (h[i] ^ v[i] ^ v[i + 8]) & 0xFFFFFFFF;
+        i = i + 1;
+    }
 }
 
 // The trailing `options` argument: absent, or one map. The variadic form is
 // what lets the call be `blake2b("x")` or `blake2b("x", {...})`.
 @MustUse
 fn _blake2Options(rest: array, what: string): map {
-  if (len(rest) == 0) {
-    return {};
-  }
-  if (len(rest) > 1) {
-    panic("std.hash: " + what + " expects at most one options map");
-  }
-  let options = rest[0];
-  if (type(options) != "map") {
-    panic("std.hash: " + what + " expects an options map, got '" + type(options) + "'");
-  }
-  return options;
+    if (len(rest) == 0) {
+        return {};
+    }
+    if (len(rest) > 1) {
+        panic("std.hash: " + what + " expects at most one options map");
+    }
+    let options = rest[0];
+    if (type(options) != "map") {
+        panic("std.hash: " + what + " expects an options map, got '" + type(options) + "'");
+    }
+    return options;
 }
 
 // The validated options of a BLAKE2 call. `salt` and `person` are fixed-width
@@ -663,41 +663,41 @@ fn _blake2Options(rest: array, what: string): map {
 // silently padded.
 @MustUse
 fn _blake2Args(options: map, wide: bool, what: string): map {
-  let names = ["key", "digestSize", "salt", "person"];
-  for name in options.keys() {
-    if (!names.contains(name)) {
-      panic("std.hash: " + what + " unknown option '" + name + "' (key, digestSize, salt, person)");
+    let names = ["key", "digestSize", "salt", "person"];
+    for name in options.keys() {
+        if (!names.contains(name)) {
+            panic("std.hash: " + what + " unknown option '" + name + "' (key, digestSize, salt, person)");
+        }
     }
-  }
-  let limit = wide ? 64 : 32;
-  let fixed = wide ? 16 : 8;
-  let result = {"key": [], "salt": [], "person": [], "digestSize": limit};
-  for name in ["key", "salt", "person"] {
-    if (!options.has(name)) {
-      continue;
+    let limit = wide ? 64 : 32;
+    let fixed = wide ? 16 : 8;
+    let result = {"key": [], "salt": [], "person": [], "digestSize": limit};
+    for name in ["key", "salt", "person"] {
+        if (!options.has(name)) {
+            continue;
+        }
+        let value = options[name];
+        if (type(value) != "string" && type(value) != "array") {
+            panic("std.hash: " + what + " option '" + name + "' must be a string or a byte array");
+        }
+        let bytes = _inputBytes(value, what);
+        let cap = name == "key" ? limit : fixed;
+        if (len(bytes) > cap) {
+            panic("std.hash: " + what + " " + name + " is longer than " + str(cap) + " bytes");
+        }
+        if (name != "key" && len(bytes) != fixed) {
+            panic("std.hash: " + what + " " + name + " must be exactly " + str(fixed) + " bytes");
+        }
+        result[name] = bytes;
     }
-    let value = options[name];
-    if (type(value) != "string" && type(value) != "array") {
-      panic("std.hash: " + what + " option '" + name + "' must be a string or a byte array");
+    if (options.has("digestSize")) {
+        let size = options["digestSize"];
+        if (type(size) != "int" || size < 1 || size > limit) {
+            panic("std.hash: " + what + " digestSize must be between 1 and " + str(limit));
+        }
+        result["digestSize"] = size;
     }
-    let bytes = _inputBytes(value, what);
-    let cap = name == "key" ? limit : fixed;
-    if (len(bytes) > cap) {
-      panic("std.hash: " + what + " " + name + " is longer than " + str(cap) + " bytes");
-    }
-    if (name != "key" && len(bytes) != fixed) {
-      panic("std.hash: " + what + " " + name + " must be exactly " + str(fixed) + " bytes");
-    }
-    result[name] = bytes;
-  }
-  if (options.has("digestSize")) {
-    let size = options["digestSize"];
-    if (type(size) != "int" || size < 1 || size > limit) {
-      panic("std.hash: " + what + " digestSize must be between 1 and " + str(limit));
-    }
-    result["digestSize"] = size;
-  }
-  return result;
+    return result;
 }
 
 // The body both widths share: the initial state with the parameter block XORed
@@ -714,94 +714,94 @@ salt: array,
 person: array,
 data: array
 ): array {
-  let h = [];
-  var i = 0;
-  while (i < 8) {
-    h.push(iv[i]);
-    i = i + 1;
-  }
-  h[0] = h[0] ^ (0x01010000 ^ (len(key) << 8) ^ outLen);
-  let half = wide ? 8 : 4;
-  if (len(salt) > 0) {
-    h[4] = h[4] ^ (wide ? _wordLE64(salt, 0) : _wordLE32(salt, 0));
-    h[5] = h[5] ^ (wide ? _wordLE64(salt, half) : _wordLE32(salt, half));
-  }
-  if (len(person) > 0) {
-    h[6] = h[6] ^ (wide ? _wordLE64(person, 0) : _wordLE32(person, 0));
-    h[7] = h[7] ^ (wide ? _wordLE64(person, half) : _wordLE32(person, half));
-  }
-  let blockSize = wide ? 128 : 64;
-  let message = [];
-  if (len(key) > 0) {
-    var k = 0;
-    while (k < blockSize) {
-      let byte = k < len(key) ? key[k] : 0;
-      message.push(byte);
-      k = k + 1;
+    let h = [];
+    var i = 0;
+    while (i < 8) {
+        h.push(iv[i]);
+        i = i + 1;
     }
-  }
-  for b in data {
-    message.push(b & 0xFF);
-  }
-  var counter = 0;
-  var offset = 0;
-  while (len(message) - offset > blockSize) {
-    counter = counter + blockSize;
+    h[0] = h[0] ^ (0x01010000 ^ (len(key) << 8) ^ outLen);
+    let half = wide ? 8 : 4;
+    if (len(salt) > 0) {
+        h[4] = h[4] ^ (wide ? _wordLE64(salt, 0) : _wordLE32(salt, 0));
+        h[5] = h[5] ^ (wide ? _wordLE64(salt, half) : _wordLE32(salt, half));
+    }
+    if (len(person) > 0) {
+        h[6] = h[6] ^ (wide ? _wordLE64(person, 0) : _wordLE32(person, 0));
+        h[7] = h[7] ^ (wide ? _wordLE64(person, half) : _wordLE32(person, half));
+    }
+    let blockSize = wide ? 128 : 64;
+    let message = [];
+    if (len(key) > 0) {
+        var k = 0;
+        while (k < blockSize) {
+            let byte = k < len(key) ? key[k] : 0;
+            message.push(byte);
+            k = k + 1;
+        }
+    }
+    for b in data {
+        message.push(b & 0xFF);
+    }
+    var counter = 0;
+    var offset = 0;
+    while (len(message) - offset > blockSize) {
+        counter = counter + blockSize;
+        if (wide) {
+            _blake2bCompress(h, message, offset, counter, false);
+        } else {
+            _blake2sCompress(h, message, offset, counter, false);
+        }
+        offset = offset + blockSize;
+    }
+    let tail = [];
+    var j = offset;
+    while (j < len(message)) {
+        tail.push(message[j]);
+        j = j + 1;
+    }
+    while (len(tail) < blockSize) {
+        tail.push(0);
+    }
+    counter = counter + (len(message) - offset);
     if (wide) {
-      _blake2bCompress(h, message, offset, counter, false);
+        _blake2bCompress(h, tail, 0, counter, true);
     } else {
-      _blake2sCompress(h, message, offset, counter, false);
+        _blake2sCompress(h, tail, 0, counter, true);
     }
-    offset = offset + blockSize;
-  }
-  let tail = [];
-  var j = offset;
-  while (j < len(message)) {
-    tail.push(message[j]);
-    j = j + 1;
-  }
-  while (len(tail) < blockSize) {
-    tail.push(0);
-  }
-  counter = counter + (len(message) - offset);
-  if (wide) {
-    _blake2bCompress(h, tail, 0, counter, true);
-  } else {
-    _blake2sCompress(h, tail, 0, counter, true);
-  }
-  let out = [];
-  i = 0;
-  while (i < 8) {
-    if (wide) {
-      _pushWordLE64(out, h[i]);
-    } else {
-      _pushWordLE32(out, h[i]);
+    let out = [];
+    i = 0;
+    while (i < 8) {
+        if (wide) {
+            _pushWordLE64(out, h[i]);
+        } else {
+            _pushWordLE32(out, h[i]);
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  let trimmed = [];
-  i = 0;
-  while (i < outLen) {
-    trimmed.push(out[i]);
-    i = i + 1;
-  }
-  return trimmed;
+    let trimmed = [];
+    i = 0;
+    while (i < outLen) {
+        trimmed.push(out[i]);
+        i = i + 1;
+    }
+    return trimmed;
 }
 
 // The one body the four public functions share: validate the options, pick the
 // width's initial state and hash.
 @MustUse
 fn _blake2(input: any, rest: array, wide: bool, what: string): array {
-  let args = _blake2Args(_blake2Options(rest, what), wide, what);
-  return _blake2Body(
-  wide ? _H512 : _H256,
-  wide,
-  args["digestSize"],
-  args["key"],
-  args["salt"],
-  args["person"],
-  _inputBytes(input, what)
-  );
+    let args = _blake2Args(_blake2Options(rest, what), wide, what);
+    return _blake2Body(
+    wide ? _H512 : _H256,
+    wide,
+    args["digestSize"],
+    args["key"],
+    args["salt"],
+    args["person"],
+    _inputBytes(input, what)
+    );
 }
 
 /**
@@ -813,13 +813,13 @@ fn _blake2(input: any, rest: array, wide: bool, what: string): array {
  */
 @MustUse
 fn blake2b(input: any, rest: any...): array {
-  return _blake2(input, rest, true, "blake2b");
+    return _blake2(input, rest, true, "blake2b");
 }
 
 /** Returns the BLAKE2b digest of `input` as lower-case hexadecimal. */
 @MustUse
 fn blake2bHex(input: any, rest: any...): string {
-  return _bytes.hexEncode(_blake2(input, rest, true, "blake2b"));
+    return _bytes.hexEncode(_blake2(input, rest, true, "blake2b"));
 }
 
 /**
@@ -828,13 +828,13 @@ fn blake2bHex(input: any, rest: any...): string {
  */
 @MustUse
 fn blake2s(input: any, rest: any...): array {
-  return _blake2(input, rest, false, "blake2s");
+    return _blake2(input, rest, false, "blake2s");
 }
 
 /** Returns the BLAKE2s digest of `input` as lower-case hexadecimal. */
 @MustUse
 fn blake2sHex(input: any, rest: any...): string {
-  return _bytes.hexEncode(_blake2(input, rest, false, "blake2s"));
+    return _bytes.hexEncode(_blake2(input, rest, false, "blake2s"));
 }
 
 // --- SHA-3 and SHAKE (FIPS 202) ---------------------------------------------
@@ -869,7 +869,7 @@ let _RHO_KECCAK = [
 // Rotate a 64-bit word left by `n` bits, keeping the word at 64 bits.
 @MustUse
 fn _rotl64(x: int, n: int): int {
-  return (x << n) | _shr64(x, 64 - n);
+    return (x << n) | _shr64(x, 64 - n);
 }
 
 // One Keccak-f[1600] permutation, in place over the 25 lanes of `a`. The five
@@ -877,54 +877,54 @@ fn _rotl64(x: int, n: int): int {
 // pi moves it, chi is the only non-linear step, and iota breaks the symmetry
 // with a round constant.
 fn _keccakF(a: array): void {
-  let b = [];
-  var i = 0;
-  while (i < 25) {
-    b.push(0);
-    i = i + 1;
-  }
-  var round = 0;
-  while (round < 24) {
-    let c = [];
-    var x = 0;
-    while (x < 5) {
-      c.push(a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20]);
-      x = x + 1;
+    let b = [];
+    var i = 0;
+    while (i < 25) {
+        b.push(0);
+        i = i + 1;
     }
-    x = 0;
-    while (x < 5) {
-      let d = c[(x + 4) % 5] ^ _rotl64(c[(x + 1) % 5], 1);
-      var y = 0;
-      while (y < 5) {
-        a[x + 5 * y] = a[x + 5 * y] ^ d;
-        y = y + 1;
-      }
-      x = x + 1;
+    var round = 0;
+    while (round < 24) {
+        let c = [];
+        var x = 0;
+        while (x < 5) {
+            c.push(a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20]);
+            x = x + 1;
+        }
+        x = 0;
+        while (x < 5) {
+            let d = c[(x + 4) % 5] ^ _rotl64(c[(x + 1) % 5], 1);
+            var y = 0;
+            while (y < 5) {
+                a[x + 5 * y] = a[x + 5 * y] ^ d;
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        x = 0;
+        while (x < 5) {
+            var y = 0;
+            while (y < 5) {
+                let from = x + 5 * y;
+                let to = y + 5 * ((2 * x + 3 * y) % 5);
+                let rotation = _RHO_KECCAK[from];
+                b[to] = rotation == 0 ? a[from] : _rotl64(a[from], rotation);
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        x = 0;
+        while (x < 5) {
+            var y = 0;
+            while (y < 5) {
+                a[x + 5 * y] = b[x + 5 * y] ^ (~b[(x + 1) % 5 + 5 * y] & b[(x + 2) % 5 + 5 * y]);
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        a[0] = a[0] ^ _RC_KECCAK[round];
+        round = round + 1;
     }
-    x = 0;
-    while (x < 5) {
-      var y = 0;
-      while (y < 5) {
-        let from = x + 5 * y;
-        let to = y + 5 * ((2 * x + 3 * y) % 5);
-        let rotation = _RHO_KECCAK[from];
-        b[to] = rotation == 0 ? a[from] : _rotl64(a[from], rotation);
-        y = y + 1;
-      }
-      x = x + 1;
-    }
-    x = 0;
-    while (x < 5) {
-      var y = 0;
-      while (y < 5) {
-        a[x + 5 * y] = b[x + 5 * y] ^ (~b[(x + 1) % 5 + 5 * y] & b[(x + 2) % 5 + 5 * y]);
-        y = y + 1;
-      }
-      x = x + 1;
-    }
-    a[0] = a[0] ^ _RC_KECCAK[round];
-    round = round + 1;
-  }
 }
 
 // The sponge padding: the message, the domain-separation suffix, zeros up to a
@@ -933,108 +933,108 @@ fn _keccakF(a: array): void {
 // multi-rate padding the standard defines.
 @MustUse
 fn _keccakPad(data: array, rate: int, suffix: int): array {
-  let block = [];
-  for b in data {
-    block.push(b & 0xFF);
-  }
-  block.push(suffix);
-  while (len(block) % rate != 0) {
-    block.push(0);
-  }
-  block[len(block) - 1] = block[len(block) - 1] | 0x80;
-  return block;
+    let block = [];
+    for b in data {
+        block.push(b & 0xFF);
+    }
+    block.push(suffix);
+    while (len(block) % rate != 0) {
+        block.push(0);
+    }
+    block[len(block) - 1] = block[len(block) - 1] | 0x80;
+    return block;
 }
 
 // The sponge: absorb every `rate`-byte block, then squeeze `outLen` bytes,
 // permuting again whenever the rate is exhausted. Lanes are little-endian.
 @MustUse
 fn _keccak(rate: int, suffix: int, data: array, outLen: int): array {
-  let state = [];
-  var i = 0;
-  while (i < 25) {
-    state.push(0);
-    i = i + 1;
-  }
-  let block = _keccakPad(data, rate, suffix);
-  var offset = 0;
-  while (offset < len(block)) {
-    var j = 0;
-    while (j < rate) {
-      let lane = j / 8;
-      state[lane] = state[lane] ^ ((block[offset + j] & 0xFF) << (8 * (j % 8)));
-      j = j + 1;
+    let state = [];
+    var i = 0;
+    while (i < 25) {
+        state.push(0);
+        i = i + 1;
     }
-    _keccakF(state);
-    offset = offset + rate;
-  }
-  let out = [];
-  while (len(out) < outLen) {
-    var j = 0;
-    while (j < rate && len(out) < outLen) {
-      out.push((state[j / 8] >> (8 * (j % 8))) & 0xFF);
-      j = j + 1;
+    let block = _keccakPad(data, rate, suffix);
+    var offset = 0;
+    while (offset < len(block)) {
+        var j = 0;
+        while (j < rate) {
+            let lane = j / 8;
+            state[lane] = state[lane] ^ ((block[offset + j] & 0xFF) << (8 * (j % 8)));
+            j = j + 1;
+        }
+        _keccakF(state);
+        offset = offset + rate;
     }
-    if (len(out) < outLen) {
-      _keccakF(state);
+    let out = [];
+    while (len(out) < outLen) {
+        var j = 0;
+        while (j < rate && len(out) < outLen) {
+            out.push((state[j / 8] >> (8 * (j % 8))) & 0xFF);
+            j = j + 1;
+        }
+        if (len(out) < outLen) {
+            _keccakF(state);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // The SHA3-256 digest of a string (UTF-8) or a byte array, as 32 bytes.
 /** Returns the SHA3-256 digest of `input`. */
 @MustUse
 fn sha3_256(input: any): array {
-  return _keccak(136, 0x06, _inputBytes(input, "sha3_256"), 32);
+    return _keccak(136, 0x06, _inputBytes(input, "sha3_256"), 32);
 }
 
 // The SHA3-256 digest as 64 lowercase hexadecimal characters.
 /** Returns the SHA3-256 digest as lower-case hexadecimal. */
 @MustUse
 fn sha3_256Hex(input: any): string {
-  return _bytes.hexEncode(sha3_256(input));
+    return _bytes.hexEncode(sha3_256(input));
 }
 
 // The SHA3-224 digest, as 28 bytes.
 /** Returns the SHA3-224 digest of `input`. */
 @MustUse
 fn sha3_224(input: any): array {
-  return _keccak(144, 0x06, _inputBytes(input, "sha3_224"), 28);
+    return _keccak(144, 0x06, _inputBytes(input, "sha3_224"), 28);
 }
 
 // The SHA3-224 digest as 56 lowercase hexadecimal characters.
 /** Returns the SHA3-224 digest as lower-case hexadecimal. */
 @MustUse
 fn sha3_224Hex(input: any): string {
-  return _bytes.hexEncode(sha3_224(input));
+    return _bytes.hexEncode(sha3_224(input));
 }
 
 // The SHA3-384 digest, as 48 bytes.
 /** Returns the SHA3-384 digest of `input`. */
 @MustUse
 fn sha3_384(input: any): array {
-  return _keccak(104, 0x06, _inputBytes(input, "sha3_384"), 48);
+    return _keccak(104, 0x06, _inputBytes(input, "sha3_384"), 48);
 }
 
 // The SHA3-384 digest as 96 lowercase hexadecimal characters.
 /** Returns the SHA3-384 digest as lower-case hexadecimal. */
 @MustUse
 fn sha3_384Hex(input: any): string {
-  return _bytes.hexEncode(sha3_384(input));
+    return _bytes.hexEncode(sha3_384(input));
 }
 
 // The SHA3-512 digest, as 64 bytes.
 /** Returns the SHA3-512 digest of `input`. */
 @MustUse
 fn sha3_512(input: any): array {
-  return _keccak(72, 0x06, _inputBytes(input, "sha3_512"), 64);
+    return _keccak(72, 0x06, _inputBytes(input, "sha3_512"), 64);
 }
 
 // The SHA3-512 digest as 128 lowercase hexadecimal characters.
 /** Returns the SHA3-512 digest as lower-case hexadecimal. */
 @MustUse
 fn sha3_512Hex(input: any): string {
-  return _bytes.hexEncode(sha3_512(input));
+    return _bytes.hexEncode(sha3_512(input));
 }
 
 // `length` bytes of the SHAKE128 extensible-output function, which is SHA-3
@@ -1042,34 +1042,34 @@ fn sha3_512Hex(input: any): string {
 /** Returns `length` bytes of SHAKE128(`input`). */
 @MustUse
 fn shake128(input: any, length: int): array {
-  if (type(length) != "int" || length < 0) {
-    panic("std.hash: the SHAKE length must be a non-negative int");
-  }
-  return _keccak(168, 0x1F, _inputBytes(input, "shake128"), length);
+    if (type(length) != "int" || length < 0) {
+        panic("std.hash: the SHAKE length must be a non-negative int");
+    }
+    return _keccak(168, 0x1F, _inputBytes(input, "shake128"), length);
 }
 
 // The SHAKE128 output as lowercase hexadecimal.
 /** Returns `length` bytes of SHAKE128(`input`) as lower-case hexadecimal. */
 @MustUse
 fn shake128Hex(input: any, length: int): string {
-  return _bytes.hexEncode(shake128(input, length));
+    return _bytes.hexEncode(shake128(input, length));
 }
 
 // `length` bytes of SHAKE256, the 256-bit variant of SHAKE128.
 /** Returns `length` bytes of SHAKE256(`input`). */
 @MustUse
 fn shake256(input: any, length: int): array {
-  if (type(length) != "int" || length < 0) {
-    panic("std.hash: the SHAKE length must be a non-negative int");
-  }
-  return _keccak(136, 0x1F, _inputBytes(input, "shake256"), length);
+    if (type(length) != "int" || length < 0) {
+        panic("std.hash: the SHAKE length must be a non-negative int");
+    }
+    return _keccak(136, 0x1F, _inputBytes(input, "shake256"), length);
 }
 
 // The SHAKE256 output as lowercase hexadecimal.
 /** Returns `length` bytes of SHAKE256(`input`) as lower-case hexadecimal. */
 @MustUse
 fn shake256Hex(input: any, length: int): string {
-  return _bytes.hexEncode(shake256(input, length));
+    return _bytes.hexEncode(shake256(input, length));
 }
 
 // --- HMAC -------------------------------------------------------------------
@@ -1077,14 +1077,14 @@ fn shake256Hex(input: any, length: int): string {
 // `left ++ right` over byte arrays.
 @MustUse
 fn _concat(left: array, right: array): array {
-  let out = [];
-  for b in left {
-    out[len(out)] = b;
-  }
-  for b in right {
-    out[len(out)] = b;
-  }
-  return out;
+    let out = [];
+    for b in left {
+        out[len(out)] = b;
+    }
+    for b in right {
+        out[len(out)] = b;
+    }
+    return out;
 }
 
 // HMAC-SHA256 (RFC 2104): `H((K ^ opad) ++ H((K ^ ipad) ++ message))`. A key
@@ -1092,40 +1092,40 @@ fn _concat(left: array, right: array): array {
 // with zeros.
 @MustUse
 fn _hmacSha256(key: any, message: any): array {
-  var k = _inputBytes(key, "hmacSha256");
-  if (len(k) > 64) {
-    k = _sha256(k);
-  }
-  while (len(k) < 64) {
-    k[len(k)] = 0;
-  }
-  let ipad = [];
-  let opad = [];
-  for b in k {
-    ipad[len(ipad)] = b ^ 0x36;
-    opad[len(opad)] = b ^ 0x5C;
-  }
-  return _sha256(_concat(opad, _sha256(_concat(ipad, _inputBytes(message, "hmacSha256")))));
+    var k = _inputBytes(key, "hmacSha256");
+    if (len(k) > 64) {
+        k = _sha256(k);
+    }
+    while (len(k) < 64) {
+        k[len(k)] = 0;
+    }
+    let ipad = [];
+    let opad = [];
+    for b in k {
+        ipad[len(ipad)] = b ^ 0x36;
+        opad[len(opad)] = b ^ 0x5C;
+    }
+    return _sha256(_concat(opad, _sha256(_concat(ipad, _inputBytes(message, "hmacSha256")))));
 }
 
 // HMAC (RFC 2104) over the 64-byte SHA-1 block, which is the key size SHA-1
 // and SHA-256 share: only the digest the padded key feeds differs.
 @MustUse
 fn _hmacSha1(key: any, message: any): array {
-  var k = _inputBytes(key, "hmacSha1");
-  if (len(k) > 64) {
-    k = _sha1(k);
-  }
-  while (len(k) < 64) {
-    k[len(k)] = 0;
-  }
-  let ipad = [];
-  let opad = [];
-  for b in k {
-    ipad[len(ipad)] = b ^ 0x36;
-    opad[len(opad)] = b ^ 0x5C;
-  }
-  return _sha1(_concat(opad, _sha1(_concat(ipad, _inputBytes(message, "hmacSha1")))));
+    var k = _inputBytes(key, "hmacSha1");
+    if (len(k) > 64) {
+        k = _sha1(k);
+    }
+    while (len(k) < 64) {
+        k[len(k)] = 0;
+    }
+    let ipad = [];
+    let opad = [];
+    for b in k {
+        ipad[len(ipad)] = b ^ 0x36;
+        opad[len(opad)] = b ^ 0x5C;
+    }
+    return _sha1(_concat(opad, _sha1(_concat(ipad, _inputBytes(message, "hmacSha1")))));
 }
 
 // HMAC (RFC 2104) over the 128-byte SHA-512 block, shared by the 512-bit and
@@ -1134,30 +1134,30 @@ fn _hmacSha1(key: any, message: any): array {
 // zeros, exactly as the SHA-256 form does with its 64-byte block.
 @MustUse
 fn _hmacBlock128(key: any, message: any, name: string, digest: fn (array): array): array {
-  var k = _inputBytes(key, name);
-  if (len(k) > 128) {
-    k = digest(k);
-  }
-  while (len(k) < 128) {
-    k[len(k)] = 0;
-  }
-  let ipad = [];
-  let opad = [];
-  for b in k {
-    ipad[len(ipad)] = b ^ 0x36;
-    opad[len(opad)] = b ^ 0x5C;
-  }
-  return digest(_concat(opad, digest(_concat(ipad, _inputBytes(message, name)))));
+    var k = _inputBytes(key, name);
+    if (len(k) > 128) {
+        k = digest(k);
+    }
+    while (len(k) < 128) {
+        k[len(k)] = 0;
+    }
+    let ipad = [];
+    let opad = [];
+    for b in k {
+        ipad[len(ipad)] = b ^ 0x36;
+        opad[len(opad)] = b ^ 0x5C;
+    }
+    return digest(_concat(opad, digest(_concat(ipad, _inputBytes(message, name)))));
 }
 
 @MustUse
 fn _hmacSha512(key: any, message: any): array {
-  return _hmacBlock128(key, message, "hmacSha512", _sha512);
+    return _hmacBlock128(key, message, "hmacSha512", _sha512);
 }
 
 @MustUse
 fn _hmacSha384(key: any, message: any): array {
-  return _hmacBlock128(key, message, "hmacSha384", (block) => sha384(block));
+    return _hmacBlock128(key, message, "hmacSha384", (block) => sha384(block));
 }
 
 // --- public surface ---------------------------------------------------------
@@ -1166,42 +1166,42 @@ fn _hmacSha384(key: any, message: any): array {
 /** Returns the SHA-256 digest of `input` (a string or a byte array). */
 @MustUse
 fn sha256(input: any): array {
-  return _sha256(_inputBytes(input, "sha256"));
+    return _sha256(_inputBytes(input, "sha256"));
 }
 
 // The SHA-256 digest as 64 lowercase hexadecimal characters.
 /** Returns the SHA-256 digest as lower-case hexadecimal. */
 @MustUse
 fn sha256Hex(input: any): string {
-  return _bytes.hexEncode(sha256(input));
+    return _bytes.hexEncode(sha256(input));
 }
 
 // The SHA-1 digest of a string (UTF-8) or a byte array, as 20 bytes.
 /** Returns the SHA-1 digest of `input`. */
 @MustUse
 fn sha1(input: any): array {
-  return _sha1(_inputBytes(input, "sha1"));
+    return _sha1(_inputBytes(input, "sha1"));
 }
 
 // The SHA-1 digest as 40 lowercase hexadecimal characters.
 /** Returns the SHA-1 digest as lower-case hexadecimal. */
 @MustUse
 fn sha1Hex(input: any): string {
-  return _bytes.hexEncode(sha1(input));
+    return _bytes.hexEncode(sha1(input));
 }
 
 // The SHA-512 digest of a string (UTF-8) or a byte array, as 64 bytes.
 /** Returns the SHA-512 digest of `input` (a string or a byte array). */
 @MustUse
 fn sha512(input: any): array {
-  return _sha512(_inputBytes(input, "sha512"));
+    return _sha512(_inputBytes(input, "sha512"));
 }
 
 // The SHA-512 digest as 128 lowercase hexadecimal characters.
 /** Returns the SHA-512 digest as lower-case hexadecimal. */
 @MustUse
 fn sha512Hex(input: any): string {
-  return _bytes.hexEncode(sha512(input));
+    return _bytes.hexEncode(sha512(input));
 }
 
 // The SHA-384 digest, as 48 bytes. Same compression function as SHA-512 with a
@@ -1209,14 +1209,14 @@ fn sha512Hex(input: any): string {
 /** Returns the SHA-384 digest of `input`. */
 @MustUse
 fn sha384(input: any): array {
-  return _sha512Compress(_inputBytes(input, "sha384"), _H384, 48);
+    return _sha512Compress(_inputBytes(input, "sha384"), _H384, 48);
 }
 
 // The SHA-384 digest as 96 lowercase hexadecimal characters.
 /** Returns the SHA-384 digest as lower-case hexadecimal. */
 @MustUse
 fn sha384Hex(input: any): string {
-  return _bytes.hexEncode(sha384(input));
+    return _bytes.hexEncode(sha384(input));
 }
 
 // The HMAC-SHA512 tag of `message` under `key`, as 64 bytes. Both arguments
@@ -1224,14 +1224,14 @@ fn sha384Hex(input: any): string {
 /** Returns the HMAC-SHA-512 of `message` under `key`. */
 @MustUse
 fn hmacSha512(key: any, message: any): array {
-  return _hmacSha512(key, message);
+    return _hmacSha512(key, message);
 }
 
 // The HMAC-SHA512 tag as 128 lowercase hexadecimal characters.
 /** Returns the HMAC-SHA-512 as lower-case hexadecimal. */
 @MustUse
 fn hmacSha512Hex(key: any, message: any): string {
-  return _bytes.hexEncode(hmacSha512(key, message));
+    return _bytes.hexEncode(hmacSha512(key, message));
 }
 
 // The HMAC-SHA384 tag of `message` under `key`, as 48 bytes -- the tag HS384
@@ -1239,14 +1239,14 @@ fn hmacSha512Hex(key: any, message: any): string {
 /** Returns the HMAC-SHA-384 of `message` under `key`. */
 @MustUse
 fn hmacSha384(key: any, message: any): array {
-  return _hmacSha384(key, message);
+    return _hmacSha384(key, message);
 }
 
 // The HMAC-SHA384 tag as 96 lowercase hexadecimal characters.
 /** Returns the HMAC-SHA-384 as lower-case hexadecimal. */
 @MustUse
 fn hmacSha384Hex(key: any, message: any): string {
-  return _bytes.hexEncode(hmacSha384(key, message));
+    return _bytes.hexEncode(hmacSha384(key, message));
 }
 
 // The HMAC-SHA256 tag of `message` under `key`, as 32 bytes. Both arguments
@@ -1258,26 +1258,26 @@ fn hmacSha384Hex(key: any, message: any): string {
 /** Returns the HMAC-SHA-1 tag of `message` under `key`, as 20 bytes. */
 @MustUse
 fn hmacSha1(key: any, message: any): array {
-  return _hmacSha1(key, message);
+    return _hmacSha1(key, message);
 }
 
 // The HMAC-SHA-1 tag as 40 lowercase hexadecimal characters.
 /** Returns the HMAC-SHA-1 tag as lower-case hexadecimal. */
 @MustUse
 fn hmacSha1Hex(key: any, message: any): string {
-  return _bytes.hexEncode(hmacSha1(key, message));
+    return _bytes.hexEncode(hmacSha1(key, message));
 }
 
 @MustUse
 fn hmacSha256(key: any, message: any): array {
-  return _hmacSha256(key, message);
+    return _hmacSha256(key, message);
 }
 
 // The HMAC-SHA256 tag as 64 lowercase hexadecimal characters.
 /** Returns the HMAC-SHA-256 as lower-case hexadecimal. */
 @MustUse
 fn hmacSha256Hex(key: any, message: any): string {
-  return _bytes.hexEncode(hmacSha256(key, message));
+    return _bytes.hexEncode(hmacSha256(key, message));
 }
 
 // The CRC-32 (IEEE 802.3) checksum of a string or byte array, as an unsigned
@@ -1285,21 +1285,21 @@ fn hmacSha256Hex(key: any, message: any): string {
 /** Returns the CRC-32 of `input` as an unsigned `int`. */
 @MustUse
 fn crc32(input: any): int {
-  let data = _inputBytes(input, "crc32");
-  var crc = 0xFFFFFFFF;
-  for b in data {
-    crc = crc ^ b;
-    var i = 0;
-    while (i < 8) {
-      if ((crc & 1) != 0) {
-        crc = (crc >> 1) ^ 0xEDB88320;
-      } else {
-        crc = crc >> 1;
-      }
-      i = i + 1;
+    let data = _inputBytes(input, "crc32");
+    var crc = 0xFFFFFFFF;
+    for b in data {
+        crc = crc ^ b;
+        var i = 0;
+        while (i < 8) {
+            if ((crc & 1) != 0) {
+                crc = (crc >> 1) ^ 0xEDB88320;
+            } else {
+                crc = crc >> 1;
+            }
+            i = i + 1;
+        }
     }
-  }
-  return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+    return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
 }
 
 // True when two byte strings (or strings) have the same length and bytes.
@@ -1308,16 +1308,16 @@ fn crc32(input: any): int {
 /** Compares two byte arrays without an early exit. */
 @MustUse
 fn constantTimeEqual(left: any, right: any): bool {
-  let a = _inputBytes(left, "constantTimeEqual");
-  let b = _inputBytes(right, "constantTimeEqual");
-  if (len(a) != len(b)) {
-    return false;
-  }
-  var diff = 0;
-  var i = 0;
-  while (i < len(a)) {
-    diff = diff | (a[i] ^ b[i]);
-    i = i + 1;
-  }
-  return diff == 0;
+    let a = _inputBytes(left, "constantTimeEqual");
+    let b = _inputBytes(right, "constantTimeEqual");
+    if (len(a) != len(b)) {
+        return false;
+    }
+    var diff = 0;
+    var i = 0;
+    while (i < len(a)) {
+        diff = diff | (a[i] ^ b[i]);
+        i = i + 1;
+    }
+    return diff == 0;
 }

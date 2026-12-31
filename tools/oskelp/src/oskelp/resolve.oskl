@@ -17,203 +17,203 @@ import oskelp.manifest as manifest;
 import oskelp.registry as registry;
 
 fn _child(parentDir: string, name: string, record: map, state: map): map {
-  if (record.kind == "path") {
-    let directory = path.normalize(path.join(parentDir, record.path));
-    // The reference reads `<dir>/oskel.toml` exactly; it does not walk upward
-    // from a dependency directory the way the invoked path is resolved.
-    let loaded = manifest.load(path.join(directory, "oskel.toml"));
-    if (!loaded.ok) {
-      return {ok: false, error: "dependency '${name}': ${loaded.error}"};
+    if (record.kind == "path") {
+        let directory = path.normalize(path.join(parentDir, record.path));
+        // The reference reads `<dir>/oskel.toml` exactly; it does not walk upward
+        // from a dependency directory the way the invoked path is resolved.
+        let loaded = manifest.load(path.join(directory, "oskel.toml"));
+        if (!loaded.ok) {
+            return {ok: false, error: "dependency '${name}': ${loaded.error}"};
+        }
+        if (loaded.value.name != name) {
+            return {
+                ok: false,
+                error: "dependency '${name}' points to a package named '${loaded.value.name}'"
+            };
+        }
+        if (type(record.version) == "string" && record.version != "" && record.version != loaded.value.version) {
+            return {
+                ok: false,
+                error: "dependency '${name}' requires version '${record.version}' but the package is '${loaded.value.version}'"
+            };
+        }
+        // `oskelp add` and `oskelp remove` resolve the edited manifest before they
+        // write it, so a member's in-memory copy wins over the one on disk.
+        let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
+        // The key in `[dependencies]` is the identity: a path that points at a
+        // different package is an error, and a pinned version must match exactly.
+        if (package.name != name) {
+            return {ok: false, error: "dependency '${name}' points to a package named '${package.name}'"};
+        }
+        let pinned = record.has("version") ? record.version : "";
+        if (pinned != "" && pinned != package.version) {
+            return {
+                ok: false,
+                error: "dependency '${name}' requires version '${pinned}' but the package is '${package.version}'"
+            };
+        }
+        return {
+            ok: true,
+            error: "",
+            value: {package: package, source: "path+" + path.relative(state.rootDir, directory), checksum: ""}
+        };
     }
-    if (loaded.value.name != name) {
-      return {
-        ok: false,
-        error: "dependency '${name}' points to a package named '${loaded.value.name}'"
-      };
+    if (record.kind == "git") {
+        if (state.memberNames.contains(name)) {
+            return {
+                ok: false,
+                error: "package '${name}' is a workspace member; depend on it with a path dependency, not a Git requirement"
+            };
+        }
+        let prefix = git.sourcePrefix(record.git, record.refKind, record.ref);
+        let pin = state.pins.has(name) ? state.pins[name].source : "";
+        let checked = git.checkout(
+        state.gitRoot,
+        name,
+        record.git,
+        record.refKind,
+        record.ref,
+        git.pinnedCommit(pin, prefix)
+        );
+        if (!checked.ok) {
+            return {ok: false, error: "dependency '${name}': ${checked.error}"};
+        }
+        let loaded = manifest.load(path.join(checked.dir, "oskel.toml"));
+        if (!loaded.ok) {
+            return {ok: false, error: "dependency '${name}': ${loaded.error}"};
+        }
+        if (loaded.value.name != name) {
+            return {
+                ok: false,
+                error: "dependency '${name}' points to a package named '${loaded.value.name}'"
+            };
+        }
+        if (record.version != "" && record.version != loaded.value.version) {
+            return {
+                ok: false,
+                error: "dependency '${name}' requires version '${record.version}' but the package is '${loaded.value.version}'"
+            };
+        }
+        let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
+        if (package.name != name) {
+            return {ok: false, error: "dependency '${name}' points to a package named '${package.name}'"};
+        }
+        if (record.version != "" && record.version != package.version) {
+            return {
+                ok: false,
+                error: "dependency '${name}' requires version '${record.version}' but the package is '${package.version}'"
+            };
+        }
+        return {
+            ok: true,
+            error: "",
+            value: {
+                package: package,
+                source: git.source(record.git, record.refKind, record.ref, checked.commit),
+                checksum: ""
+            }
+        };
     }
-    if (type(record.version) == "string" && record.version != "" && record.version != loaded.value.version) {
-      return {
-        ok: false,
-        error: "dependency '${name}' requires version '${record.version}' but the package is '${loaded.value.version}'"
-      };
-    }
-    // `oskelp add` and `oskelp remove` resolve the edited manifest before they
-    // write it, so a member's in-memory copy wins over the one on disk.
-    let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
-    // The key in `[dependencies]` is the identity: a path that points at a
-    // different package is an error, and a pinned version must match exactly.
-    if (package.name != name) {
-      return {ok: false, error: "dependency '${name}' points to a package named '${package.name}'"};
-    }
-    let pinned = record.has("version") ? record.version : "";
-    if (pinned != "" && pinned != package.version) {
-      return {
-        ok: false,
-        error: "dependency '${name}' requires version '${pinned}' but the package is '${package.version}'"
-      };
-    }
-    return {
-      ok: true,
-      error: "",
-      value: {package: package, source: "path+" + path.relative(state.rootDir, directory), checksum: ""}
-    };
-  }
-  if (record.kind == "git") {
     if (state.memberNames.contains(name)) {
-      return {
-        ok: false,
-        error: "package '${name}' is a workspace member; depend on it with a path dependency, not a Git requirement"
-      };
+        return {
+            ok: false,
+            error: "package '${name}' is a workspace member; depend on it with a path dependency, not a registry requirement"
+        };
     }
-    let prefix = git.sourcePrefix(record.git, record.refKind, record.ref);
-    let pin = state.pins.has(name) ? state.pins[name].source : "";
-    let checked = git.checkout(
-    state.gitRoot,
-    name,
-    record.git,
-    record.refKind,
-    record.ref,
-    git.pinnedCommit(pin, prefix)
-    );
-    if (!checked.ok) {
-      return {ok: false, error: "dependency '${name}': ${checked.error}"};
+    if (state.registry == "") {
+        return {ok: false, error: "dependency '${name}' needs a registry; set $OSKEL_REGISTRY"};
     }
-    let loaded = manifest.load(path.join(checked.dir, "oskel.toml"));
+    let pin = state.pins.has(name) ? state.pins[name].version : "";
+    let forced = state.forced.has(name) ? state.forced[name] : "";
+    let picked = registry.select(name, record.req, pin, forced, state.registry);
+    if (!picked.ok) {
+        return picked;
+    }
+    let ready = registry.materialize(state.registry, name, picked.value);
+    if (!ready.ok) {
+        return ready;
+    }
+    let loaded = manifest.load(path.join(path.join(state.registry, name), picked.value));
     if (!loaded.ok) {
-      return {ok: false, error: "dependency '${name}': ${loaded.error}"};
+        return loaded;
     }
-    if (loaded.value.name != name) {
-      return {
-        ok: false,
-        error: "dependency '${name}' points to a package named '${loaded.value.name}'"
-      };
-    }
-    if (record.version != "" && record.version != loaded.value.version) {
-      return {
-        ok: false,
-        error: "dependency '${name}' requires version '${record.version}' but the package is '${loaded.value.version}'"
-      };
-    }
-    let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
-    if (package.name != name) {
-      return {ok: false, error: "dependency '${name}' points to a package named '${package.name}'"};
-    }
-    if (record.version != "" && record.version != package.version) {
-      return {
-        ok: false,
-        error: "dependency '${name}' requires version '${record.version}' but the package is '${package.version}'"
-      };
+    let digest = checksum.packageHash(loaded.value.dir);
+    // A pin from the same version records the bytes the lock was written from.
+    // A different selected version is a legitimate resolution (the manifest or
+    // `update` asked for it), so only the same version is compared; a legacy pin
+    // without a checksum is accepted and gains one on the next unlocked build.
+    if (state.pins.has(name) && state.pins[name].version == picked.value) {
+        let expected = state.pins[name].checksum;
+        if (type(expected) == "string" && expected != "" && expected != digest) {
+            return {
+                ok: false,
+                error: "registry package '${name}' ${picked.value} does not match oskel.lock: expected ${expected}, got ${digest}"
+            };
+        }
     }
     return {
-      ok: true,
-      error: "",
-      value: {
-        package: package,
-        source: git.source(record.git, record.refKind, record.ref, checked.commit),
-        checksum: ""
-      }
+        ok: true,
+        error: "",
+        value: {
+            package: loaded.value,
+            source: "registry+${name}@${picked.value}",
+            checksum: digest
+        }
     };
-  }
-  if (state.memberNames.contains(name)) {
-    return {
-      ok: false,
-      error: "package '${name}' is a workspace member; depend on it with a path dependency, not a registry requirement"
-    };
-  }
-  if (state.registry == "") {
-    return {ok: false, error: "dependency '${name}' needs a registry; set $OSKEL_REGISTRY"};
-  }
-  let pin = state.pins.has(name) ? state.pins[name].version : "";
-  let forced = state.forced.has(name) ? state.forced[name] : "";
-  let picked = registry.select(name, record.req, pin, forced, state.registry);
-  if (!picked.ok) {
-    return picked;
-  }
-  let ready = registry.materialize(state.registry, name, picked.value);
-  if (!ready.ok) {
-    return ready;
-  }
-  let loaded = manifest.load(path.join(path.join(state.registry, name), picked.value));
-  if (!loaded.ok) {
-    return loaded;
-  }
-  let digest = checksum.packageHash(loaded.value.dir);
-  // A pin from the same version records the bytes the lock was written from.
-  // A different selected version is a legitimate resolution (the manifest or
-  // `update` asked for it), so only the same version is compared; a legacy pin
-  // without a checksum is accepted and gains one on the next unlocked build.
-  if (state.pins.has(name) && state.pins[name].version == picked.value) {
-    let expected = state.pins[name].checksum;
-    if (type(expected) == "string" && expected != "" && expected != digest) {
-      return {
-        ok: false,
-        error: "registry package '${name}' ${picked.value} does not match oskel.lock: expected ${expected}, got ${digest}"
-      };
-    }
-  }
-  return {
-    ok: true,
-    error: "",
-    value: {
-      package: loaded.value,
-      source: "registry+${name}@${picked.value}",
-      checksum: digest
-    }
-  };
 }
 
 fn _visit(package: map, source: string, checksum: string, state: map): map {
-  let name = package.name;
-  // The cycle check must come before the memo: the package is added to
-  // `packages` on entry so a second reference can share it, and a back edge
-  // would otherwise look like an already-resolved package.
-  if (state.visiting.contains(name)) {
-    return {ok: false, error: "dependency cycle through '${name}'"};
-  }
-  if (state.packages.has(name)) {
-    let known = state.packages[name];
-    if (known.version != package.version) {
-      return {ok: false, error: "two versions of '${name}' are required: ${known.version} and ${package.version}"};
+    let name = package.name;
+    // The cycle check must come before the memo: the package is added to
+    // `packages` on entry so a second reference can share it, and a back edge
+    // would otherwise look like an already-resolved package.
+    if (state.visiting.contains(name)) {
+        return {ok: false, error: "dependency cycle through '${name}'"};
     }
-    if (known.dir != package.dir) {
-      return {
-        ok: false,
-        error: "package '${name}' is resolved from two locations: '${known.dir}' and '${package.dir}'"
-      };
+    if (state.packages.has(name)) {
+        let known = state.packages[name];
+        if (known.version != package.version) {
+            return {ok: false, error: "two versions of '${name}' are required: ${known.version} and ${package.version}"};
+        }
+        if (known.dir != package.dir) {
+            return {
+                ok: false,
+                error: "package '${name}' is resolved from two locations: '${known.dir}' and '${package.dir}'"
+            };
+        }
+        if ((known.source.startsWith("git+") || source.startsWith("git+"))
+        && known.source != source) {
+            return {
+                ok: false,
+                error: "package '${name}' is required at two Git commits: '${known.source}' and '${source}'"
+            };
+        }
+        return {ok: true, error: ""};
     }
-    if ((known.source.startsWith("git+") || source.startsWith("git+"))
-    && known.source != source) {
-      return {
-        ok: false,
-        error: "package '${name}' is required at two Git commits: '${known.source}' and '${source}'"
-      };
+    state.visiting.push(name);
+    state.packages[name] = {
+        name: name,
+        version: package.version,
+        dir: package.dir,
+        path: package.path,
+        source: source,
+        checksum: checksum,
+        deps: package.deps,
+        member: state.memberNames.contains(name)
+    };
+    state.order.push(name);
+    for dependency in manifest.dependencyNames(package) {
+        let child = _child(package.dir, dependency, package.deps[dependency], state);
+        if (!child.ok) {
+            return child;
+        }
+        let visited = _visit(child.value.package, child.value.source, child.value.checksum, state);
+        if (!visited.ok) {
+            return visited;
+        }
     }
+    state.visiting.removeAt(len(state.visiting) - 1);
     return {ok: true, error: ""};
-  }
-  state.visiting.push(name);
-  state.packages[name] = {
-    name: name,
-    version: package.version,
-    dir: package.dir,
-    path: package.path,
-    source: source,
-    checksum: checksum,
-    deps: package.deps,
-    member: state.memberNames.contains(name)
-  };
-  state.order.push(name);
-  for dependency in manifest.dependencyNames(package) {
-    let child = _child(package.dir, dependency, package.deps[dependency], state);
-    if (!child.ok) {
-      return child;
-    }
-    let visited = _visit(child.value.package, child.value.source, child.value.checksum, state);
-    if (!visited.ok) {
-      return visited;
-    }
-  }
-  state.visiting.removeAt(len(state.visiting) - 1);
-  return {ok: true, error: ""};
 }
 
 // Resolves `root` and everything it reaches. The answer carries `packages`
@@ -227,25 +227,25 @@ fn _visit(package: map, source: string, checksum: string, state: map): map {
 // resolve an edit that is not on disk yet.
 /** Resolves the dependency graph of `root`. */
 fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides: map): map {
-  let located = registry.locate(root.dir, false);
-  if (!located.ok) {
-    return located;
-  }
-  let state = {
-    packages: {},
-    order: [],
-    visiting: [],
-    pins: pins,
-    forced: forced,
-    memberNames: memberNames,
-    overrides: overrides,
-    rootDir: root.dir,
-    registry: located.dir,
-    gitRoot: path.join(root.dir, ".oskel/git")
-  };
-  let visited = _visit(root, "", "", state);
-  if (!visited.ok) {
-    return visited;
-  }
-  return {ok: true, error: "", value: {packages: state.packages, order: state.order.sorted()}};
+    let located = registry.locate(root.dir, false);
+    if (!located.ok) {
+        return located;
+    }
+    let state = {
+        packages: {},
+        order: [],
+        visiting: [],
+        pins: pins,
+        forced: forced,
+        memberNames: memberNames,
+        overrides: overrides,
+        rootDir: root.dir,
+        registry: located.dir,
+        gitRoot: path.join(root.dir, ".oskel/git")
+    };
+    let visited = _visit(root, "", "", state);
+    if (!visited.ok) {
+        return visited;
+    }
+    return {ok: true, error: "", value: {packages: state.packages, order: state.order.sorted()}};
 }

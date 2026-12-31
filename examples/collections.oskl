@@ -11,7 +11,7 @@ print("Names: " + names.join(", "));
 
 var older = people.filter((p: any) => p.age >= 40);
 for person in older {
-  print("${person.name} is ${person.age} years old");
+    print("${person.name} is ${person.age} years old");
 }
 
 var total = people.reduce((acc: any, p: any) => acc + p.age, 0);
@@ -22,11 +22,11 @@ print("Average age: ${average}");
 var text = "one two two three three three";
 var counts = {};
 for word in text.split(" ") {
-  counts[word] = counts.get(word, 0) + 1;
+    counts[word] = counts.get(word, 0) + 1;
 }
 
 for entry in counts.entries() {
-  print("${entry[0]}: ${entry[1]}");
+    print("${entry[0]}: ${entry[1]}");
 }
 
 // Sort without modifying the original.

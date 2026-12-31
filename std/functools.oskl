@@ -23,17 +23,17 @@
 
 /** Identity function: answers its argument unchanged. */
 fn identity(x: any): any {
-  return x;
+    return x;
 }
 
 /** A callable that always answers `value`, ignoring its argument. */
 fn const_(value: any): function {
-  return (_x: any) => value;
+    return (_x: any) => value;
 }
 
 /** Swap the first two arguments of a binary function. */
 fn flip(f: function): function {
-  return (a: any, b: any) => f(b, a);
+    return (a: any, b: any) => f(b, a);
 }
 
 /**
@@ -42,105 +42,105 @@ fn flip(f: function): function {
  * is `f(xs[0], xs[1])`. An empty array without an initial value panics.
  */
 fn reduce(f: function, xs: array, rest: any...): any {
-  var acc: any = nil;
-  var start = 0;
-  if (len(rest) > 0) {
-    acc = rest[0];
-  } else {
-    if (len(xs) == 0) {
-      panic("std.functools: reduce() of an empty array without an initial value");
+    var acc: any = nil;
+    var start = 0;
+    if (len(rest) > 0) {
+        acc = rest[0];
+    } else {
+        if (len(xs) == 0) {
+            panic("std.functools: reduce() of an empty array without an initial value");
+        }
+        acc = xs[0];
+        start = 1;
     }
-    acc = xs[0];
-    start = 1;
-  }
-  var i = start;
-  while (i < len(xs)) {
-    acc = f(acc, xs[i]);
-    i = i + 1;
-  }
-  return acc;
+    var i = start;
+    while (i < len(xs)) {
+        acc = f(acc, xs[i]);
+        i = i + 1;
+    }
+    return acc;
 }
 
 /** Bind the first argument of `f`; answers a callable of up to three more arguments. */
 fn partial(f: function, a: any): function {
-  return (b: any, rest: any...) => {
-    if (len(rest) == 0) {
-      return f(a, b);
-    }
-    if (len(rest) == 1) {
-      return f(a, b, rest[0]);
-    }
-    if (len(rest) == 2) {
-      return f(a, b, rest[0], rest[1]);
-    }
-    return f(a, b, rest[0], rest[1], rest[2]);
-  };
+    return (b: any, rest: any...) => {
+        if (len(rest) == 0) {
+            return f(a, b);
+        }
+        if (len(rest) == 1) {
+            return f(a, b, rest[0]);
+        }
+        if (len(rest) == 2) {
+            return f(a, b, rest[0], rest[1]);
+        }
+        return f(a, b, rest[0], rest[1], rest[2]);
+    };
 }
 
 /** Bind the first two arguments of `f`; answers a callable of up to three more arguments. */
 fn partial2(f: function, a: any, b: any): function {
-  return (c: any, rest: any...) => {
-    if (len(rest) == 0) {
-      return f(a, b, c);
-    }
-    if (len(rest) == 1) {
-      return f(a, b, c, rest[0]);
-    }
-    if (len(rest) == 2) {
-      return f(a, b, c, rest[0], rest[1]);
-    }
-    return f(a, b, c, rest[0], rest[1], rest[2]);
-  };
+    return (c: any, rest: any...) => {
+        if (len(rest) == 0) {
+            return f(a, b, c);
+        }
+        if (len(rest) == 1) {
+            return f(a, b, c, rest[0]);
+        }
+        if (len(rest) == 2) {
+            return f(a, b, c, rest[0], rest[1]);
+        }
+        return f(a, b, c, rest[0], rest[1], rest[2]);
+    };
 }
 
 /** Bind the first three arguments of `f`; answers a callable of up to three more arguments. */
 fn partial3(f: function, a: any, b: any, c: any): function {
-  return (d: any, rest: any...) => {
-    if (len(rest) == 0) {
-      return f(a, b, c, d);
-    }
-    if (len(rest) == 1) {
-      return f(a, b, c, d, rest[0]);
-    }
-    if (len(rest) == 2) {
-      return f(a, b, c, d, rest[0], rest[1]);
-    }
-    return f(a, b, c, d, rest[0], rest[1], rest[2]);
-  };
+    return (d: any, rest: any...) => {
+        if (len(rest) == 0) {
+            return f(a, b, c, d);
+        }
+        if (len(rest) == 1) {
+            return f(a, b, c, d, rest[0]);
+        }
+        if (len(rest) == 2) {
+            return f(a, b, c, d, rest[0], rest[1]);
+        }
+        return f(a, b, c, d, rest[0], rest[1], rest[2]);
+    };
 }
 
 /** Compose two unary functions right-to-left: `compose(f, g)(x)` is `f(g(x))`. */
 fn compose(f: function, g: function): function {
-  return (x: any) => f(g(x));
+    return (x: any) => f(g(x));
 }
 
 /** Compose two unary functions left-to-right: `pipe(f, g)(x)` is `g(f(x))`. */
 fn pipe(f: function, g: function): function {
-  return (x: any) => g(f(x));
+    return (x: any) => g(f(x));
 }
 
 /** Compose an array of unary functions right-to-left; empty answers `identity`. */
 fn composeAll(fns: array): function {
-  return (x: any) => {
-    var value = x;
-    var i = len(fns) - 1;
-    while (i >= 0) {
-      value = fns[i](value);
-      i = i - 1;
-    }
-    return value;
-  };
+    return (x: any) => {
+        var value = x;
+        var i = len(fns) - 1;
+        while (i >= 0) {
+            value = fns[i](value);
+            i = i - 1;
+        }
+        return value;
+    };
 }
 
 /** Compose an array of unary functions left-to-right; empty answers `identity`. */
 fn pipeAll(fns: array): function {
-  return (x: any) => {
-    var value = x;
-    for f in fns {
-      value = f(value);
-    }
-    return value;
-  };
+    return (x: any) => {
+        var value = x;
+        for f in fns {
+            value = f(value);
+        }
+        return value;
+    };
 }
 
 /**
@@ -148,16 +148,16 @@ fn pipeAll(fns: array): function {
  * Answers a closure that computes `f` once per distinct key.
  */
 fn memoize(f: function): function {
-  let cache = {};
-  return (x: any) => {
-    let key = str(x);
-    if (cache.has(key)) {
-      return cache[key];
-    }
-    let result = f(x);
-    cache[key] = result;
-    return result;
-  };
+    let cache = {};
+    return (x: any) => {
+        let key = str(x);
+        if (cache.has(key)) {
+            return cache[key];
+        }
+        let result = f(x);
+        cache[key] = result;
+        return result;
+    };
 }
 
 /**
@@ -166,25 +166,25 @@ fn memoize(f: function): function {
  * cache exceeds `maxsize` entries. Keys are `str(arg)`.
  */
 fn lruCache(f: function, maxsize: int): function {
-  let cache = {};
-  let order = [];
-  return (x: any) => {
-    let key = str(x);
-    if (cache.has(key)) {
-      let at = order.indexOf(key);
-      order.removeAt(at);
-      order.push(key);
-      return cache[key];
-    }
-    let result = f(x);
-    cache[key] = result;
-    order.push(key);
-    if (maxsize > 0) {
-      while (len(order) > maxsize) {
-        let oldest = order.shift();
-        cache.delete(oldest);
-      }
-    }
-    return result;
-  };
+    let cache = {};
+    let order = [];
+    return (x: any) => {
+        let key = str(x);
+        if (cache.has(key)) {
+            let at = order.indexOf(key);
+            order.removeAt(at);
+            order.push(key);
+            return cache[key];
+        }
+        let result = f(x);
+        cache[key] = result;
+        order.push(key);
+        if (maxsize > 0) {
+            while (len(order) > maxsize) {
+                let oldest = order.shift();
+                cache.delete(oldest);
+            }
+        }
+        return result;
+    };
 }

@@ -9,16 +9,16 @@
 // ASCII whitespace, the separator `readToken` uses.
 /** True when `c` is one of the ASCII whitespace characters. */
 fn isSpace(c: string): bool {
-  return c == " " || c == "\t" || c == "\n" || c == "\r";
+    return c == " " || c == "\t" || c == "\n" || c == "\r";
 }
 
 // Drops one trailing `\r`, so a CRLF line has the same text as an LF one.
 /** Removes a trailing `\r` from `line`. */
 fn stripCR(line: string): string {
-  if (len(line) > 0 && line[len(line) - 1] == "\r") {
-    return line[0: len(line) - 1];
-  }
-  return line;
+    if (len(line) > 0 && line[len(line) - 1] == "\r") {
+        return line[0: len(line) - 1];
+    }
+    return line;
 }
 
 // Splits `text` at the first `separator`: `{found, head, tail}`. When the
@@ -26,11 +26,11 @@ fn stripCR(line: string): string {
 /** Splits `text` at the first `separator` into `{head, tail}`; `tail` is empty when the separator is absent. */
 @MustUse
 fn splitOnce(text: string, separator: string): map {
-  let at = text.indexOf(separator);
-  if (at < 0) {
-    return {found: false, head: text, tail: ""};
-  }
-  return {found: true, head: text[0: at], tail: text[at + len(separator): len(text)]};
+    let at = text.indexOf(separator);
+    if (at < 0) {
+        return {found: false, head: text, tail: ""};
+    }
+    return {found: true, head: text[0: at], tail: text[at + len(separator): len(text)]};
 }
 
 // Splits text on `\n`, dropping one trailing `\r` from each line. A trailing
@@ -43,32 +43,32 @@ fn splitOnce(text: string, separator: string): map {
 /** Splits `text` into lines on `\n`, dropping a trailing `\r` from each. */
 @MustUse
 fn splitLines(text: string): array {
-  let out = [];
-  var start = 0;
-  var i = 0;
-  while (i < len(text)) {
-    if (text[i] == "\n") {
-      out[len(out)] = stripCR(text[start: i]);
-      start = i + 1;
+    let out = [];
+    var start = 0;
+    var i = 0;
+    while (i < len(text)) {
+        if (text[i] == "\n") {
+            out[len(out)] = stripCR(text[start: i]);
+            start = i + 1;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  if (start < len(text)) {
-    out[len(out)] = stripCR(text[start: len(text)]);
-  }
-  return out;
+    if (start < len(text)) {
+        out[len(out)] = stripCR(text[start: len(text)]);
+    }
+    return out;
 }
 
 // Prefixes every non-empty line with `prefix`.
 /** Prefixes every non-empty line of `text` with `prefix`. */
 @MustUse
 fn indent(text: string, prefix: string): string {
-  let lines = splitLines(text);
-  let out = [];
-  for line in lines {
-    out[len(out)] = line == "" ? "" : prefix + line;
-  }
-  return joinLines(out);
+    let lines = splitLines(text);
+    let out = [];
+    for line in lines {
+        out[len(out)] = line == "" ? "" : prefix + line;
+    }
+    return joinLines(out);
 }
 
 // Removes the common leading whitespace of the non-blank lines, keeping the
@@ -76,28 +76,28 @@ fn indent(text: string, prefix: string): string {
 /** Removes the longest common leading whitespace from every line of `text`. */
 @MustUse
 fn dedent(text: string): string {
-  let lines = splitLines(text);
-  var common = -1;
-  for line in lines {
-    if (line.trim() == "") {
-      continue;
+    let lines = splitLines(text);
+    var common = -1;
+    for line in lines {
+        if (line.trim() == "") {
+            continue;
+        }
+        var n = 0;
+        while (n < len(line) && (line[n] == " " || line[n] == "\t")) {
+            n = n + 1;
+        }
+        if (common < 0 || n < common) {
+            common = n;
+        }
     }
-    var n = 0;
-    while (n < len(line) && (line[n] == " " || line[n] == "\t")) {
-      n = n + 1;
+    if (common <= 0) {
+        return text;
     }
-    if (common < 0 || n < common) {
-      common = n;
+    let out = [];
+    for line in lines {
+        out[len(out)] = len(line) >= common ? line[common : len(line)]: "";
     }
-  }
-  if (common <= 0) {
-    return text;
-  }
-  let out = [];
-  for line in lines {
-    out[len(out)] = len(line) >= common ? line[common : len(line)]: "";
-  }
-  return joinLines(out);
+    return joinLines(out);
 }
 
 // Joins lines with `\n` between them, without a trailing newline.
@@ -107,14 +107,14 @@ fn dedent(text: string): string {
 /** Joins `lines` with `\n`, appending one final newline. */
 @MustUse
 fn joinLines(lines: array): string {
-  var out = "";
-  var i = 0;
-  while (i < len(lines)) {
-    if (i > 0) {
-      out = out + "\n";
+    var out = "";
+    var i = 0;
+    while (i < len(lines)) {
+        if (i > 0) {
+            out = out + "\n";
+        }
+        out = out + lines[i];
+        i = i + 1;
     }
-    out = out + lines[i];
-    i = i + 1;
-  }
-  return out;
+    return out;
 }

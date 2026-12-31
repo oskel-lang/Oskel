@@ -22,66 +22,66 @@ import std.ctype as _ctype;
 // True when `name` is a non-empty field name.
 /** True when `name` is a valid field name (an RFC 9110 token). */
 fn isValidName(name: any): bool {
-  if (type(name) != "string" || len(name) == 0) {
-    return false;
-  }
-  for c in name {
-    if (!_ctype.isTokenChar(c)) {
-      return false;
+    if (type(name) != "string" || len(name) == 0) {
+        return false;
     }
-  }
-  return true;
+    for c in name {
+        if (!_ctype.isTokenChar(c)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The index of the first entry named `name`, or -1.
 /** Returns the position of the first `name` field, or `-1`. */
 fn indexOf(headers: array, name: string): int {
-  var i = 0;
-  while (i < len(headers)) {
-    if (headers[i].name.lower() == name.lower()) {
-      return i;
+    var i = 0;
+    while (i < len(headers)) {
+        if (headers[i].name.lower() == name.lower()) {
+            return i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return -1;
+    return -1;
 }
 
 // The value of the first entry named `name`, or nil.
 /** Returns the first value of `name`, or `nil`. */
 fn get(headers: array, name: string): string ? {
-  let i = indexOf(headers, name);
-  if (i < 0) {
-    return nil;
-  }
-  return headers[i].value;
+    let i = indexOf(headers, name);
+    if (i < 0) {
+        return nil;
+    }
+    return headers[i].value;
 }
 
 // Every value named `name`, in wire order; an empty array when there is none.
 /** Returns every value of `name` in order. */
 fn getAll(headers : array, name: string): array {
-  let out = [];
-  for h in headers {
-    if (h.name.lower() == name.lower()) {
-      out.push(h.value);
+    let out = [];
+    for h in headers {
+        if (h.name.lower() == name.lower()) {
+            out.push(h.value);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // True when at least one entry is named `name`.
 /** True when a `name` field is present. */
 fn has(headers: array, name: string): bool {
-  return indexOf(headers, name) >= 0;
+    return indexOf(headers, name) >= 0;
 }
 
 // The entry names in wire order, duplicates included.
 /** Returns the field names in order, duplicates included. */
 fn names(headers: array): array {
-  let out = [];
-  for h in headers {
-    out.push(h.name);
-  }
-  return out;
+    let out = [];
+    for h in headers {
+        out.push(h.name);
+    }
+    return out;
 }
 
 // Sets `name` to `value`: the first matching entry is replaced in place, so the
@@ -89,49 +89,49 @@ fn names(headers: array): array {
 // there is appended. Returns the list.
 /** Returns a copy of `headers` with `name` replaced by `value`. */
 fn set(headers: array, name: string, value: string): array {
-  let i = indexOf(headers, name);
-  if (i < 0) {
-    headers.push({name: name, value: value});
-  } else {
-    headers[i] = {name: headers[i].name, value: value};
-  }
-  return headers;
+    let i = indexOf(headers, name);
+    if (i < 0) {
+        headers.push({name: name, value: value});
+    } else {
+        headers[i] = {name: headers[i].name, value: value};
+    }
+    return headers;
 }
 
 // Appends `name: value` even when the name is already there, which is how a
 // repeatable field (`Set-Cookie`) is built. Returns the list.
 /** Returns a copy of `headers` with `name: value` appended. */
 fn append(headers: array, name: string, value: string): array {
-  headers.push({name: name, value: value});
-  return headers;
+    headers.push({name: name, value: value});
+    return headers;
 }
 
 // Removes every entry named `name` and returns how many were removed.
 /** Returns a copy of `headers` without the `name` fields. */
 fn remove(headers: array, name: string): int {
-  var removed = 0;
-  var i = len(headers) - 1;
-  while (i >= 0) {
-    if (headers[i].name.lower() == name.lower()) {
-      headers.removeAt(i);
-      removed = removed + 1;
+    var removed = 0;
+    var i = len(headers) - 1;
+    while (i >= 0) {
+        if (headers[i].name.lower() == name.lower()) {
+            headers.removeAt(i);
+            removed = removed + 1;
+        }
+        i = i - 1;
     }
-    i = i - 1;
-  }
-  return removed;
+    return removed;
 }
 
 // `text` with leading and trailing spaces and tabs removed (the RFC's OWS).
 fn _trimOws(text: string): string {
-  var start = 0;
-  while (start < len(text) && (text[start] == " " || text[start] == "\t")) {
-    start = start + 1;
-  }
-  var end = len(text);
-  while (end > start && (text[end - 1] == " " || text[end - 1] == "\t")) {
-    end = end - 1;
-  }
-  return text[start: end];
+    var start = 0;
+    while (start < len(text) && (text[start] == " " || text[start] == "\t")) {
+        start = start + 1;
+    }
+    var end = len(text);
+    while (end > start && (text[end - 1] == " " || text[end - 1] == "\t")) {
+        end = end - 1;
+    }
+    return text[start: end];
 }
 
 // The field lines of a header block, without panicking. `who` names the caller
@@ -139,36 +139,36 @@ fn _trimOws(text: string): string {
 // obsolete line fold (`obs-fold`) are each reported.
 /** Parses `name: value` lines into `{ok, value, error}`. */
 fn tryParseLines(lines: array, who: string): map {
-  let out = [];
-  for line in lines {
-    if (line == "") {
-      continue;
+    let out = [];
+    for line in lines {
+        if (line == "") {
+            continue;
+        }
+        if (line[0] == " " || line[0] == "\t") {
+            return {ok: false, value: nil,
+                error: who + ": a header line starting with whitespace (obs-fold) is not supported"};
+        }
+        let colon = _indexOfChar(line, ":");
+        if (colon < 0) {
+            return {ok: false, value: nil, error: who + ": expected 'Name: value', got '" + line + "'"};
+        }
+        let name = line[0: colon];
+        if (!isValidName(name)) {
+            return {ok: false, value: nil, error: who + ": '" + name + "' is not a valid header name"};
+        }
+        out.push({name: name, value: _trimOws(line[colon + 1: len(line)])});
     }
-    if (line[0] == " " || line[0] == "\t") {
-      return {ok: false, value: nil,
-        error: who + ": a header line starting with whitespace (obs-fold) is not supported"};
-    }
-    let colon = _indexOfChar(line, ":");
-    if (colon < 0) {
-      return {ok: false, value: nil, error: who + ": expected 'Name: value', got '" + line + "'"};
-    }
-    let name = line[0: colon];
-    if (!isValidName(name)) {
-      return {ok: false, value: nil, error: who + ": '" + name + "' is not a valid header name"};
-    }
-    out.push({name: name, value: _trimOws(line[colon + 1: len(line)])});
-  }
-  return {ok: true, value: out, error: nil};
+    return {ok: true, value: out, error: nil};
 }
 
 // The field lines of a header block, raising on a malformed one.
 /** Parses `name: value` lines, raising on an invalid one. */
 fn parseLines(lines: array, who: string): array {
-  let result = tryParseLines(lines, who);
-  if (!result.ok) {
-    panic(result.error);
-  }
-  return result.value;
+    let result = tryParseLines(lines, who);
+    if (!result.ok) {
+        panic(result.error);
+    }
+    return result.value;
 }
 
 // The wire text of a header list: one `Name: value\r\n` per entry. The blank
@@ -176,21 +176,21 @@ fn parseLines(lines: array, who: string): array {
 // both add it themselves.
 /** Renders the fields as `name: value` lines. */
 fn text(headers: array): string {
-  var out = "";
-  for h in headers {
-    out = out + h.name + ": " + h.value + "\r\n";
-  }
-  return out;
+    var out = "";
+    for h in headers {
+        out = out + h.name + ": " + h.value + "\r\n";
+    }
+    return out;
 }
 
 // The index of the first `ch` in `text`, or -1.
 fn _indexOfChar(text: string, ch: string): int {
-  var i = 0;
-  while (i < len(text)) {
-    if (text[i] == ch) {
-      return i;
+    var i = 0;
+    while (i < len(text)) {
+        if (text[i] == ch) {
+            return i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return -1;
+    return -1;
 }

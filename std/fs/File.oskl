@@ -20,138 +20,138 @@
 
 /** A file handle opened with `std.fs.open`. */
 class File {
-  /** The native handle. */
-  handle: ptr;
-  /** The path the file was opened with. */
-  path: string;
-  /** The mode the file was opened with. */
-  mode: string;
-  /** True once the file has been closed. */
-  closed: bool;
+    /** The native handle. */
+    handle: ptr;
+    /** The path the file was opened with. */
+    path: string;
+    /** The mode the file was opened with. */
+    mode: string;
+    /** True once the file has been closed. */
+    closed: bool;
 
-  /** Opens `path` in `mode` (`"r"`, `"w"`, `"a"`, with an optional `b`). */
-  fn init(path: string, mode: string): void {
-    self.handle = fsOpen(path, mode);
-    self.path = path;
-    self.mode = mode;
-    self.closed = false;
-  }
-
-  fn _ensureOpen(): void {
-    if (self.closed) {
-      panic("File is closed");
+    /** Opens `path` in `mode` (`"r"`, `"w"`, `"a"`, with an optional `b`). */
+    fn init(path: string, mode: string): void {
+        self.handle = fsOpen(path, mode);
+        self.path = path;
+        self.mode = mode;
+        self.closed = false;
     }
-  }
 
-  // Up to `count` bytes. A negative count reads to the end of the file.
-  /** Reads up to `count` bytes (or characters in text mode). */
-  fn read(count: int): string {
-    self._ensureOpen();
-    return fsRead(self.handle, count);
-  }
-
-  // The rest of the file, as a string.
-  /** Reads from the current position to the end. */
-  fn readAll(): string {
-    self._ensureOpen();
-    return fsRead(self.handle, -1);
-  }
-
-  // The next line, without its `\n` and with one trailing `\r` dropped. At the
-  // end of the file it returns `""`; check `eof()` first to tell the two apart.
-  /** Reads the rest of the current line, without its newline. */
-  fn readLine(): string {
-    self._ensureOpen();
-    var line = "";
-    while (true) {
-      let c = fsRead(self.handle, 1);
-      if (c == "") {
-        break;
-      }
-      if (c == "\n") {
-        break;
-      }
-      line = line + c;
+    fn _ensureOpen(): void {
+        if (self.closed) {
+            panic("File is closed");
+        }
     }
-    if (len(line) > 0 && line[len(line) - 1] == "\r") {
-      return line[0: len(line) - 1];
+
+    // Up to `count` bytes. A negative count reads to the end of the file.
+    /** Reads up to `count` bytes (or characters in text mode). */
+    fn read(count: int): string {
+        self._ensureOpen();
+        return fsRead(self.handle, count);
     }
-    return line;
-  }
 
-  // True when the read position is at the end of the file.
-  /** True when the position is at the end of the file. */
-  fn eof(): bool {
-    self._ensureOpen();
-    let current = self.position();
-    let end = fsSeek(self.handle, 0, "e");
-    fsSeek(self.handle, current, "s");
-    return current >= end;
-  }
-
-  // Appends `s`; returns `self` for chaining.
-  /** Writes `s` and returns the file, so calls chain. */
-  fn write(s: string): File {
-    self._ensureOpen();
-    fsWrite(self.handle, s);
-    return self;
-  }
-
-  // Appends `s` followed by a newline; returns `self`.
-  /** Writes `s` followed by a newline and returns the file. */
-  fn writeln(s: string): File {
-    self.write(s);
-    self.write("\n");
-    return self;
-  }
-
-  // Moves the position and returns it. `origin` is `"start"`, `"current"` or
-  // `"end"`.
-  /** Moves the position to `offset` from `origin` (`"start"`, `"current"`, `"end"`) and returns it. */
-  fn seek(offset: int, origin: string): int {
-    self._ensureOpen();
-    var where = origin;
-    if (origin == "start") {
-      where = "s";
-    } else if (origin == "current") {
-      where = "c";
-    } else if (origin == "end") {
-      where = "e";
-    } else if (origin != "s" && origin != "c" && origin != "e") {
-      panic("seek origin must be 'start', 'current' or 'end'");
+    // The rest of the file, as a string.
+    /** Reads from the current position to the end. */
+    fn readAll(): string {
+        self._ensureOpen();
+        return fsRead(self.handle, -1);
     }
-    return fsSeek(self.handle, offset, where);
-  }
 
-  // The current byte position.
-  /** Returns the current byte offset. */
-  fn position(): int {
-    self._ensureOpen();
-    return fsSeek(self.handle, 0, "c");
-  }
-
-  // The file size in bytes, leaving the position unchanged.
-  /** Returns the file size in bytes. */
-  fn size(): int {
-    self._ensureOpen();
-    let current = self.position();
-    let end = fsSeek(self.handle, 0, "e");
-    fsSeek(self.handle, current, "s");
-    return end;
-  }
-
-  // Closes the handle. Calling it twice is harmless.
-  /** Closes the handle; calling it twice is harmless. */
-  fn close(): void {
-    if (!self.closed) {
-      fsClose(self.handle);
-      self.closed = true;
+    // The next line, without its `\n` and with one trailing `\r` dropped. At the
+    // end of the file it returns `""`; check `eof()` first to tell the two apart.
+    /** Reads the rest of the current line, without its newline. */
+    fn readLine(): string {
+        self._ensureOpen();
+        var line = "";
+        while (true) {
+            let c = fsRead(self.handle, 1);
+            if (c == "") {
+                break;
+            }
+            if (c == "\n") {
+                break;
+            }
+            line = line + c;
+        }
+        if (len(line) > 0 && line[len(line) - 1] == "\r") {
+            return line[0: len(line) - 1];
+        }
+        return line;
     }
-  }
 
-  // True after `close`.
-  /** True when the file has been closed. */
-  fn isClosed(): bool {
-    return self.closed;
-  }
+    // True when the read position is at the end of the file.
+    /** True when the position is at the end of the file. */
+    fn eof(): bool {
+        self._ensureOpen();
+        let current = self.position();
+        let end = fsSeek(self.handle, 0, "e");
+        fsSeek(self.handle, current, "s");
+        return current >= end;
+    }
+
+    // Appends `s`; returns `self` for chaining.
+    /** Writes `s` and returns the file, so calls chain. */
+    fn write(s: string): File {
+        self._ensureOpen();
+        fsWrite(self.handle, s);
+        return self;
+    }
+
+    // Appends `s` followed by a newline; returns `self`.
+    /** Writes `s` followed by a newline and returns the file. */
+    fn writeln(s: string): File {
+        self.write(s);
+        self.write("\n");
+        return self;
+    }
+
+    // Moves the position and returns it. `origin` is `"start"`, `"current"` or
+    // `"end"`.
+    /** Moves the position to `offset` from `origin` (`"start"`, `"current"`, `"end"`) and returns it. */
+    fn seek(offset: int, origin: string): int {
+        self._ensureOpen();
+        var where = origin;
+        if (origin == "start") {
+            where = "s";
+        } else if (origin == "current") {
+            where = "c";
+        } else if (origin == "end") {
+            where = "e";
+        } else if (origin != "s" && origin != "c" && origin != "e") {
+            panic("seek origin must be 'start', 'current' or 'end'");
+        }
+        return fsSeek(self.handle, offset, where);
+    }
+
+    // The current byte position.
+    /** Returns the current byte offset. */
+    fn position(): int {
+        self._ensureOpen();
+        return fsSeek(self.handle, 0, "c");
+    }
+
+    // The file size in bytes, leaving the position unchanged.
+    /** Returns the file size in bytes. */
+    fn size(): int {
+        self._ensureOpen();
+        let current = self.position();
+        let end = fsSeek(self.handle, 0, "e");
+        fsSeek(self.handle, current, "s");
+        return end;
+    }
+
+    // Closes the handle. Calling it twice is harmless.
+    /** Closes the handle; calling it twice is harmless. */
+    fn close(): void {
+        if (!self.closed) {
+            fsClose(self.handle);
+            self.closed = true;
+        }
+    }
+
+    // True after `close`.
+    /** True when the file has been closed. */
+    fn isClosed(): bool {
+        return self.closed;
+    }
 }

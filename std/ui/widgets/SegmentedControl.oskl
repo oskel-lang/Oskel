@@ -11,18 +11,18 @@ import std.ui.widgets.Tabs as Tabs;
  * gap. It inherits the Tabs style and disabled-item methods.
  */
 class SegmentedControl extends Tabs {
-  /** Creates the widget. */
-  fn init(labels: array, selected: int, onChange: function) {
-    super (labels, selected, onChange);
-    self.gap = 2;
-    self.paddingX = 12;
-    self.paddingY = 6;
-    self.background = 0xFFF3F4F6;
-    self.activeBackground = 0xFFFFFFFF;
-    self.hoverBackground = 0xFFE5E7EB;
-    self.color = 0xFF6B7280;
-    self.activeColor = 0xFF111827;
-    self.underlineHeight = 0;
-    self.radius = 6;
-  }
+    /** Creates the widget. */
+    fn init(labels: array, selected: int, onChange: function) {
+        super (labels, selected, onChange);
+        self.gap = 2;
+        self.paddingX = 12;
+        self.paddingY = 6;
+        self.background = 0xFFF3F4F6;
+        self.activeBackground = 0xFFFFFFFF;
+        self.hoverBackground = 0xFFE5E7EB;
+        self.color = 0xFF6B7280;
+        self.activeColor = 0xFF111827;
+        self.underlineHeight = 0;
+        self.radius = 6;
+    }
 }

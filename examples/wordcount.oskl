@@ -1,22 +1,22 @@
 fn tally(words: array): map {
-  let counts = {};
-  for w in words {
-    if (w in counts) {
-      counts[w] = counts[w] + 1;
-    } else {
-      counts[w] = 1;
+    let counts = {};
+    for w in words {
+        if (w in counts) {
+            counts[w] = counts[w] + 1;
+        } else {
+            counts[w] = 1;
+        }
     }
-  }
-  return counts;
+    return counts;
 }
 
 fn report(counts: map, total: int): void {
-  print("word frequency report");
-  print("total words:", total);
-  for k, v in counts {
-    let pct = (v * 100) / total;
-    print(" ", k, v, pct);
-  }
+    print("word frequency report");
+    print("total words:", total);
+    for k, v in counts {
+        let pct = (v * 100) / total;
+        print(" ", k, v, pct);
+    }
 }
 
 var words = ["red", "blue", "red", "green", "blue", "red"];

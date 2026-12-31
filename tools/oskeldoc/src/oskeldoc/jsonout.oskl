@@ -9,5 +9,5 @@ import std.json;
 
 /** Pretty-prints the model `document` as JSON. */
 fn render(document: any): string {
-  return json.stringify(document, 2) + "\n";
+    return json.stringify(document, 2) + "\n";
 }

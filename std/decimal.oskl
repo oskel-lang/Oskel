@@ -23,5 +23,5 @@ let BigDecimal = big;
 // `BigDecimal("19.99")`.
 /** Parses a decimal string into a `BigDecimal`. */
 fn decimal(value: string): big {
-  return BigDecimal(value);
+    return BigDecimal(value);
 }

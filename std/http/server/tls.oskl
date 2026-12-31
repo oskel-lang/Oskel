@@ -28,19 +28,19 @@ import std.internal.tls as _tls;
 // A connection whose reads, writes and close go through the TLS session. The
 // closer is idempotent and releases the session before the descriptor.
 fn _connection(fd: int, session: any): map {
-  var released = false;
-  let writer = (values: array) => _tls.writeAll(session, values);
-  let reader = (maxBytes: int) => _tls.readSome(session, maxBytes);
-  let closer = () => {
-    if (released) {
-      return 0;
-    }
-    released = true;
-    _tls.close(session);
-    return _net.closeSocket(fd);
-  };
-  return {fd: fd, tls: session, pending: [], limit: _server.DEFAULT_LIMIT,
-    timeoutMs: 0, read: reader, write: writer, closeFn: closer, error: nil};
+    var released = false;
+    let writer = (values: array) => _tls.writeAll(session, values);
+    let reader = (maxBytes: int) => _tls.readSome(session, maxBytes);
+    let closer = () => {
+        if (released) {
+            return 0;
+        }
+        released = true;
+        _tls.close(session);
+        return _net.closeSocket(fd);
+    };
+    return {fd: fd, tls: session, pending: [], limit: _server.DEFAULT_LIMIT,
+        timeoutMs: 0, read: reader, write: writer, closeFn: closer, error: nil};
 }
 
 // A listening socket on `host:port` that carries the certificate and key each
@@ -48,13 +48,13 @@ fn _connection(fd: int, session: any): map {
 /** Binds and listens with a certificate and key. */
 fn listen(host: string, port: int, backlog: int, certificate: string,
 privateKey: string): map {
-  let listener = _server.listen(host, port, backlog);
-  if (!listener.ok) {
-    return {ok: false, fd: -1, port: -1, certificate: certificate,
-      privateKey: privateKey, error: listener.error};
-  }
-  return {ok: true, fd: listener.fd, port: listener.port,
-    certificate: certificate, privateKey: privateKey, error: nil};
+    let listener = _server.listen(host, port, backlog);
+    if (!listener.ok) {
+        return {ok: false, fd: -1, port: -1, certificate: certificate,
+            privateKey: privateKey, error: listener.error};
+    }
+    return {ok: true, fd: listener.fd, port: listener.port,
+        certificate: certificate, privateKey: privateKey, error: nil};
 }
 
 // Accept one connection and perform the TLS handshake, as
@@ -62,20 +62,20 @@ privateKey: string): map {
 // answers an error value; the caller owns the connection on success.
 /** Accepts one TLS connection from `listener`. */
 fn accept(listener: map): map {
-  let accepted = _server.accept(listener);
-  if (!accepted.ok) {
-    return {ok: false, fd: -1, connection: nil, error: accepted.error};
-  }
-  let fd = accepted.fd as int;
-  let handshake = _tls.accept(fd, str(listener.certificate),
-  str(listener.privateKey));
-  if (!handshake.ok) {
-    _net.closeSocket(fd);
-    return {ok: false, fd: -1, connection: nil, error:
-      "std.http.server.tls.accept: " + str(handshake.error)};
-  }
-  return {ok: true, fd: fd, connection: _connection(fd, handshake.session),
-    error: nil};
+    let accepted = _server.accept(listener);
+    if (!accepted.ok) {
+        return {ok: false, fd: -1, connection: nil, error: accepted.error};
+    }
+    let fd = accepted.fd as int;
+    let handshake = _tls.accept(fd, str(listener.certificate),
+    str(listener.privateKey));
+    if (!handshake.ok) {
+        _net.closeSocket(fd);
+        return {ok: false, fd: -1, connection: nil, error:
+            "std.http.server.tls.accept: " + str(handshake.error)};
+    }
+    return {ok: true, fd: fd, connection: _connection(fd, handshake.session),
+        error: nil};
 }
 
 // Serve requests on a TLS connection until the peer closes, the timeout
@@ -84,23 +84,23 @@ fn accept(listener: map): map {
 /** Serves requests on one TLS connection, with a request timeout. */
 fn handleConnectionTimeout(connection: any, handler: any, limit: int,
 timeoutMs: int): map {
-  return _server.handleConnectionTimeout(connection, handler, limit, timeoutMs);
+    return _server.handleConnectionTimeout(connection, handler, limit, timeoutMs);
 }
 
 /** Serves requests on one TLS connection. */
 fn handleConnection(connection: any, handler: any, limit: int): map {
-  return _server.handleConnection(connection, handler, limit);
+    return _server.handleConnection(connection, handler, limit);
 }
 
 // Accept one connection, handshake it and serve it.
 /** Accepts and serves one TLS connection. */
 fn serveOnce(listener: map, handler: any, limit: int): map {
-  let accepted = accept(listener);
-  if (!accepted.ok) {
-    return {ok: false, served: 0, request: nil, response: nil,
-      error: accepted.error};
-  }
-  return _server.handleConnection(accepted.connection, handler, limit);
+    let accepted = accept(listener);
+    if (!accepted.ok) {
+        return {ok: false, served: 0, request: nil, response: nil,
+            error: accepted.error};
+    }
+    return _server.handleConnection(accepted.connection, handler, limit);
 }
 
 // Accept and serve `count` TLS connections (0 means until the listener closes),
@@ -108,40 +108,40 @@ fn serveOnce(listener: map, handler: any, limit: int): map {
 /** Serves `count` TLS connections sequentially, with a request timeout. */
 fn serveNTimeout(listener: map, handler: any, count: int, limit: int,
 timeoutMs: int): map {
-  if (count < 0) {
-    return {ok: false, served: 0, error:
-      "std.http.server.tls.serveN: count must not be negative", last: nil};
-  }
-  var served = 0;
-  var last = {ok: true, served: 0, request: nil, response: nil, error: nil};
-  while (count == 0 || served < count) {
-    let accepted = accept(listener);
-    if (!accepted.ok) {
-      return {ok: served > 0, served: served, error: accepted.error, last: last};
+    if (count < 0) {
+        return {ok: false, served: 0, error:
+            "std.http.server.tls.serveN: count must not be negative", last: nil};
     }
-    last = _server.handleConnectionTimeout(accepted.connection, handler, limit,
-    timeoutMs);
-    served = served + 1;
-  }
-  return {ok: true, served: served, error: nil, last: last};
+    var served = 0;
+    var last = {ok: true, served: 0, request: nil, response: nil, error: nil};
+    while (count == 0 || served < count) {
+        let accepted = accept(listener);
+        if (!accepted.ok) {
+            return {ok: served > 0, served: served, error: accepted.error, last: last};
+        }
+        last = _server.handleConnectionTimeout(accepted.connection, handler, limit,
+        timeoutMs);
+        served = served + 1;
+    }
+    return {ok: true, served: served, error: nil, last: last};
 }
 
 /** Serves `count` TLS connections sequentially. */
 fn serveN(listener: map, handler: any, count: int, limit: int): map {
-  return serveNTimeout(listener, handler, count, limit, 0);
+    return serveNTimeout(listener, handler, count, limit, 0);
 }
 
 /** Serves TLS connections until the listener is closed, with a timeout. */
 fn serveTimeout(listener: map, handler: any, limit: int, timeoutMs: int): map {
-  return serveNTimeout(listener, handler, 0, limit, timeoutMs);
+    return serveNTimeout(listener, handler, 0, limit, timeoutMs);
 }
 
 /** Serves TLS connections until the listener is closed. */
 fn serve(listener: map, handler: any, limit: int): map {
-  return serveNTimeout(listener, handler, 0, limit, 0);
+    return serveNTimeout(listener, handler, 0, limit, 0);
 }
 
 /** Closes a TLS listener or connection. */
 fn close(value: any): int {
-  return _server.close(value);
+    return _server.close(value);
 }

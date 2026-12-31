@@ -256,7 +256,7 @@ buffer that does not lex is left untouched: the diagnostics already explain
 why, and a formatter must not rewrite a program it cannot read.
 
 `options.tabSize` and `options.insertSpaces` are ignored: the layout is the
-canonical two-space form documented in [oskel-fmt.md](oskel-fmt.md).
+canonical four-space form documented in [oskel-fmt.md](oskel-fmt.md).
 
 ## Editor setup
 

@@ -269,7 +269,7 @@ var _uiDirty: bool = false;
  * `effect` that mutates a widget calls it; `bind` calls it for you.
  */
 fn invalidate(): void {
-  _uiDirty = true;
+    _uiDirty = true;
 }
 
 /**
@@ -281,10 +281,10 @@ fn invalidate(): void {
  *   ui.bind(count, (value: any) => { label.content = str(value); });
  */
 fn bind(source: any, apply: function): any {
-  return reactiveModule.effect(() => {
-    apply(source.get());
-    _uiDirty = true;
-  });
+    return reactiveModule.effect(() => {
+        apply(source.get());
+        _uiDirty = true;
+    });
 }
 
 /**
@@ -293,12 +293,12 @@ fn bind(source: any, apply: function): any {
  * a headless caller calls it before `layout`.
  */
 fn flush(): bool {
-  _ = reactiveModule.flush();
-  if (_uiDirty) {
-    _uiDirty = false;
-    return true;
-  }
-  return false;
+    _ = reactiveModule.flush();
+    if (_uiDirty) {
+        _uiDirty = false;
+        return true;
+    }
+    return false;
 }
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
@@ -307,24 +307,24 @@ fn flush(): bool {
 /** Fits an image of `naturalWidth` x `naturalHeight` into `x, y, w, h` (`contain` or `cover`) and returns the drawn rectangle. */
 fn imageRect(x: int, y: int, w: int, h: int,
 naturalWidth: int, naturalHeight: int, fit: string): array {
-  if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
-  naturalWidth <= 0 || naturalHeight <= 0) {
-    return [x, y, w, h];
-  }
-  let scaleX = float(w) / float(naturalWidth);
-  let scaleY = float(h) / float(naturalHeight);
-  var scale = scaleX;
-  if (fit == "contain") {
-    if (scaleY < scaleX) {
-      scale = scaleY;
+    if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
+    naturalWidth <= 0 || naturalHeight <= 0) {
+        return [x, y, w, h];
     }
-  } else if (scaleY > scaleX) {
-    scale = scaleY;
-  }
-  let fittedWidth = int(float(naturalWidth) * scale + 0.5);
-  let fittedHeight = int(float(naturalHeight) * scale + 0.5);
-  return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
-  fittedWidth, fittedHeight];
+    let scaleX = float(w) / float(naturalWidth);
+    let scaleY = float(h) / float(naturalHeight);
+    var scale = scaleX;
+    if (fit == "contain") {
+        if (scaleY < scaleX) {
+            scale = scaleY;
+        }
+    } else if (scaleY > scaleX) {
+        scale = scaleY;
+    }
+    let fittedWidth = int(float(naturalWidth) * scale + 0.5);
+    let fittedHeight = int(float(naturalHeight) * scale + 0.5);
+    return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
+    fittedWidth, fittedHeight];
 }
 
 // A Dialog with Cancel and a labelled confirm action. The confirm handler runs
@@ -333,13 +333,13 @@ naturalWidth: int, naturalHeight: int, fit: string): array {
 /** Builds a dialog with `title`, `message` and a confirm button. */
 fn ConfirmDialog(title: string, message: string, confirmLabel: string,
 onConfirm: function, onClose: any): any {
-  let dialog = Dialog(title, message, 380, 210, onClose);
-  let cancel = Button("Cancel", () => { _ = dialog.close(); });
-  let confirm = Button(confirmLabel, () => {
-    onConfirm();
-    _ = dialog.close();
-  });
-  return dialog.withButtons([cancel, confirm]);
+    let dialog = Dialog(title, message, 380, 210, onClose);
+    let cancel = Button("Cancel", () => { _ = dialog.close(); });
+    let confirm = Button(confirmLabel, () => {
+        onConfirm();
+        _ = dialog.close();
+    });
+    return dialog.withButtons([cancel, confirm]);
 }
 
 // Copies a theme's palette and radii onto a widget tree. A field is replaced
@@ -350,11 +350,11 @@ onConfirm: function, onClose: any): any {
 // window's menu bar and overlay and every submenu a `Menu` owns.
 /** Applies `theme` to every widget under `root`. */
 fn applyTheme(root: any, theme: any): void {
-  internal.walk(root, (node: any) => _applyThemeNode(node, theme));
+    internal.walk(root, (node: any) => _applyThemeNode(node, theme));
 }
 
 fn _themeRadius(node: any, radius: int): void {
-  node.radius = _themeSet(node, "radius", node.radius, 0, radius);
+    node.radius = _themeSet(node, "radius", node.radius, 0, radius);
 }
 
 // Replaces `current` with `next` when the field still holds the widget's
@@ -364,480 +364,480 @@ fn _themeRadius(node: any, radius: int): void {
 // wrote, so `applyTheme(root, light)` can replace them again. A value the
 // program set itself matches neither and is kept.
 fn _themeSet(node: any, key: string, current: int, fallback: int, next: int): int {
-  if (node._themeApplied == nil) {
-    node._themeApplied = {};
-  }
-  let applied = node._themeApplied[key];
-  if (applied != nil && current == applied) {
-    node._themeApplied[key] = next;
-    return next;
-  }
-  if (current == fallback) {
-    node._themeApplied[key] = next;
-    return next;
-  }
-  return current;
+    if (node._themeApplied == nil) {
+        node._themeApplied = {};
+    }
+    let applied = node._themeApplied[key];
+    if (applied != nil && current == applied) {
+        node._themeApplied[key] = next;
+        return next;
+    }
+    if (current == fallback) {
+        node._themeApplied[key] = next;
+        return next;
+    }
+    return current;
 }
 
 fn _themeAlert(node: any, t: any): void {
-  if (node.kind == "success") {
-    node.background = _themeSet(node, "background", node.background,
-    0xFFECFDF5, t.successSoft);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
-    0xFFA7F3D0, t.success);
-    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
-    0xFF059669, t.success);
-    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
-    0xFFD1FAE5, t.surface);
-    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
-    0xFFA7F3D0, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF065F46, t.text);
-    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
-    0xFF065F46, t.text);
-  } else if (node.kind == "warning") {
-    node.background = _themeSet(node, "background", node.background,
-    0xFFFFFBEB, t.warningSoft);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
-    0xFFFDE68A, t.warning);
-    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
-    0xFFD97706, t.warning);
-    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
-    0xFFFEF3C7, t.surface);
-    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
-    0xFFFDE68A, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF92400E, t.text);
-    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
-    0xFF92400E, t.text);
-  } else if (node.kind == "error") {
-    node.background = _themeSet(node, "background", node.background,
-    0xFFFEF2F2, t.dangerSoft);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
-    0xFFFECACA, t.danger);
-    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
-    0xFFDC2626, t.danger);
-    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
-    0xFFFEE2E2, t.surface);
-    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
-    0xFFFECACA, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF991B1B, t.text);
-    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
-    0xFF991B1B, t.text);
-  } else {
-    node.background = _themeSet(node, "background", node.background,
-    0xFFEFF6FF, t.accentSoft);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
-    0xFFBFDBFE, t.accent);
-    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
-    0xFF2563EB, t.accent);
-    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
-    0xFFDBEAFE, t.surface);
-    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
-    0xFFBFDBFE, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF1E3A8A, t.text);
-    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
-    0xFF1E3A8A, t.text);
-  }
-  _themeRadius(node, t.radiusMedium);
+    if (node.kind == "success") {
+        node.background = _themeSet(node, "background", node.background,
+        0xFFECFDF5, t.successSoft);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+        0xFFA7F3D0, t.success);
+        node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+        0xFF059669, t.success);
+        node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+        0xFFD1FAE5, t.surface);
+        node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+        0xFFA7F3D0, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF065F46, t.text);
+        node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+        0xFF065F46, t.text);
+    } else if (node.kind == "warning") {
+        node.background = _themeSet(node, "background", node.background,
+        0xFFFFFBEB, t.warningSoft);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+        0xFFFDE68A, t.warning);
+        node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+        0xFFD97706, t.warning);
+        node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+        0xFFFEF3C7, t.surface);
+        node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+        0xFFFDE68A, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF92400E, t.text);
+        node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+        0xFF92400E, t.text);
+    } else if (node.kind == "error") {
+        node.background = _themeSet(node, "background", node.background,
+        0xFFFEF2F2, t.dangerSoft);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+        0xFFFECACA, t.danger);
+        node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+        0xFFDC2626, t.danger);
+        node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+        0xFFFEE2E2, t.surface);
+        node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+        0xFFFECACA, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF991B1B, t.text);
+        node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+        0xFF991B1B, t.text);
+    } else {
+        node.background = _themeSet(node, "background", node.background,
+        0xFFEFF6FF, t.accentSoft);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+        0xFFBFDBFE, t.accent);
+        node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+        0xFF2563EB, t.accent);
+        node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+        0xFFDBEAFE, t.surface);
+        node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+        0xFFBFDBFE, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF1E3A8A, t.text);
+        node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+        0xFF1E3A8A, t.text);
+    }
+    _themeRadius(node, t.radiusMedium);
 }
 
 fn _themeList(node: any, t: any): void {
-  node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-  node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
-  node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
-  node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-  node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
-  node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
-  node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-  node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-  _themeRadius(node, t.radiusSmall);
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
 }
 
 fn _themeSelect(node: any, t: any): void {
-  node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-  node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFD1D5DB, t.border);
-  node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
-  node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFEFF6FF, t.accentSoft);
-  node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-  node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF1D4ED8, t.accent);
-  node.arrowColor = _themeSet(node, "arrowColor", node.arrowColor, 0xFF6B7280, t.muted);
-  node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.disabledBackground);
-  node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-  node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-  _themeRadius(node, t.radiusSmall);
-}
-
-fn _applyThemeNode(node: any, t: any): void {
-  let kind = type(node);
-  if (kind == "OtpInput") {
-    node.boxBackground = _themeSet(node, "boxBackground", node.boxBackground, 0xFFF9FAFB, t.surface);
-    node.boxBorder = _themeSet(node, "boxBorder", node.boxBorder, 0xFFE5E7EB, t.border);
-    node.boxColor = _themeSet(node, "boxColor", node.boxColor, 0xFF111827, t.text);
-    node.boxFocusColor = _themeSet(node, "boxFocusColor", node.boxFocusColor, 0xFF111827, t.accent);
-  }
-  if (kind == "Window") {
     node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-  } else if (kind == "Text") {
-    // Two defaults share this field (the body ink and the muted ink).
-    if (node.color == 0xFF6B7280) {
-      node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
-    } else {
-      node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
-    }
-  } else if (kind == "Button" || kind == "IconButton" ||
-  kind == "ToggleButton" || kind == "SplitButton") {
-    node.background = _themeSet(node, "background", node.background, 0xFF2563EB, t.accent);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFF1D4ED8, t.accentHover);
-    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF1E40AF, t.accentPressed);
-    node.color = _themeSet(node, "color", node.color, 0xFFFFFFFF, t.onAccent);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    if (kind == "SplitButton") {
-      node.arrowBackground = _themeSet(node, "arrowBackground", node.arrowBackground, 0xFF1D4ED8, t.accentHover);
-      node.arrowHoverBackground = _themeSet(node, "arrowHoverBackground", node.arrowHoverBackground, 0xFF1E40AF, t.accentPressed);
-    }
-    if (kind == "ToggleButton") {
-      node.checkedBackground = _themeSet(node, "checkedBackground", node.checkedBackground, 0xFFDBEAFE, t.accentSoft);
-      node.checkedHoverBackground = _themeSet(node, "checkedHoverBackground", node.checkedHoverBackground, 0xFFBFDBFE, t.accentSoft);
-      node.checkedPressedBackground = _themeSet(node, "checkedPressedBackground", node.checkedPressedBackground, 0xFF93C5FD, t.accentSoft);
-      node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF1D4ED8, t.accent);
-    }
-    _themeRadius(node, t.radiusMedium);
-  } else if (kind == "Checkbox") {
-    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFD1D5DB, t.border);
-    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF9CA3AF, t.muted);
-    node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF2563EB, t.accent);
-    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
-    node.markColor = _themeSet(node, "markColor", node.markColor, 0xFFFFFFFF, t.onAccent);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Badge") {
-    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    _themeRadius(node, t.radiusPill);
-  } else if (kind == "Chip") {
-    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
-    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
-    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFBFDBFE, t.accentSoft);
-    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
-    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.disabledBackground);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusPill);
-  } else if (kind == "Icon") {
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-  } else if (kind == "Link") {
-    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
-    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF1D4ED8, t.accentHover);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-  } else if (kind == "Avatar") {
-    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-  } else if (kind == "Skeleton") {
-    node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Toolbar" || kind == "StatusBar") {
-    node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-  } else if (kind == "Divider") {
-    node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
-  } else if (kind == "ProgressBar") {
-    node.track = _themeSet(node, "track", node.track, 0xFFE5E7EB, t.surfaceAlt);
-    node.fill = _themeSet(node, "fill", node.fill, 0xFF2563EB, t.accent);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
-  kind == "Combobox" || kind == "CodeEditor") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.focusBackground = _themeSet(node, "focusBackground", node.focusBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFD1D5DB, t.border);
     node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
-    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    if (kind == "NumberField") {
-      node.stepperBackground = _themeSet(node, "stepperBackground", node.stepperBackground, 0xFFF3F4F6, t.surfaceAlt);
-      node.stepperColor = _themeSet(node, "stepperColor", node.stepperColor, 0xFF111827, t.text);
-    }
-    node.selectionColor = _themeSet(node, "selectionColor", node.selectionColor, 0xFFDBEAFE, t.accentSoft);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    if (kind == "Combobox") {
-      node.listBackground = _themeSet(node, "listBackground", node.listBackground, 0xFFFFFFFF, t.surface);
-      node.listBorderColor = _themeSet(node, "listBorderColor", node.listBorderColor, 0xFFD1D5DB, t.border);
-      node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
-      node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
-      node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
-      node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
-      node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
-    }
-    if (kind == "CodeEditor") {
-      node.gutterBackground = _themeSet(node, "gutterBackground", node.gutterBackground, 0xFFF9FAFB, t.surfaceAlt);
-      node.gutterColor = _themeSet(node, "gutterColor", node.gutterColor, 0xFF9CA3AF, t.muted);
-    }
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Calendar" || kind == "DatePicker") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF111827, t.text);
-    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
-    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.muted);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
-    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFF2563EB, t.accent);
-    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFFFFFFFF, t.onAccent);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "ColorPicker") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    node.markColor = _themeSet(node, "markColor", node.markColor, 0xFF111827, t.text);
-    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF9CA3AF, t.muted);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "FilePicker") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
-    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
-    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Accordion") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.headerHover = _themeSet(node, "headerHover", node.headerHover, 0xFFF3F4F6, t.background);
-    node.headerActive = _themeSet(node, "headerActive", node.headerActive, 0xFFEFF6FF, t.accentSoft);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Timeline") {
-    node.lineColor = _themeSet(node, "lineColor", node.lineColor, 0xFFE5E7EB, t.border);
-    node.dotColor = _themeSet(node, "dotColor", node.dotColor, 0xFF9CA3AF, t.muted);
-    node.doneColor = _themeSet(node, "doneColor", node.doneColor, 0xFF16A34A, t.success);
-    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF2563EB, t.accent);
-    node.errorColor = _themeSet(node, "errorColor", node.errorColor, 0xFFDC2626, t.danger);
-    node.pendingColor = _themeSet(node, "pendingColor", node.pendingColor, 0xFF9CA3AF, t.muted);
-    node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
-    node.descriptionColor = _themeSet(node, "descriptionColor", node.descriptionColor, 0xFF6B7280, t.muted);
-    node.timeColor = _themeSet(node, "timeColor", node.timeColor, 0xFF9CA3AF, t.muted);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-  } else if (kind == "Drawer") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "CommandPalette") {
-    node.panelBackground = _themeSet(node, "panelBackground", node.panelBackground, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
-    node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
-    node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
-    node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
-    node.hintColor = _themeSet(node, "hintColor", node.hintColor, 0xFF6B7280, t.muted);
-    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.disabledText);
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Alert" || kind == "Toast") {
-    _themeAlert(node, t);
-  } else if (kind == "Select") {
-    _themeSelect(node, t);
-  } else if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-  kind == "Menu" || kind == "ContextMenu") {
-    _themeList(node, t);
-    if (kind == "Table") {
-      node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFE5E7EB, t.surfaceAlt);
-      node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF374151, t.text);
-      node.resizeColor = _themeSet(node, "resizeColor", node.resizeColor, 0xFF9CA3AF, t.muted);
-      node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
-      node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
-    }
-    if (kind == "TreeView") {
-      node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
-      node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
-      node.dropBackground = _themeSet(node, "dropBackground", node.dropBackground, 0xFFE0E7FF, t.accentSoft);
-    }
-    if (kind == "Menu" || kind == "ContextMenu") {
-      node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFFE5E7EB, t.border);
-      node.scrollbarColor = _themeSet(node, "scrollbarColor", node.scrollbarColor, 0xFF9CA3AF, t.muted);
-    }
-    if (kind == "ContextMenu") {
-      node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-      if (node.shadowColor == 0x33000000) {
-        node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
-      }
-    }
-  } else if (kind == "MenuBar") {
-    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
-    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFDBEAFE, t.accentSoft);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFEFF6FF, t.accentSoft);
     node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
     node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF1D4ED8, t.accent);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-  } else if (kind == "Breadcrumb") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
-    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
-    node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
-    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
-    node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFF9CA3AF, t.muted);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Pagination") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFF2563EB, t.accent);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
-    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
-    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
-    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFFFFFFFF, t.onAccent);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Stepper") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.buttonBackground = _themeSet(node, "buttonBackground", node.buttonBackground, 0xFFF3F4F6, t.surfaceAlt);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
-    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Tabs" || kind == "SegmentedControl") {
-    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
-    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFFFFFFF, t.surface);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
-    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF111827, t.text);
-    node.underlineColor = _themeSet(node, "underlineColor", node.underlineColor, 0xFF2563EB, t.accent);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.surfaceAlt);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Expander") {
-    node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
-    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
-    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    node.markerColor = _themeSet(node, "markerColor", node.markerColor, 0xFF6B7280, t.muted);
+    node.arrowColor = _themeSet(node, "arrowColor", node.arrowColor, 0xFF6B7280, t.muted);
     node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.disabledBackground);
     node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
     node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Radio") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFF9CA3AF, t.muted);
-    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF2563EB, t.accent);
-    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    if (node.radius == 0) {
-      node.radius = int(node.box / 2);
+}
+
+fn _applyThemeNode(node: any, t: any): void {
+    let kind = type(node);
+    if (kind == "OtpInput") {
+        node.boxBackground = _themeSet(node, "boxBackground", node.boxBackground, 0xFFF9FAFB, t.surface);
+        node.boxBorder = _themeSet(node, "boxBorder", node.boxBorder, 0xFFE5E7EB, t.border);
+        node.boxColor = _themeSet(node, "boxColor", node.boxColor, 0xFF111827, t.text);
+        node.boxFocusColor = _themeSet(node, "boxFocusColor", node.boxFocusColor, 0xFF111827, t.accent);
     }
-  } else if (kind == "Switch") {
-    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFD1D5DB, t.border);
-    node.onColor = _themeSet(node, "onColor", node.onColor, 0xFF2563EB, t.accent);
-    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
-    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
-    node.disabledTrack = _themeSet(node, "disabledTrack", node.disabledTrack, 0xFFE5E7EB, t.disabledBackground);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-  } else if (kind == "Slider") {
-    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
-    node.fillColor = _themeSet(node, "fillColor", node.fillColor, 0xFF2563EB, t.accent);
-    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
-    node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFFF3F4F6, t.background);
-    node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFFD1D5DB, t.border);
-    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-    node.tickColor = _themeSet(node, "tickColor", node.tickColor, 0xFF111827, t.muted);
-  } else if (kind == "Rating") {
-    node.emptyColor = _themeSet(node, "emptyColor", node.emptyColor, 0xFFD1D5DB, t.border);
-    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFFE5E7EB, t.disabledBackground);
-    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
-  } else if (kind == "Scroll") {
-    node.barColor = _themeSet(node, "barColor", node.barColor, 0xFFE5E7EB, t.border);
-    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFF9CA3AF, t.muted);
-    node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFF6B7280, t.text);
-    node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFF4B5563, t.text);
-  } else if (kind == "Card") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    node.titleBackground = _themeSet(node, "titleBackground", node.titleBackground, 0xFFFFFFFF, t.surface);
-    node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
-    _themeRadius(node, t.radiusLarge);
-  } else if (kind == "Modal" || kind == "Dialog") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
-    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
-    node.closeHoverColor = _themeSet(node, "closeHoverColor", node.closeHoverColor, 0xFF111827, t.text);
-    _themeRadius(node, t.radiusLarge);
-  } else if (kind == "Popover") {
-    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
-    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
-    if (node.shadowColor == 0x33000000) {
-      node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
+    if (kind == "Window") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    } else if (kind == "Text") {
+        // Two defaults share this field (the body ink and the muted ink).
+        if (node.color == 0xFF6B7280) {
+            node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+        } else {
+            node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+        }
+    } else if (kind == "Button" || kind == "IconButton" ||
+    kind == "ToggleButton" || kind == "SplitButton") {
+        node.background = _themeSet(node, "background", node.background, 0xFF2563EB, t.accent);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFF1D4ED8, t.accentHover);
+        node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF1E40AF, t.accentPressed);
+        node.color = _themeSet(node, "color", node.color, 0xFFFFFFFF, t.onAccent);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        if (kind == "SplitButton") {
+            node.arrowBackground = _themeSet(node, "arrowBackground", node.arrowBackground, 0xFF1D4ED8, t.accentHover);
+            node.arrowHoverBackground = _themeSet(node, "arrowHoverBackground", node.arrowHoverBackground, 0xFF1E40AF, t.accentPressed);
+        }
+        if (kind == "ToggleButton") {
+            node.checkedBackground = _themeSet(node, "checkedBackground", node.checkedBackground, 0xFFDBEAFE, t.accentSoft);
+            node.checkedHoverBackground = _themeSet(node, "checkedHoverBackground", node.checkedHoverBackground, 0xFFBFDBFE, t.accentSoft);
+            node.checkedPressedBackground = _themeSet(node, "checkedPressedBackground", node.checkedPressedBackground, 0xFF93C5FD, t.accentSoft);
+            node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF1D4ED8, t.accent);
+        }
+        _themeRadius(node, t.radiusMedium);
+    } else if (kind == "Checkbox") {
+        node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFD1D5DB, t.border);
+        node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF9CA3AF, t.muted);
+        node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF2563EB, t.accent);
+        node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+        node.markColor = _themeSet(node, "markColor", node.markColor, 0xFFFFFFFF, t.onAccent);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Badge") {
+        node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        _themeRadius(node, t.radiusPill);
+    } else if (kind == "Chip") {
+        node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+        node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+        node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFBFDBFE, t.accentSoft);
+        node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+        node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.disabledBackground);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusPill);
+    } else if (kind == "Icon") {
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    } else if (kind == "Link") {
+        node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+        node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF1D4ED8, t.accentHover);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    } else if (kind == "Avatar") {
+        node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    } else if (kind == "Skeleton") {
+        node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Toolbar" || kind == "StatusBar") {
+        node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    } else if (kind == "Divider") {
+        node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
+    } else if (kind == "ProgressBar") {
+        node.track = _themeSet(node, "track", node.track, 0xFFE5E7EB, t.surfaceAlt);
+        node.fill = _themeSet(node, "fill", node.fill, 0xFF2563EB, t.accent);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
+    kind == "Combobox" || kind == "CodeEditor") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.focusBackground = _themeSet(node, "focusBackground", node.focusBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+        node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        if (kind == "NumberField") {
+            node.stepperBackground = _themeSet(node, "stepperBackground", node.stepperBackground, 0xFFF3F4F6, t.surfaceAlt);
+            node.stepperColor = _themeSet(node, "stepperColor", node.stepperColor, 0xFF111827, t.text);
+        }
+        node.selectionColor = _themeSet(node, "selectionColor", node.selectionColor, 0xFFDBEAFE, t.accentSoft);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        if (kind == "Combobox") {
+            node.listBackground = _themeSet(node, "listBackground", node.listBackground, 0xFFFFFFFF, t.surface);
+            node.listBorderColor = _themeSet(node, "listBorderColor", node.listBorderColor, 0xFFD1D5DB, t.border);
+            node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
+            node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
+            node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
+            node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
+            node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+        }
+        if (kind == "CodeEditor") {
+            node.gutterBackground = _themeSet(node, "gutterBackground", node.gutterBackground, 0xFFF9FAFB, t.surfaceAlt);
+            node.gutterColor = _themeSet(node, "gutterColor", node.gutterColor, 0xFF9CA3AF, t.muted);
+        }
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Calendar" || kind == "DatePicker") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF111827, t.text);
+        node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+        node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.muted);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+        node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFF2563EB, t.accent);
+        node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFFFFFFFF, t.onAccent);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "ColorPicker") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        node.markColor = _themeSet(node, "markColor", node.markColor, 0xFF111827, t.text);
+        node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF9CA3AF, t.muted);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "FilePicker") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+        node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+        node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Accordion") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.headerHover = _themeSet(node, "headerHover", node.headerHover, 0xFFF3F4F6, t.background);
+        node.headerActive = _themeSet(node, "headerActive", node.headerActive, 0xFFEFF6FF, t.accentSoft);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Timeline") {
+        node.lineColor = _themeSet(node, "lineColor", node.lineColor, 0xFFE5E7EB, t.border);
+        node.dotColor = _themeSet(node, "dotColor", node.dotColor, 0xFF9CA3AF, t.muted);
+        node.doneColor = _themeSet(node, "doneColor", node.doneColor, 0xFF16A34A, t.success);
+        node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF2563EB, t.accent);
+        node.errorColor = _themeSet(node, "errorColor", node.errorColor, 0xFFDC2626, t.danger);
+        node.pendingColor = _themeSet(node, "pendingColor", node.pendingColor, 0xFF9CA3AF, t.muted);
+        node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
+        node.descriptionColor = _themeSet(node, "descriptionColor", node.descriptionColor, 0xFF6B7280, t.muted);
+        node.timeColor = _themeSet(node, "timeColor", node.timeColor, 0xFF9CA3AF, t.muted);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    } else if (kind == "Drawer") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "CommandPalette") {
+        node.panelBackground = _themeSet(node, "panelBackground", node.panelBackground, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
+        node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
+        node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
+        node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
+        node.hintColor = _themeSet(node, "hintColor", node.hintColor, 0xFF6B7280, t.muted);
+        node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.disabledText);
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Alert" || kind == "Toast") {
+        _themeAlert(node, t);
+    } else if (kind == "Select") {
+        _themeSelect(node, t);
+    } else if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+    kind == "Menu" || kind == "ContextMenu") {
+        _themeList(node, t);
+        if (kind == "Table") {
+            node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFE5E7EB, t.surfaceAlt);
+            node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF374151, t.text);
+            node.resizeColor = _themeSet(node, "resizeColor", node.resizeColor, 0xFF9CA3AF, t.muted);
+            node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
+            node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
+        }
+        if (kind == "TreeView") {
+            node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
+            node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
+            node.dropBackground = _themeSet(node, "dropBackground", node.dropBackground, 0xFFE0E7FF, t.accentSoft);
+        }
+        if (kind == "Menu" || kind == "ContextMenu") {
+            node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFFE5E7EB, t.border);
+            node.scrollbarColor = _themeSet(node, "scrollbarColor", node.scrollbarColor, 0xFF9CA3AF, t.muted);
+        }
+        if (kind == "ContextMenu") {
+            node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+            if (node.shadowColor == 0x33000000) {
+                node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
+            }
+        }
+    } else if (kind == "MenuBar") {
+        node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+        node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFDBEAFE, t.accentSoft);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF1D4ED8, t.accent);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    } else if (kind == "Breadcrumb") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+        node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+        node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+        node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+        node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFF9CA3AF, t.muted);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Pagination") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFF2563EB, t.accent);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+        node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
+        node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+        node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFFFFFFFF, t.onAccent);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Stepper") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.buttonBackground = _themeSet(node, "buttonBackground", node.buttonBackground, 0xFFF3F4F6, t.surfaceAlt);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+        node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Tabs" || kind == "SegmentedControl") {
+        node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+        node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFFFFFFF, t.surface);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+        node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF111827, t.text);
+        node.underlineColor = _themeSet(node, "underlineColor", node.underlineColor, 0xFF2563EB, t.accent);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.surfaceAlt);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Expander") {
+        node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
+        node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+        node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.markerColor = _themeSet(node, "markerColor", node.markerColor, 0xFF6B7280, t.muted);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.disabledBackground);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Radio") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFF9CA3AF, t.muted);
+        node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF2563EB, t.accent);
+        node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        if (node.radius == 0) {
+            node.radius = int(node.box / 2);
+        }
+    } else if (kind == "Switch") {
+        node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFD1D5DB, t.border);
+        node.onColor = _themeSet(node, "onColor", node.onColor, 0xFF2563EB, t.accent);
+        node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
+        node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+        node.disabledTrack = _themeSet(node, "disabledTrack", node.disabledTrack, 0xFFE5E7EB, t.disabledBackground);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    } else if (kind == "Slider") {
+        node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
+        node.fillColor = _themeSet(node, "fillColor", node.fillColor, 0xFF2563EB, t.accent);
+        node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
+        node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFFF3F4F6, t.background);
+        node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFFD1D5DB, t.border);
+        node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+        node.tickColor = _themeSet(node, "tickColor", node.tickColor, 0xFF111827, t.muted);
+    } else if (kind == "Rating") {
+        node.emptyColor = _themeSet(node, "emptyColor", node.emptyColor, 0xFFD1D5DB, t.border);
+        node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFFE5E7EB, t.disabledBackground);
+        node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    } else if (kind == "Scroll") {
+        node.barColor = _themeSet(node, "barColor", node.barColor, 0xFFE5E7EB, t.border);
+        node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFF9CA3AF, t.muted);
+        node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFF6B7280, t.text);
+        node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFF4B5563, t.text);
+    } else if (kind == "Card") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        node.titleBackground = _themeSet(node, "titleBackground", node.titleBackground, 0xFFFFFFFF, t.surface);
+        node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
+        _themeRadius(node, t.radiusLarge);
+    } else if (kind == "Modal" || kind == "Dialog") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+        node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+        node.closeHoverColor = _themeSet(node, "closeHoverColor", node.closeHoverColor, 0xFF111827, t.text);
+        _themeRadius(node, t.radiusLarge);
+    } else if (kind == "Popover") {
+        node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+        node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+        if (node.shadowColor == 0x33000000) {
+            node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
+        }
+        _themeRadius(node, t.radiusLarge);
+    } else if (kind == "Sparkline") {
+        node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+        node.lastColor = _themeSet(node, "lastColor", node.lastColor, 0xFF1D4ED8, t.accent);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Spinner") {
+        node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+        node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "Tooltip") {
+        if (node.background == 0xF0111827) {
+            node.background = t.dark ? t.surfaceAlt : t.text;
+        }
+        if (node.color == 0xFFFFFFFF) {
+            node.color = t.dark ? t.text : t.surface;
+        }
+        if (node.borderColor == 0xFF374151) {
+            node.borderColor = t.dark ? t.border : t.text;
+        }
+        _themeRadius(node, t.radiusSmall);
+    } else if (kind == "FormField") {
+        if (len(node.children) > 0 && node.children[0].color == 0xFF374151) {
+            node.children[0].color = t.muted;
+        }
     }
-    _themeRadius(node, t.radiusLarge);
-  } else if (kind == "Sparkline") {
-    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
-    node.lastColor = _themeSet(node, "lastColor", node.lastColor, 0xFF1D4ED8, t.accent);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Spinner") {
-    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
-    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Tooltip") {
-    if (node.background == 0xF0111827) {
-      node.background = t.dark ? t.surfaceAlt : t.text;
-    }
-    if (node.color == 0xFFFFFFFF) {
-      node.color = t.dark ? t.text : t.surface;
-    }
-    if (node.borderColor == 0xFF374151) {
-      node.borderColor = t.dark ? t.border : t.text;
-    }
-    _themeRadius(node, t.radiusSmall);
-  } else if (kind == "FormField") {
-    if (len(node.children) > 0 && node.children[0].color == 0xFF374151) {
-      node.children[0].color = t.muted;
-    }
-  }
 }
 
 fn _applyRootFont(root: any): void {
-  if (type(root) == "Window") {
-    internal.setDefaultFont(root.fontFamily, root.fontFile);
-  } else {
-    internal.setDefaultFont("", "");
-  }
+    if (type(root) == "Window") {
+        internal.setDefaultFont(root.fontFamily, root.fontFile);
+    } else {
+        internal.setDefaultFont("", "");
+    }
 }
 
 // Measures and places the tree with the default fixed advance.
 /** Lays `root` out for a `width` x `height` surface. */
 fn layout(root: any, width: int, height: int): void {
-  layoutWith(root, width, height, internal.fixedAdvance);
+    layoutWith(root, width, height, internal.fixedAdvance);
 }
 
 // Measures and places the tree with a renderer-supplied `measure(text, size)`
@@ -846,16 +846,16 @@ fn layout(root: any, width: int, height: int): void {
 // here.
 /** Lays `root` out, measuring text with `measure`. */
 fn layoutWith(root: any, width: int, height: int, measure: function): void {
-  _applyRootFont(root);
-  if (type(root) == "Window") {
-    if (root.responsive && width > 0 && height > 0) {
-      root.width = width;
-      root.height = height;
+    _applyRootFont(root);
+    if (type(root) == "Window") {
+        if (root.responsive && width > 0 && height > 0) {
+            root.width = width;
+            root.height = height;
+        }
+        root.place(0, 0, root.width, root.height, measure);
+        return;
     }
-    root.place(0, 0, root.width, root.height, measure);
-    return;
-  }
-  root.place(0, 0, width, height, measure);
+    root.place(0, 0, width, height, measure);
 }
 
 // The draw commands for a laid-out tree, in paint order.
@@ -866,10 +866,10 @@ fn layoutWith(root: any, width: int, height: int, measure: function): void {
 /** Returns the display list for the laid-out tree. */
 @MustUse
 fn commands(root: any): array {
-  _applyRootFont(root);
-  let out = internal.beginFreshCommands();
-  internal.collectLayer(root, out);
-  return out;
+    _applyRootFont(root);
+    let out = internal.beginFreshCommands();
+    internal.collectLayer(root, out);
+    return out;
 }
 
 // The same display list, built into the buffer from two frames ago.
@@ -882,10 +882,10 @@ fn commands(root: any): array {
 /** Returns the display list, reusing the buffer from two frames ago. */
 @MustUse
 fn commandsReused(root: any): array {
-  _applyRootFont(root);
-  let out = internal.beginReusedCommands();
-  internal.collectLayer(root, out);
-  return internal.endReusedCommands(out);
+    _applyRootFont(root);
+    let out = internal.beginReusedCommands();
+    internal.collectLayer(root, out);
+    return internal.endReusedCommands(out);
 }
 
 // The visible rectangle of every `webview` command in a display list, in paint
@@ -910,7 +910,7 @@ fn commandsReused(root: any): array {
 /** Returns the visible rectangle and the content box of every web view. */
 @MustUse
 fn webviews(commands: array, width: int, height: int): array {
-  return internal.webviewRects(commands, width, height);
+    return internal.webviewRects(commands, width, height);
 }
 
 // The widget tree as plain data: each node's kind, its laid-out frame and its
@@ -920,32 +920,32 @@ fn webviews(commands: array, width: int, height: int): array {
 /** Returns the laid-out tree as nested maps of kind, frame and children. */
 @MustUse
 fn describe(root: any): map {
-  let node = {
-    "kind": type(root),
-    "x": root.x,
-    "y": root.y,
-    "w": root.w,
-    "h": root.h,
-  };
-  let kids = _describeChildren(root);
-  if (len(kids) > 0) {
-    node["children"] = kids;
-  }
-  return node;
+    let node = {
+        "kind": type(root),
+        "x": root.x,
+        "y": root.y,
+        "w": root.w,
+        "h": root.h,
+    };
+    let kids = _describeChildren(root);
+    if (len(kids) > 0) {
+        node["children"] = kids;
+    }
+    return node;
 }
 
 fn _describeChildren(root: any): array {
-  let out = [];
-  if (root.children != nil) {
-    for child in root.children {
-      if (child != nil) {
-        out.push(describe(child));
-      }
+    let out = [];
+    if (root.children != nil) {
+        for child in root.children {
+            if (child != nil) {
+                out.push(describe(child));
+            }
+        }
+    } else if (root.child != nil) {
+        out.push(describe(root.child));
     }
-  } else if (root.child != nil) {
-    out.push(describe(root.child));
-  }
-  return out;
+    return out;
 }
 
 // The smallest rectangle that differs between two display lists, or `[]` when
@@ -956,76 +956,76 @@ fn _describeChildren(root: any): array {
 /** Returns the display-list commands that changed between two frames. */
 @MustUse
 fn damage(previous: any, current: array, width: int, height: int): array {
-  if (previous == nil) {
-    return [0, 0, width, height];
-  }
-  let state = [width, height, 0, 0, false];
-  var count = len(previous);
-  if (len(current) > count) {
-    count = len(current);
-  }
-  for i in 0..count {
-    var before = nil;
-    if (i < len(previous)) {
-      before = previous[i];
+    if (previous == nil) {
+        return [0, 0, width, height];
     }
-    var after = nil;
-    if (i < len(current)) {
-      after = current[i];
+    let state = [width, height, 0, 0, false];
+    var count = len(previous);
+    if (len(current) > count) {
+        count = len(current);
     }
-    // The comparison is inlined rather than a helper: the AOT backend
-    // miscompiles a bool helper call followed by a nested call that reads a
-    // local array.
-    var changed = false;
-    if (before == nil || after == nil) {
-      changed = true;
-    } else if (before.kind != after.kind || before.x != after.x ||
-    before.y != after.y || before.w != after.w ||
-    before.h != after.h || before.color != after.color ||
-    before.text != after.text || before.size != after.size ||
-    before.radius != after.radius ||
-    before.family != after.family ||
-    before.fontFile != after.fontFile ||
-    before.style != after.style) {
-      changed = true;
+    for i in 0..count {
+        var before = nil;
+        if (i < len(previous)) {
+            before = previous[i];
+        }
+        var after = nil;
+        if (i < len(current)) {
+            after = current[i];
+        }
+        // The comparison is inlined rather than a helper: the AOT backend
+        // miscompiles a bool helper call followed by a nested call that reads a
+        // local array.
+        var changed = false;
+        if (before == nil || after == nil) {
+            changed = true;
+        } else if (before.kind != after.kind || before.x != after.x ||
+        before.y != after.y || before.w != after.w ||
+        before.h != after.h || before.color != after.color ||
+        before.text != after.text || before.size != after.size ||
+        before.radius != after.radius ||
+        before.family != after.family ||
+        before.fontFile != after.fontFile ||
+        before.style != after.style) {
+            changed = true;
+        }
+        if (!changed) {
+            continue;
+        }
+        // A clip is not a reason to repaint the frame: only the pixels inside the
+        // old clip or the new one can differ, so the two rectangles are enough.
+        // The commands after a moved clip compare unequal too, and their bounds
+        // are unioned with it, so a content change inside the clip is covered.
+        if (before != nil) {
+            internal.unionDamage(state, internal.commandBounds(before));
+        }
+        if (after != nil) {
+            internal.unionDamage(state, internal.commandBounds(after));
+        }
     }
-    if (!changed) {
-      continue;
+    if (!state[4]) {
+        return [];
     }
-    // A clip is not a reason to repaint the frame: only the pixels inside the
-    // old clip or the new one can differ, so the two rectangles are enough.
-    // The commands after a moved clip compare unequal too, and their bounds
-    // are unioned with it, so a content change inside the clip is covered.
-    if (before != nil) {
-      internal.unionDamage(state, internal.commandBounds(before));
+    var minX = state[0] - 1;
+    var minY = state[1] - 1;
+    var maxX = state[2] + 1;
+    var maxY = state[3] + 1;
+    if (minX < 0) {
+        minX = 0;
     }
-    if (after != nil) {
-      internal.unionDamage(state, internal.commandBounds(after));
+    if (minY < 0) {
+        minY = 0;
     }
-  }
-  if (!state[4]) {
-    return [];
-  }
-  var minX = state[0] - 1;
-  var minY = state[1] - 1;
-  var maxX = state[2] + 1;
-  var maxY = state[3] + 1;
-  if (minX < 0) {
-    minX = 0;
-  }
-  if (minY < 0) {
-    minY = 0;
-  }
-  if (maxX > width) {
-    maxX = width;
-  }
-  if (maxY > height) {
-    maxY = height;
-  }
-  if (maxX <= minX || maxY <= minY) {
-    return [];
-  }
-  return [minX, minY, maxX - minX, maxY - minY];
+    if (maxX > width) {
+        maxX = width;
+    }
+    if (maxY > height) {
+        maxY = height;
+    }
+    if (maxX <= minX || maxY <= minY) {
+        return [];
+    }
+    return [minX, minY, maxX - minX, maxY - minY];
 }
 
 // The deepest interactive widget (`Button`, `Checkbox`, `Chip`, `Select`,
@@ -1034,7 +1034,7 @@ fn damage(previous: any, current: array, width: int, height: int): array {
 /** Returns the deepest interactive widget at `x, y`, or `nil`. */
 @MustUse
 fn hitTest(root: any, x: int, y: int): any {
-  return root.hitTest(x, y);
+    return root.hitTest(x, y);
 }
 
 // The pointer feedback the widget under `(x, y)` asks for: `"pointer"` over a
@@ -1047,18 +1047,18 @@ fn hitTest(root: any, x: int, y: int): any {
 /** Returns the pointer cursor kind at `x, y`. */
 @MustUse
 fn cursorAt(root: any, x: int, y: int): string {
-  let hit = root.hitTest(x, y);
-  if (hit != nil) {
-    let kind = internal.cursorKindAt(hit, x, y);
-    if (kind != "") {
-      return kind;
+    let hit = root.hitTest(x, y);
+    if (hit != nil) {
+        let kind = internal.cursorKindAt(hit, x, y);
+        if (kind != "") {
+            return kind;
+        }
+        return "default";
+    }
+    if (internal.disabledCursorTarget(root, x, y) != nil) {
+        return "not-allowed";
     }
     return "default";
-  }
-  if (internal.disabledCursorTarget(root, x, y) != nil) {
-    return "not-allowed";
-  }
-  return "default";
 }
 
 // Widget queries. `findById` reads the identifier set with
@@ -1068,21 +1068,21 @@ fn cursorAt(root: any, x: int, y: int): string {
 /** Returns the widget named `id`, or `nil`. */
 @MustUse
 fn findById(root: any, id: string): any {
-  return internal.findById(root, id);
+    return internal.findById(root, id);
 }
 
 /** Returns every widget for which `predicate(widget)` is true. */
 @MustUse
 fn find(root: any, predicate: function): array {
-  let out = [];
-  internal.collectWhere(root, predicate, out);
-  return out;
+    let out = [];
+    internal.collectWhere(root, predicate, out);
+    return out;
 }
 
 /** Returns every widget whose `type()` is `kind`. */
 @MustUse
 fn findAll(root: any, kind: string): array {
-  return find(root, (node: any) => type(node) == kind);
+    return find(root, (node: any) => type(node) == kind);
 }
 
 // Scrolls every ancestor `Scroll` until `target` is visible, inner first, and
@@ -1090,7 +1090,7 @@ fn findAll(root: any, kind: string): array {
 /** Scrolls `target` into view; true when an offset changed. */
 @MustUse
 fn scrollIntoView(root: any, target: any): bool {
-  return internal.scrollIntoView(root, target);
+    return internal.scrollIntoView(root, target);
 }
 
 // Form validation. Every `FormField` in the tree runs its own validator, the
@@ -1100,21 +1100,21 @@ fn scrollIntoView(root: any, target: any): bool {
 /** Validates every `FormField`; true when all pass. */
 @MustUse
 fn validate(root: any): bool {
-  let fields = findAll(root, "FormField");
-  var ok = true;
-  var first = nil;
-  for field in fields {
-    if (!field.validate()) {
-      ok = false;
-      if (first == nil) {
-        first = field.content;
-      }
+    let fields = findAll(root, "FormField");
+    var ok = true;
+    var first = nil;
+    for field in fields {
+        if (!field.validate()) {
+            ok = false;
+            if (first == nil) {
+                first = field.content;
+            }
+        }
     }
-  }
-  if (first != nil) {
-    _ = internal.focusWidget(root, first);
-  }
-  return ok;
+    if (first != nil) {
+        _ = internal.focusWidget(root, first);
+    }
+    return ok;
 }
 
 // Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
@@ -1126,51 +1126,51 @@ fn validate(root: any): bool {
 /** Moves the focus to the next focusable widget and returns it. */
 @MustUse
 fn focusNext(root: any): any {
-  let list = [];
-  internal.collectFocusable(root, list);
-  if (len(list) == 0) {
-    return nil;
-  }
-  let index = internal.focusedIndex(list);
-  var next = 0;
-  if (index >= 0) {
-    next = (index + 1) % len(list);
-  }
-  return internal.focusAt(list, next);
+    let list = [];
+    internal.collectFocusable(root, list);
+    if (len(list) == 0) {
+        return nil;
+    }
+    let index = internal.focusedIndex(list);
+    var next = 0;
+    if (index >= 0) {
+        next = (index + 1) % len(list);
+    }
+    return internal.focusAt(list, next);
 }
 
 /** Moves the focus to the previous focusable widget and returns it. */
 @MustUse
 fn focusPrevious(root: any): any {
-  let list = [];
-  internal.collectFocusable(root, list);
-  if (len(list) == 0) {
-    return nil;
-  }
-  let index = internal.focusedIndex(list);
-  var next = len(list) - 1;
-  if (index >= 0) {
-    next = (index - 1 + len(list)) % len(list);
-  }
-  return internal.focusAt(list, next);
+    let list = [];
+    internal.collectFocusable(root, list);
+    if (len(list) == 0) {
+        return nil;
+    }
+    let index = internal.focusedIndex(list);
+    var next = len(list) - 1;
+    if (index >= 0) {
+        next = (index - 1 + len(list)) % len(list);
+    }
+    return internal.focusAt(list, next);
 }
 
 /** Clears the focus; true when something had it. */
 @MustUse
 fn clearFocus(root: any): bool {
-  return internal.clearFocus(root);
+    return internal.clearFocus(root);
 }
 
 /** Activates the focused widget (a button press); true when handled. */
 @MustUse
 fn activateFocused(root: any): bool {
-  let list = [];
-  internal.collectFocusable(root, list);
-  let index = internal.focusedIndex(list);
-  if (index < 0) {
-    return false;
-  }
-  return list[index].activate();
+    let list = [];
+    internal.collectFocusable(root, list);
+    let index = internal.focusedIndex(list);
+    if (index < 0) {
+        return false;
+    }
+    return list[index].activate();
 }
 
 // Return on a TextField submits it; an Input without `onSubmit` inserts a
@@ -1180,55 +1180,55 @@ fn activateFocused(root: any): bool {
 /** Submits the focused field; true when handled. */
 @MustUse
 fn submitFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  if (internal.isTextInput(node)) {
-    return node.submit();
-  }
-  if (type(node) == "Select") {
-    return node.submit();
-  }
-  if (type(node) == "Table") {
-    if (node.editing) {
-      return node.submitEdit();
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    if (internal.isTextInput(node)) {
+        return node.submit();
+    }
+    if (type(node) == "Select") {
+        return node.submit();
+    }
+    if (type(node) == "Table") {
+        if (node.editing) {
+            return node.submitEdit();
+        }
+        return node.activate();
+    }
+    if (type(node) == "TreeView") {
+        if (node.editing) {
+            return node.submitEdit();
+        }
+        return node.activate();
     }
     return node.activate();
-  }
-  if (type(node) == "TreeView") {
-    if (node.editing) {
-      return node.submitEdit();
-    }
-    return node.activate();
-  }
-  return node.activate();
 }
 
 /** Inserts `text` at the focused field's caret; true when handled. */
 @MustUse
 fn insertText(root: any, text: string): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    if (internal.isTextInput(node)) {
+        return node.insert(text);
+    }
+    if (type(node) == "Menu" || type(node) == "ContextMenu" ||
+    type(node) == "MenuBar") {
+        return node.typeahead(text);
+    }
+    if (type(node) == "Select" && node.searchable && node.expanded) {
+        return node.search(text);
+    }
+    if (type(node) == "Table") {
+        return node.insertEdit(text);
+    }
+    if (type(node) == "TreeView") {
+        return node.insertEdit(text);
+    }
     return false;
-  }
-  if (internal.isTextInput(node)) {
-    return node.insert(text);
-  }
-  if (type(node) == "Menu" || type(node) == "ContextMenu" ||
-  type(node) == "MenuBar") {
-    return node.typeahead(text);
-  }
-  if (type(node) == "Select" && node.searchable && node.expanded) {
-    return node.search(text);
-  }
-  if (type(node) == "Table") {
-    return node.insertEdit(text);
-  }
-  if (type(node) == "TreeView") {
-    return node.insertEdit(text);
-  }
-  return false;
 }
 
 // SDL's text-editing event carries the composing string and the range the IME
@@ -1236,102 +1236,102 @@ fn insertText(root: any, text: string): bool {
 /** Replaces `length` characters at `start` with `text` (IME composition). */
 @MustUse
 fn composeFocused(root: any, text: string, start: int, length: int): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.setComposition(text, start, length);
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.setComposition(text, start, length);
 }
 
 /** Cancels the focused field's IME composition. */
 @MustUse
 fn cancelCompositionFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.clearComposition();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.clearComposition();
 }
 
 // Whether the focused text field is showing an IME composition.
 /** True while the focused field composes IME text. */
 fn composing(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.composing();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.composing();
 }
 
 // Window-coordinate rectangle of the focused text field and the caret offset
 // from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
 /** Returns the focused field's caret rectangle. */
 fn textInputArea(root: any): array {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return [];
-  }
-  if (type(node) == "Table" || type(node) == "TreeView") {
-    return node.editArea();
-  }
-  if (!internal.isTextInput(node)) {
-    return [];
-  }
-  return [node.x, node.y, node.w, node.h, node.caretX - node.x];
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return [];
+    }
+    if (type(node) == "Table" || type(node) == "TreeView") {
+        return node.editArea();
+    }
+    if (!internal.isTextInput(node)) {
+        return [];
+    }
+    return [node.x, node.y, node.w, node.h, node.caretX - node.x];
 }
 
 /** Deletes the character before the caret; true when handled. */
 @MustUse
 fn backspaceFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    if (internal.isTextInput(node)) {
+        return node.backspace();
+    }
+    if (type(node) == "Select" && node.searchable && node.expanded) {
+        return node.searchBackspace();
+    }
+    if (type(node) == "Table") {
+        return node.backspaceEdit();
+    }
+    if (type(node) == "TreeView") {
+        return node.backspaceEdit();
+    }
     return false;
-  }
-  if (internal.isTextInput(node)) {
-    return node.backspace();
-  }
-  if (type(node) == "Select" && node.searchable && node.expanded) {
-    return node.searchBackspace();
-  }
-  if (type(node) == "Table") {
-    return node.backspaceEdit();
-  }
-  if (type(node) == "TreeView") {
-    return node.backspaceEdit();
-  }
-  return false;
 }
 
 /** Deletes the character after the caret; true when handled. */
 @MustUse
 fn deleteFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  if (type(node) == "Table" || type(node) == "TreeView") {
-    return node.deleteEdit();
-  }
-  if (!internal.isTextInput(node)) {
-    return false;
-  }
-  return node.deleteForward();
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    if (type(node) == "Table" || type(node) == "TreeView") {
+        return node.deleteEdit();
+    }
+    if (!internal.isTextInput(node)) {
+        return false;
+    }
+    return node.deleteForward();
 }
 
 /** Moves the caret by `delta` characters. */
 @MustUse
 fn moveCaretFocused(root: any, delta: int): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  if (type(node) == "Table" || type(node) == "TreeView") {
-    return node.moveEditCaret(delta);
-  }
-  if (!internal.isTextInput(node)) {
-    return false;
-  }
-  return node.moveCaret(delta);
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    if (type(node) == "Table" || type(node) == "TreeView") {
+        return node.moveEditCaret(delta);
+    }
+    if (!internal.isTextInput(node)) {
+        return false;
+    }
+    return node.moveCaret(delta);
 }
 
 // Home moves a text field's caret to the start or selects the first row of a
@@ -1339,239 +1339,239 @@ fn moveCaretFocused(root: any, delta: int): bool {
 /** Moves the caret to the start of the line. */
 @MustUse
 fn homeFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    let kind = type(node);
+    if (internal.isTextInput(node)) {
+        return node.home();
+    }
+    if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+    kind == "Breadcrumb" || kind == "Menu" ||
+    kind == "ContextMenu" || kind == "Tabs" ||
+    kind == "SegmentedControl" ||
+    kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
+    kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
+    kind == "ColorPicker" || kind == "FilePicker" ||
+    kind == "Accordion") {
+        return node.selectFirst();
+    }
     return false;
-  }
-  let kind = type(node);
-  if (internal.isTextInput(node)) {
-    return node.home();
-  }
-  if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-  kind == "Breadcrumb" || kind == "Menu" ||
-  kind == "ContextMenu" || kind == "Tabs" ||
-  kind == "SegmentedControl" ||
-  kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
-  kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
-  kind == "ColorPicker" || kind == "FilePicker" ||
-  kind == "Accordion") {
-    return node.selectFirst();
-  }
-  return false;
 }
 
 /** Moves the caret to the end of the line. */
 @MustUse
 fn endFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    let kind = type(node);
+    if (internal.isTextInput(node)) {
+        return node.end();
+    }
+    if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+    kind == "Breadcrumb" || kind == "Menu" ||
+    kind == "ContextMenu" || kind == "Tabs" ||
+    kind == "SegmentedControl" ||
+    kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
+    kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
+    kind == "ColorPicker" || kind == "FilePicker" ||
+    kind == "Accordion") {
+        return node.selectLast();
+    }
     return false;
-  }
-  let kind = type(node);
-  if (internal.isTextInput(node)) {
-    return node.end();
-  }
-  if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-  kind == "Breadcrumb" || kind == "Menu" ||
-  kind == "ContextMenu" || kind == "Tabs" ||
-  kind == "SegmentedControl" ||
-  kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
-  kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
-  kind == "ColorPicker" || kind == "FilePicker" ||
-  kind == "Accordion") {
-    return node.selectLast();
-  }
-  return false;
 }
 
 /** Moves the caret to the start of the document. */
 @MustUse
 fn documentHomeFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.documentStart();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.documentStart();
 }
 
 /** Moves the caret to the end of the document. */
 @MustUse
 fn documentEndFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.documentEnd();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.documentEnd();
 }
 
 /** Extends the selection to the start of the document. */
 @MustUse
 fn selectDocumentHomeFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.selectDocumentStart();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.selectDocumentStart();
 }
 
 /** Extends the selection to the end of the document. */
 @MustUse
 fn selectDocumentEndFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.selectDocumentEnd();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.selectDocumentEnd();
 }
 
 /** Selects the whole field. */
 @MustUse
 fn selectAllFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.selectAll();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.selectAll();
 }
 
 /** Extends the selection by `delta` characters. */
 @MustUse
 fn extendCaretFocused(root: any, delta: int): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.extendCaret(delta);
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.extendCaret(delta);
 }
 
 /** Moves the caret one word left. */
 @MustUse
 fn wordLeftFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.wordLeft();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.wordLeft();
 }
 
 /** Moves the caret one word right. */
 @MustUse
 fn wordRightFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.wordRight();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.wordRight();
 }
 
 /** Extends the selection one word left. */
 @MustUse
 fn selectWordLeftFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.selectWordLeft();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.selectWordLeft();
 }
 
 /** Extends the selection one word right. */
 @MustUse
 fn selectWordRightFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.selectWordRight();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.selectWordRight();
 }
 
 /** Deletes the word before the caret. */
 @MustUse
 fn deleteWordBackwardFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.deleteWordBackward();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.deleteWordBackward();
 }
 
 /** Deletes the word after the caret. */
 @MustUse
 fn deleteWordForwardFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.deleteWordForward();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.deleteWordForward();
 }
 
 /** Extends the selection to the start of the line. */
 @MustUse
 fn selectHomeFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.selectHome();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.selectHome();
 }
 
 /** Extends the selection to the end of the line. */
 @MustUse
 fn selectEndFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.selectEnd();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.selectEnd();
 }
 
 /** Returns the selected text, empty when nothing is selected. */
 @MustUse
 fn copyFocused(root: any): string {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return "";
-  }
-  return node.copy();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return "";
+    }
+    return node.copy();
 }
 
 /** Removes and returns the selected text. */
 @MustUse
 fn cutFocused(root: any): string {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return "";
-  }
-  return node.cut();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return "";
+    }
+    return node.cut();
 }
 
 /** Inserts `text` at the caret, replacing the selection. */
 @MustUse
 fn pasteFocused(root: any, text: string): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.paste(text);
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.paste(text);
 }
 
 /** Undoes the focused field's last edit. */
 @MustUse
 fn undoFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.undo();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.undo();
 }
 
 /** Redoes the focused field's last edit. */
 @MustUse
 fn redoFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil || !internal.isTextInput(node)) {
-    return false;
-  }
-  return node.redo();
+    let node = internal.focusedNode(root);
+    if (node == nil || !internal.isTextInput(node)) {
+        return false;
+    }
+    return node.redo();
 }
 
 // PageUp/PageDown move the focused list, menu or multi-line Input by one
@@ -1581,79 +1581,79 @@ fn redoFocused(root: any): bool {
 /** Moves the caret by `delta` pages. */
 @MustUse
 fn pageFocused(root: any, delta: int): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  let kind = type(node);
-  if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-  kind == "Menu" || kind == "ContextMenu") {
-    if (node.page(delta)) {
-      return true;
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
     }
-  }
-  if (kind == "Input" || kind == "CodeEditor") {
-    if (node.page(delta)) {
-      return true;
+    let kind = type(node);
+    if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+    kind == "Menu" || kind == "ContextMenu") {
+        if (node.page(delta)) {
+            return true;
+        }
     }
-  }
-  let scroll = internal.scrollAncestor(root, node);
-  if (scroll == nil) {
-    return false;
-  }
-  return scroll.page(delta);
+    if (kind == "Input" || kind == "CodeEditor") {
+        if (node.page(delta)) {
+            return true;
+        }
+    }
+    let scroll = internal.scrollAncestor(root, node);
+    if (scroll == nil) {
+        return false;
+    }
+    return scroll.page(delta);
 }
 
 /** Extends the selection by `delta` pages. */
 @MustUse
 fn selectPageFocused(root: any, delta: int): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  let kind = type(node);
-  if (kind != "Input" && kind != "CodeEditor") {
-    return false;
-  }
-  return node.pageSelect(delta);
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    let kind = type(node);
+    if (kind != "Input" && kind != "CodeEditor") {
+        return false;
+    }
+    return node.pageSelect(delta);
 }
 
 /** Extends the selection by `delta` characters. */
 @MustUse
 fn selectAdjustFocused(root: any, delta: int): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  let kind = type(node);
-  if (kind != "Input" && kind != "CodeEditor") {
-    return false;
-  }
-  return node.adjustSelect(delta);
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    let kind = type(node);
+    if (kind != "Input" && kind != "CodeEditor") {
+        return false;
+    }
+    return node.adjustSelect(delta);
 }
 
 /** Adjusts the focused value widget by `delta`. */
 @MustUse
 fn adjustFocused(root: any, delta: int): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  let kind = type(node);
-  if (kind != "Slider" && kind != "DoubleSlider" && kind != "List" &&
-  kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
-  kind != "Menu" && kind != "Input" && kind != "TimePicker" && kind != "ContextMenu" &&
-  kind != "MenuBar" &&
-  kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
-  kind != "SegmentedControl" &&
-  kind != "Rating" && kind != "Pagination" && kind != "Stepper" &&
-  kind != "Select" && kind != "Combobox" && kind != "Calendar" &&
-  kind != "DatePicker" && kind != "ColorPicker" &&
-  kind != "FilePicker" && kind != "CodeEditor" &&
-  kind != "Accordion" && kind != "CommandPalette") {
-    return false;
-  }
-  return node.adjust(delta);
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    let kind = type(node);
+    if (kind != "Slider" && kind != "DoubleSlider" && kind != "List" &&
+    kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
+    kind != "Menu" && kind != "Input" && kind != "TimePicker" && kind != "ContextMenu" &&
+    kind != "MenuBar" &&
+    kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+    kind != "SegmentedControl" &&
+    kind != "Rating" && kind != "Pagination" && kind != "Stepper" &&
+    kind != "Select" && kind != "Combobox" && kind != "Calendar" &&
+    kind != "DatePicker" && kind != "ColorPicker" &&
+    kind != "FilePicker" && kind != "CodeEditor" &&
+    kind != "Accordion" && kind != "CommandPalette") {
+        return false;
+    }
+    return node.adjust(delta);
 }
 
 // Right/Left on a focused Menu move into or out of a submenu. Other widgets
@@ -1661,35 +1661,35 @@ fn adjustFocused(root: any, delta: int): bool {
 /** Expands the focused tree node. */
 @MustUse
 fn expandFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  let kind = type(node);
-  if (kind == "Expander" || kind == "TreeView") {
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    let kind = type(node);
+    if (kind == "Expander" || kind == "TreeView") {
+        return node.expand();
+    }
+    if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
+        return false;
+    }
     return node.expand();
-  }
-  if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
-    return false;
-  }
-  return node.expand();
 }
 
 /** Collapses the focused tree node. */
 @MustUse
 fn collapseFocused(root: any): bool {
-  let node = internal.focusedNode(root);
-  if (node == nil) {
-    return false;
-  }
-  let kind = type(node);
-  if (kind == "Expander" || kind == "TreeView") {
+    let node = internal.focusedNode(root);
+    if (node == nil) {
+        return false;
+    }
+    let kind = type(node);
+    if (kind == "Expander" || kind == "TreeView") {
+        return node.collapse();
+    }
+    if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
+        return false;
+    }
     return node.collapse();
-  }
-  if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
-    return false;
-  }
-  return node.collapse();
 }
 
 // The deepest `Scroll` under `(x, y)`, or nil. A window uses it to read the
@@ -1697,7 +1697,7 @@ fn collapseFocused(root: any): bool {
 /** Returns the scrollable ancestor of the widget at `x, y`. */
 @MustUse
 fn scrollAt(root: any, x: int, y: int): any {
-  return internal.scrollHit(root, x, y);
+    return internal.scrollHit(root, x, y);
 }
 
 // Scrolls the deepest `Scroll` under `(x, y)` by `delta` pixels (positive
@@ -1706,18 +1706,18 @@ fn scrollAt(root: any, x: int, y: int): any {
 /** Scrolls vertically at `x, y` by `delta`; true when handled. */
 @MustUse
 fn wheel(root: any, x: int, y: int, delta: int): bool {
-  _ = internal.dispatchWheel(root, x, y, delta);
-  let target = root.hitTest(x, y);
-  if (target != nil && type(target) == "Input") {
-    if (target.scrollBy(delta)) {
-      return true;
+    _ = internal.dispatchWheel(root, x, y, delta);
+    let target = root.hitTest(x, y);
+    if (target != nil && type(target) == "Input") {
+        if (target.scrollBy(delta)) {
+            return true;
+        }
     }
-  }
-  let scroll = internal.scrollHit(root, x, y);
-  if (scroll == nil) {
-    return false;
-  }
-  return scroll.scrollBy(delta);
+    let scroll = internal.scrollHit(root, x, y);
+    if (scroll == nil) {
+        return false;
+    }
+    return scroll.scrollBy(delta);
 }
 
 // Scrolls the deepest `Scroll` under `(x, y)` horizontally by `delta` pixels
@@ -1725,11 +1725,11 @@ fn wheel(root: any, x: int, y: int, delta: int): bool {
 /** Scrolls horizontally at `x, y` by `delta`; true when handled. */
 @MustUse
 fn wheelX(root: any, x: int, y: int, delta: int): bool {
-  let scroll = internal.scrollHit(root, x, y);
-  if (scroll == nil) {
-    return false;
-  }
-  return scroll.scrollByX(delta);
+    let scroll = internal.scrollHit(root, x, y);
+    if (scroll == nil) {
+        return false;
+    }
+    return scroll.scrollByX(delta);
 }
 
 // Routes a named event through the tree at `(x, y)`: capture from the root to
@@ -1741,7 +1741,7 @@ fn wheelX(root: any, x: int, y: int, delta: int): bool {
 /** Dispatches `kind` at `x, y`; true when a handler ran. */
 @MustUse
 fn dispatch(root: any, kind: string, x: int, y: int): bool {
-  return internal.dispatchNamed(root, kind, x, y, true);
+    return internal.dispatchNamed(root, kind, x, y, true);
 }
 
 // Routes a `keydown` to the focused widget (or to the root when nothing is
@@ -1753,7 +1753,7 @@ fn dispatch(root: any, kind: string, x: int, y: int): bool {
 /** Routes a key event; true when a handler suppressed the default action. */
 @MustUse
 fn keyDown(root: any, key: string, ctrl: bool, shift: bool, alt: bool): bool {
-  return internal.dispatchKey(root, key, ctrl, shift, alt);
+    return internal.dispatchKey(root, key, ctrl, shift, alt);
 }
 
 // Updates the hovered interactive widget under `(x, y)`. Returns whether a
@@ -1761,9 +1761,9 @@ fn keyDown(root: any, key: string, ctrl: bool, shift: bool, alt: bool): bool {
 /** Moves the pointer to `x, y`. */
 @MustUse
 fn pointerMove(root: any, x: int, y: int): bool {
-  let changed = root.setHover(x, y);
-  _ = internal.dispatchNamed(root, "pointermove", x, y, true);
-  return changed;
+    let changed = root.setHover(x, y);
+    _ = internal.dispatchNamed(root, "pointermove", x, y, true);
+    return changed;
 }
 
 // Continues a scrollbar or slider drag under `(x, y)`. Returns whether the
@@ -1771,11 +1771,11 @@ fn pointerMove(root: any, x: int, y: int): bool {
 /** Moves the pointer with the button held. */
 @MustUse
 fn pointerDrag(root: any, x: int, y: int): bool {
-  let control = internal.draggingControl(root);
-  if (control == nil) {
-    return false;
-  }
-  return control.dragTo(x, y);
+    let control = internal.draggingControl(root);
+    if (control == nil) {
+        return false;
+    }
+    return control.dragTo(x, y);
 }
 
 // Marks the interactive widget under `(x, y)` as pressed and clears every
@@ -1783,7 +1783,7 @@ fn pointerDrag(root: any, x: int, y: int): bool {
 /** Presses the pointer at `x, y`; true when handled. */
 @MustUse
 fn pointerDown(root: any, x: int, y: int): bool {
-  return pointerDownWithShift(root, x, y, false);
+    return pointerDownWithShift(root, x, y, false);
 }
 
 // A Shift+click keeps the anchor and moves the caret, so the selection spans
@@ -1791,21 +1791,21 @@ fn pointerDown(root: any, x: int, y: int): bool {
 /** Presses the pointer, extending a selection when `shift`. */
 @MustUse
 fn pointerDownWithShift(root: any, x: int, y: int, shift: bool): bool {
-  let hovered = root.setHover(x, y);
-  var target = nil;
-  if (shift) {
-    target = root.hitTest(x, y);
-    if (target != nil && internal.isTextInput(target)) {
-      target.shiftSelect = true;
+    let hovered = root.setHover(x, y);
+    var target = nil;
+    if (shift) {
+        target = root.hitTest(x, y);
+        if (target != nil && internal.isTextInput(target)) {
+            target.shiftSelect = true;
+        }
     }
-  }
-  let pressed = root.setPressed(x, y);
-  if (target != nil && internal.isTextInput(target)) {
-    target.shiftSelect = false;
-  }
-  let focused = internal.focusHit(root, x, y);
-  _ = internal.dispatchNamed(root, "pointerdown", x, y, true);
-  return hovered || pressed || focused;
+    let pressed = root.setPressed(x, y);
+    if (target != nil && internal.isTextInput(target)) {
+        target.shiftSelect = false;
+    }
+    let focused = internal.focusHit(root, x, y);
+    _ = internal.dispatchNamed(root, "pointerdown", x, y, true);
+    return hovered || pressed || focused;
 }
 
 // Clears hover and pressed when the pointer leaves the window or the window
@@ -1813,9 +1813,9 @@ fn pointerDownWithShift(root: any, x: int, y: int, shift: bool): bool {
 /** Cancels the pointer interaction. */
 @MustUse
 fn pointerCancel(root: any): bool {
-  let hovered = root.setHover(-1, -1);
-  let pressed = root.clearPressed();
-  return hovered || pressed;
+    let hovered = root.setHover(-1, -1);
+    let pressed = root.clearPressed();
+    return hovered || pressed;
 }
 
 // Closes every open popup submenu, expanded Select and dismissible visible
@@ -1824,7 +1824,7 @@ fn pointerCancel(root: any): bool {
 /** Closes any open popup; true when one was open. */
 @MustUse
 fn dismissPopups(root: any): bool {
-  return internal.dismissPopups(root);
+    return internal.dismissPopups(root);
 }
 
 // Releases the pointer. A button's `onClick` or a checkbox's `onChange` runs
@@ -1833,27 +1833,27 @@ fn dismissPopups(root: any): bool {
 /** Releases the pointer at `x, y`; true when handled. */
 @MustUse
 fn pointerUp(root: any, x: int, y: int): bool {
-  _ = root.setHover(x, y);
-  let hit = root.hitTest(x, y);
-  var pressed = false;
-  if (hit != nil && hit.pressed) {
-    pressed = true;
-  }
-  let dropping = hit != nil && type(hit) == "TreeView" && hit.dragging;
-  if (dropping) {
-    let moved = hit.dropDrag();
+    _ = root.setHover(x, y);
+    let hit = root.hitTest(x, y);
+    var pressed = false;
+    if (hit != nil && hit.pressed) {
+        pressed = true;
+    }
+    let dropping = hit != nil && type(hit) == "TreeView" && hit.dragging;
+    if (dropping) {
+        let moved = hit.dropDrag();
+        _ = root.clearPressed();
+        _ = internal.dispatchNamed(root, "pointerup", x, y, true);
+        return moved;
+    }
     _ = root.clearPressed();
+    if (!pressed) {
+        _ = internal.dispatchNamed(root, "pointerup", x, y, true);
+        return false;
+    }
+    let handled = hit.activate();
     _ = internal.dispatchNamed(root, "pointerup", x, y, true);
-    return moved;
-  }
-  _ = root.clearPressed();
-  if (!pressed) {
-    _ = internal.dispatchNamed(root, "pointerup", x, y, true);
-    return false;
-  }
-  let handled = hit.activate();
-  _ = internal.dispatchNamed(root, "pointerup", x, y, true);
-  return handled;
+    return handled;
 }
 
 // A complete press/release at one point, for headless callers. Returns whether
@@ -1861,10 +1861,10 @@ fn pointerUp(root: any, x: int, y: int): bool {
 /** Clicks at `x, y` (press and release); true when handled. */
 @MustUse
 fn click(root: any, x: int, y: int): bool {
-  _ = pointerDown(root, x, y);
-  let handled = pointerUp(root, x, y);
-  _ = internal.dispatchNamed(root, "click", x, y, true);
-  return handled;
+    _ = pointerDown(root, x, y);
+    let handled = pointerUp(root, x, y);
+    _ = internal.dispatchNamed(root, "click", x, y, true);
+    return handled;
 }
 
 // Advance every animated or timed widget in the tree (Spinner, Toast,
@@ -1880,62 +1880,62 @@ fn click(root: any, x: int, y: int): bool {
 // comparison per widget.
 /** Advances every animation in the tree; true while one is in flight. */
 fn tickAnimations(node: any): bool {
-  var changed = internal.tickTransitions(node);
-  if (_tickWidgetAnimations(node)) {
-    changed = true;
-  }
-  return changed;
+    var changed = internal.tickTransitions(node);
+    if (_tickWidgetAnimations(node)) {
+        changed = true;
+    }
+    return changed;
 }
 
 fn _tickWidgetAnimations(node: any): bool {
-  let kind = type(node);
-  if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip" ||
-  kind == "ProgressBar" || kind == "ToastStack") {
-    return node.tick();
-  }
-  if (kind == "Animated") {
-    var changed = node.tick();
-    if (_tickWidgetAnimations(node.child)) {
-      changed = true;
+    let kind = type(node);
+    if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip" ||
+    kind == "ProgressBar" || kind == "ToastStack") {
+        return node.tick();
     }
-    return changed;
-  }
-  if (kind == "Window") {
-    var changed = false;
-    if (node.menuBar != nil && _tickWidgetAnimations(node.menuBar)) {
-      changed = true;
+    if (kind == "Animated") {
+        var changed = node.tick();
+        if (_tickWidgetAnimations(node.child)) {
+            changed = true;
+        }
+        return changed;
     }
-    if (_tickWidgetAnimations(node.child)) {
-      changed = true;
+    if (kind == "Window") {
+        var changed = false;
+        if (node.menuBar != nil && _tickWidgetAnimations(node.menuBar)) {
+            changed = true;
+        }
+        if (_tickWidgetAnimations(node.child)) {
+            changed = true;
+        }
+        if (node.overlay != nil && _tickWidgetAnimations(node.overlay)) {
+            changed = true;
+        }
+        return changed;
     }
-    if (node.overlay != nil && _tickWidgetAnimations(node.overlay)) {
-      changed = true;
+    if (kind == "Expander") {
+        if (node.expanded && _tickWidgetAnimations(node.child)) {
+            return true;
+        }
+        return false;
     }
-    return changed;
-  }
-  if (kind == "Expander") {
-    if (node.expanded && _tickWidgetAnimations(node.child)) {
-      return true;
+    if (internal.isSingleChild(kind)) {
+        let child = internal.visibleChild(node);
+        if (child != nil) {
+            return _tickWidgetAnimations(child);
+        }
+        return false;
+    }
+    if (internal.isColumnLike(kind)) {
+        var changed = false;
+        for child in node.children {
+            if (_tickWidgetAnimations(child)) {
+                changed = true;
+            }
+        }
+        return changed;
     }
     return false;
-  }
-  if (internal.isSingleChild(kind)) {
-    let child = internal.visibleChild(node);
-    if (child != nil) {
-      return _tickWidgetAnimations(child);
-    }
-    return false;
-  }
-  if (internal.isColumnLike(kind)) {
-    var changed = false;
-    for child in node.children {
-      if (_tickWidgetAnimations(child)) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-  return false;
 }
 
 // The semantic tree a screen reader consumes. Standard widgets get their role
@@ -1945,7 +1945,7 @@ fn _tickWidgetAnimations(node: any): bool {
 /** Returns the accessibility tree in paint order. */
 @MustUse
 fn accessibility(root: any): array {
-  let out = [];
-  internal.collectAccessibility(root, out);
-  return out;
+    let out = [];
+    internal.collectAccessibility(root, out);
+    return out;
 }

@@ -45,151 +45,151 @@ import std.io.StringWriter;
 // Records the first error the scanner meets and returns nil, so a helper can
 // `return _fail(...)` without a second statement.
 fn _fail(state: map, message: string): any {
-  if (state.error == nil) {
-    state.error = message;
-  }
-  return nil;
+    if (state.error == nil) {
+        state.error = message;
+    }
+    return nil;
 }
 
 // The 1-based line and column of `pos`. `pos` is a code-point index, the unit
 // the scanner uses, and a newline advances the line.
 fn _lineColumn(text: string, pos: int): map {
-  var line = 1;
-  var last = -1;
-  var i = 0;
-  while (i < pos && i < len(text)) {
-    if (text[i] == "\n") {
-      line = line + 1;
-      last = i;
+    var line = 1;
+    var last = -1;
+    var i = 0;
+    while (i < pos && i < len(text)) {
+        if (text[i] == "\n") {
+            line = line + 1;
+            last = i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return {line: line, column: pos - last};
+    return {line: line, column: pos - last};
 }
 
 // The delimiter must be one code point and must not collide with the quote or
 // the record separators.
 fn _checkDelimiter(delimiter: string): void {
-  if (type(delimiter) != "string") {
-    panic("std.csv: the delimiter must be a single character");
-  }
-  if (len(delimiter) != 1) {
-    panic("std.csv: the delimiter must be a single character");
-  }
-  if (delimiter == "\"" || delimiter == "\r" || delimiter == "\n") {
-    panic("std.csv: the delimiter must not be a quote or a newline");
-  }
+    if (type(delimiter) != "string") {
+        panic("std.csv: the delimiter must be a single character");
+    }
+    if (len(delimiter) != 1) {
+        panic("std.csv: the delimiter must be a single character");
+    }
+    if (delimiter == "\"" || delimiter == "\r" || delimiter == "\n") {
+        panic("std.csv: the delimiter must not be a quote or a newline");
+    }
 }
 
 // Consumes one record separator: `\r\n` as a pair, otherwise one character.
 fn _consumeNewline(state: map): void {
-  if (state.text[state.pos] == "\r"
-  && state.pos + 1 < len(state.text)
-  && state.text[state.pos + 1] == "\n") {
-    state.pos = state.pos + 2;
-  } else {
-    state.pos = state.pos + 1;
-  }
+    if (state.text[state.pos] == "\r"
+    && state.pos + 1 < len(state.text)
+    && state.text[state.pos + 1] == "\n") {
+        state.pos = state.pos + 2;
+    } else {
+        state.pos = state.pos + 1;
+    }
 }
 
 // A quoted field: the opening quote is at `state.pos`. A doubled quote is a
 // literal quote; the closing quote must be followed by a delimiter, a newline
 // or the end of the input.
 fn _parseQuoted(state: map): string {
-  state.pos = state.pos + 1;
-  var out = "";
-  var start = state.pos;
-  while (state.pos < len(state.text)) {
-    if (state.text[state.pos] == "\"") {
-      if (state.pos + 1 < len(state.text)
-      && state.text[state.pos + 1] == "\"") {
-        out = out + state.text[start: state.pos] + "\"";
-        state.pos = state.pos + 2;
-        start = state.pos;
-        continue;
-      }
-      out = out + state.text[start: state.pos];
-      state.pos = state.pos + 1;
-      if (state.pos >= len(state.text)) {
-        return out;
-      }
-      let c = state.text[state.pos];
-      if (c == state.delimiter || c == "\r" || c == "\n") {
-        return out;
-      }
-      let at = _lineColumn(state.text, state.pos);
-      _fail(state, "unexpected character after a closing quote (line "
-      + str(at.line) + ", column " + str(at.column) + ")");
-      return out;
-    }
     state.pos = state.pos + 1;
-  }
-  let at = _lineColumn(state.text, len(state.text));
-  _fail(state, "unterminated quoted field (line "
-  + str(at.line) + ", column " + str(at.column) + ")");
-  return out;
+    var out = "";
+    var start = state.pos;
+    while (state.pos < len(state.text)) {
+        if (state.text[state.pos] == "\"") {
+            if (state.pos + 1 < len(state.text)
+            && state.text[state.pos + 1] == "\"") {
+                out = out + state.text[start: state.pos] + "\"";
+                state.pos = state.pos + 2;
+                start = state.pos;
+                continue;
+            }
+            out = out + state.text[start: state.pos];
+            state.pos = state.pos + 1;
+            if (state.pos >= len(state.text)) {
+                return out;
+            }
+            let c = state.text[state.pos];
+            if (c == state.delimiter || c == "\r" || c == "\n") {
+                return out;
+            }
+            let at = _lineColumn(state.text, state.pos);
+            _fail(state, "unexpected character after a closing quote (line "
+            + str(at.line) + ", column " + str(at.column) + ")");
+            return out;
+        }
+        state.pos = state.pos + 1;
+    }
+    let at = _lineColumn(state.text, len(state.text));
+    _fail(state, "unterminated quoted field (line "
+    + str(at.line) + ", column " + str(at.column) + ")");
+    return out;
 }
 
 // One field. A field that starts with `"` is quoted; every other field is the
 // run up to the next delimiter or record separator, and a quote inside it is
 // an ordinary character.
 fn _parseField(state: map): string {
-  if (state.pos < len(state.text) && state.text[state.pos] == "\"") {
-    return _parseQuoted(state);
-  }
-  let start = state.pos;
-  while (state.pos < len(state.text)) {
-    let c = state.text[state.pos];
-    if (c == state.delimiter || c == "\r" || c == "\n") {
-      break;
+    if (state.pos < len(state.text) && state.text[state.pos] == "\"") {
+        return _parseQuoted(state);
     }
-    state.pos = state.pos + 1;
-  }
-  return state.text[start: state.pos];
+    let start = state.pos;
+    while (state.pos < len(state.text)) {
+        let c = state.text[state.pos];
+        if (c == state.delimiter || c == "\r" || c == "\n") {
+            break;
+        }
+        state.pos = state.pos + 1;
+    }
+    return state.text[start: state.pos];
 }
 
 // One record, consuming its separator. A trailing delimiter therefore leaves
 // one empty field at the end, as RFC 4180 requires.
 fn _parseRecord(state: map): array {
-  let row = [];
-  while (true) {
-    let field = _parseField(state);
-    if (state.error != nil) {
-      return row;
+    let row = [];
+    while (true) {
+        let field = _parseField(state);
+        if (state.error != nil) {
+            return row;
+        }
+        row[len(row)] = field;
+        if (state.pos >= len(state.text)) {
+            return row;
+        }
+        let c = state.text[state.pos];
+        if (c == state.delimiter) {
+            state.pos = state.pos + 1;
+            continue;
+        }
+        if (c == "\r" || c == "\n") {
+            _consumeNewline(state);
+            return row;
+        }
+        _fail(state, "unexpected character in a record");
+        return row;
     }
-    row[len(row)] = field;
-    if (state.pos >= len(state.text)) {
-      return row;
-    }
-    let c = state.text[state.pos];
-    if (c == state.delimiter) {
-      state.pos = state.pos + 1;
-      continue;
-    }
-    if (c == "\r" || c == "\n") {
-      _consumeNewline(state);
-      return row;
-    }
-    _fail(state, "unexpected character in a record");
-    return row;
-  }
 }
 
 // Every record. A separator at the very end of the input closes the last
 // record without adding an empty one; an empty input has no records at all.
 fn _parseAll(state: map): array {
-  let rows = [];
-  if (len(state.text) == 0) {
-    return rows;
-  }
-  while (state.pos < len(state.text) && state.error == nil) {
-    let row = _parseRecord(state);
-    if (state.error != nil) {
-      return rows;
+    let rows = [];
+    if (len(state.text) == 0) {
+        return rows;
     }
-    rows[len(rows)] = row;
-  }
-  return rows;
+    while (state.pos < len(state.text) && state.error == nil) {
+        let row = _parseRecord(state);
+        if (state.error != nil) {
+            return rows;
+        }
+        rows[len(rows)] = row;
+    }
+    return rows;
 }
 
 // Parses `text` with a one-character `delimiter`. Malformed input is a runtime
@@ -197,23 +197,23 @@ fn _parseAll(state: map): array {
 /** Parses CSV text that uses `delimiter`. */
 @MustUse
 fn parseWith(text: string, delimiter: string): array {
-  _checkDelimiter(delimiter);
-  if (type(text) != "string") {
-    panic("std.csv.parse: expected a string");
-  }
-  let state = {text: text, pos: 0, delimiter: delimiter, error: nil};
-  let rows = _parseAll(state);
-  if (state.error != nil) {
-    panic("std.csv.parse: " + state.error);
-  }
-  return rows;
+    _checkDelimiter(delimiter);
+    if (type(text) != "string") {
+        panic("std.csv.parse: expected a string");
+    }
+    let state = {text: text, pos: 0, delimiter: delimiter, error: nil};
+    let rows = _parseAll(state);
+    if (state.error != nil) {
+        panic("std.csv.parse: " + state.error);
+    }
+    return rows;
 }
 
 // Parses comma-separated text.
 /** Parses comma-separated text into rows of fields. */
 @MustUse
 fn parse(text: string): array {
-  return parseWith(text, ",");
+    return parseWith(text, ",");
 }
 
 // Parses `text` with a custom delimiter without aborting: the result is
@@ -222,30 +222,30 @@ fn parse(text: string): array {
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
 @MustUse
 fn tryParseWith(text: string, delimiter: string): map {
-  _checkDelimiter(delimiter);
-  if (type(text) != "string") {
-    panic("std.csv.parse: expected a string");
-  }
-  let state = {text: text, pos: 0, delimiter: delimiter, error: nil};
-  let rows = _parseAll(state);
-  if (state.error != nil) {
-    return {ok: false, value: nil, error: state.error};
-  }
-  return {ok: true, value: rows, error: nil};
+    _checkDelimiter(delimiter);
+    if (type(text) != "string") {
+        panic("std.csv.parse: expected a string");
+    }
+    let state = {text: text, pos: 0, delimiter: delimiter, error: nil};
+    let rows = _parseAll(state);
+    if (state.error != nil) {
+        return {ok: false, value: nil, error: state.error};
+    }
+    return {ok: true, value: rows, error: nil};
 }
 
 // Parses comma-separated text without aborting.
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
 @MustUse
 fn tryParse(text: string): map {
-  return tryParseWith(text, ",");
+    return tryParseWith(text, ",");
 }
 
 // True when `text` is well-formed comma-separated input.
 /** True when `text` is well-formed CSV. */
 @MustUse
 fn isValid(text: string): bool {
-  return tryParse(text).ok;
+    return tryParse(text).ok;
 }
 
 // --- writing ----------------------------------------------------------------
@@ -253,39 +253,39 @@ fn isValid(text: string): bool {
 // A value as a CSV field. `nil` is the empty field and every other value uses
 // its `str` form, so a map of mixed values serializes without a cast.
 fn _fieldText(value: any): string {
-  if (value == nil) {
-    return "";
-  }
-  return str(value);
+    if (value == nil) {
+        return "";
+    }
+    return str(value);
 }
 
 // One field, quoted only when it must be. Empty fields are always quoted so a
 // one-field record made of an empty string survives a round trip.
 fn _escapeField(value: any, delimiter: string): string {
-  let text = _fieldText(value);
-  var needsQuotes = len(text) == 0;
-  var i = 0;
-  while (i < len(text) && !needsQuotes) {
-    let c = text[i];
-    if (c == delimiter || c == "\"" || c == "\r" || c == "\n") {
-      needsQuotes = true;
+    let text = _fieldText(value);
+    var needsQuotes = len(text) == 0;
+    var i = 0;
+    while (i < len(text) && !needsQuotes) {
+        let c = text[i];
+        if (c == delimiter || c == "\"" || c == "\r" || c == "\n") {
+            needsQuotes = true;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  if (!needsQuotes) {
-    return text;
-  }
-  var out = "\"";
-  var start = 0;
-  i = 0;
-  while (i < len(text)) {
-    if (text[i] == "\"") {
-      out = out + text[start: i] + "\"\"";
-      start = i + 1;
+    if (!needsQuotes) {
+        return text;
     }
-    i = i + 1;
-  }
-  return out + text[start: len(text)] + "\"";
+    var out = "\"";
+    var start = 0;
+    i = 0;
+    while (i < len(text)) {
+        if (text[i] == "\"") {
+            out = out + text[start: i] + "\"\"";
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return out + text[start: len(text)] + "\"";
 }
 
 // Serializes `rows` with `delimiter` between fields and `eol` between records.
@@ -295,47 +295,47 @@ fn _escapeField(value: any, delimiter: string): string {
 /** Renders rows with `delimiter` and `eol`, quoting when needed. */
 @MustUse
 fn stringifyWith(rows: array, delimiter: string, eol: string): string {
-  _checkDelimiter(delimiter);
-  if (type(eol) != "string") {
-    panic("std.csv.stringify: the line ending must be '\\n', '\\r\\n' or '\\r'");
-  }
-  if (eol != "\n" && eol != "\r\n" && eol != "\r") {
-    panic("std.csv.stringify: the line ending must be '\\n', '\\r\\n' or '\\r'");
-  }
-  if (type(rows) != "array") {
-    panic("std.csv.stringify: expected an array of records");
-  }
-  let writer = StringWriter();
-  var r = 0;
-  while (r < len(rows)) {
-    let row = rows[r];
-    if (type(row) != "array") {
-      panic("std.csv.stringify: every record must be an array");
+    _checkDelimiter(delimiter);
+    if (type(eol) != "string") {
+        panic("std.csv.stringify: the line ending must be '\\n', '\\r\\n' or '\\r'");
     }
-    if (len(row) == 0) {
-      panic("std.csv.stringify: every record must have at least one field");
+    if (eol != "\n" && eol != "\r\n" && eol != "\r") {
+        panic("std.csv.stringify: the line ending must be '\\n', '\\r\\n' or '\\r'");
     }
-    if (r > 0) {
-      writer.write(eol);
+    if (type(rows) != "array") {
+        panic("std.csv.stringify: expected an array of records");
     }
-    var c = 0;
-    while (c < len(row)) {
-      if (c > 0) {
-        writer.write(delimiter);
-      }
-      writer.write(_escapeField(row[c], delimiter));
-      c = c + 1;
+    let writer = StringWriter();
+    var r = 0;
+    while (r < len(rows)) {
+        let row = rows[r];
+        if (type(row) != "array") {
+            panic("std.csv.stringify: every record must be an array");
+        }
+        if (len(row) == 0) {
+            panic("std.csv.stringify: every record must have at least one field");
+        }
+        if (r > 0) {
+            writer.write(eol);
+        }
+        var c = 0;
+        while (c < len(row)) {
+            if (c > 0) {
+                writer.write(delimiter);
+            }
+            writer.write(_escapeField(row[c], delimiter));
+            c = c + 1;
+        }
+        r = r + 1;
     }
-    r = r + 1;
-  }
-  return writer.toString();
+    return writer.toString();
 }
 
 // Serializes `rows` with commas and `\n` between records.
 /** Renders rows as comma-separated text with `\n` line endings. */
 @MustUse
 fn stringify(rows: array): string {
-  return stringifyWith(rows, ",", "\n");
+    return stringifyWith(rows, ",", "\n");
 }
 
 // --- header records ---------------------------------------------------------
@@ -347,46 +347,46 @@ fn stringify(rows: array): string {
 /** Treats the first row as a header and returns one map per data row. */
 @MustUse
 fn toMaps(rows: array): array {
-  if (type(rows) != "array") {
-    panic("std.csv.toMaps: expected an array of records");
-  }
-  if (len(rows) == 0) {
-    return [];
-  }
-  let header = rows[0];
-  if (type(header) != "array") {
-    panic("std.csv.toMaps: the header record must be an array");
-  }
-  let seen = {};
-  var h = 0;
-  while (h < len(header)) {
-    let name = header[h];
-    if (type(name) != "string") {
-      panic("std.csv.toMaps: every header name must be a string");
+    if (type(rows) != "array") {
+        panic("std.csv.toMaps: expected an array of records");
     }
-    if (seen[name] != nil) {
-      panic("std.csv.toMaps: duplicate header name '" + name + "'");
+    if (len(rows) == 0) {
+        return [];
     }
-    seen[name] = true;
-    h = h + 1;
-  }
-  let out = [];
-  var r = 1;
-  while (r < len(rows)) {
-    let row = rows[r];
-    if (type(row) != "array") {
-      panic("std.csv.toMaps: every record must be an array");
+    let header = rows[0];
+    if (type(header) != "array") {
+        panic("std.csv.toMaps: the header record must be an array");
     }
-    let record = {};
-    var c = 0;
-    while (c < len(header)) {
-      record[header[c]] = c < len(row) ? row[c] : "";
-      c = c + 1;
+    let seen = {};
+    var h = 0;
+    while (h < len(header)) {
+        let name = header[h];
+        if (type(name) != "string") {
+            panic("std.csv.toMaps: every header name must be a string");
+        }
+        if (seen[name] != nil) {
+            panic("std.csv.toMaps: duplicate header name '" + name + "'");
+        }
+        seen[name] = true;
+        h = h + 1;
     }
-    out[len(out)] = record;
-    r = r + 1;
-  }
-  return out;
+    let out = [];
+    var r = 1;
+    while (r < len(rows)) {
+        let row = rows[r];
+        if (type(row) != "array") {
+            panic("std.csv.toMaps: every record must be an array");
+        }
+        let record = {};
+        var c = 0;
+        while (c < len(header)) {
+            record[header[c]] = c < len(row) ? row[c] : "";
+            c = c + 1;
+        }
+        out[len(out)] = record;
+        r = r + 1;
+    }
+    return out;
 }
 
 // The inverse of `toMaps`: `columns` is the header and each record is looked up
@@ -395,43 +395,43 @@ fn toMaps(rows: array): array {
 /** Renders records as rows using `columns` as the header. */
 @MustUse
 fn fromMaps(records: array, columns: array): array {
-  if (type(records) != "array") {
-    panic("std.csv.fromMaps: expected an array of maps");
-  }
-  if (type(columns) != "array") {
-    panic("std.csv.fromMaps: expected an array of column names");
-  }
-  let seen = {};
-  var c = 0;
-  while (c < len(columns)) {
-    let name = columns[c];
-    if (type(name) != "string") {
-      panic("std.csv.fromMaps: every column name must be a string");
+    if (type(records) != "array") {
+        panic("std.csv.fromMaps: expected an array of maps");
     }
-    if (seen[name] != nil) {
-      panic("std.csv.fromMaps: duplicate column name '" + name + "'");
+    if (type(columns) != "array") {
+        panic("std.csv.fromMaps: expected an array of column names");
     }
-    seen[name] = true;
-    c = c + 1;
-  }
-  let rows = [];
-  rows[len(rows)] = columns[0: len(columns)];
-  var r = 0;
-  while (r < len(records)) {
-    let record = records[r];
-    if (type(record) != "map") {
-      panic("std.csv.fromMaps: every record must be a map");
-    }
-    let row = [];
-    c = 0;
+    let seen = {};
+    var c = 0;
     while (c < len(columns)) {
-      row[len(row)] = _fieldText(record[columns[c]]);
-      c = c + 1;
+        let name = columns[c];
+        if (type(name) != "string") {
+            panic("std.csv.fromMaps: every column name must be a string");
+        }
+        if (seen[name] != nil) {
+            panic("std.csv.fromMaps: duplicate column name '" + name + "'");
+        }
+        seen[name] = true;
+        c = c + 1;
     }
-    rows[len(rows)] = row;
-    r = r + 1;
-  }
-  return rows;
+    let rows = [];
+    rows[len(rows)] = columns[0: len(columns)];
+    var r = 0;
+    while (r < len(records)) {
+        let record = records[r];
+        if (type(record) != "map") {
+            panic("std.csv.fromMaps: every record must be a map");
+        }
+        let row = [];
+        c = 0;
+        while (c < len(columns)) {
+            row[len(row)] = _fieldText(record[columns[c]]);
+            c = c + 1;
+        }
+        rows[len(rows)] = row;
+        r = r + 1;
+    }
+    return rows;
 }
 
 // --- public: CsvReader ------------------------------------------------------
@@ -447,74 +447,74 @@ fn fromMaps(records: array, columns: array): array {
 //   r.next() // ["a", "b c"]
 /** An incremental CSV reader fed with text chunks. */
 class CsvReader {
-  /** The text not yet parsed. */
-  buffer: string;
-  /** The field delimiter. */
-  delimiter: string;
-  /** True once `close()` was called. */
-  closed: bool;
-  /** Creates a reader with `delimiter`. */
+    /** The text not yet parsed. */
+    buffer: string;
+    /** The field delimiter. */
+    delimiter: string;
+    /** True once `close()` was called. */
+    closed: bool;
+    /** Creates a reader with `delimiter`. */
 
-  fn init(delimiter: string): void {
-    _checkDelimiter(delimiter);
-    self.buffer = "";
-    self.delimiter = delimiter;
-    self.closed = false;
-  }
-  /** Appends `text` to the buffer. */
+    fn init(delimiter: string): void {
+        _checkDelimiter(delimiter);
+        self.buffer = "";
+        self.delimiter = delimiter;
+        self.closed = false;
+    }
+    /** Appends `text` to the buffer. */
 
-  fn feed(text: string): void {
-    self.buffer = self.buffer + text;
-  }
-  /** Closes the reader. */
+    fn feed(text: string): void {
+        self.buffer = self.buffer + text;
+    }
+    /** Closes the reader. */
 
-  fn close(): void {
-    self.closed = true;
-  }
+    fn close(): void {
+        self.closed = true;
+    }
 
-  // The index of the newline that ends the next record, or -1 when the record
-  // is incomplete (an unterminated quoted field, or no newline yet).
-  fn _recordEnd(): int {
-    var inQuotes = false;
-    var i = 0;
-    while (i < len(self.buffer)) {
-      let c = self.buffer[i];
-      if (c == "\"") {
-        if (inQuotes && i + 1 < len(self.buffer) && self.buffer[i + 1] == "\"") {
-          i = i + 2;
-          continue;
+    // The index of the newline that ends the next record, or -1 when the record
+    // is incomplete (an unterminated quoted field, or no newline yet).
+    fn _recordEnd(): int {
+        var inQuotes = false;
+        var i = 0;
+        while (i < len(self.buffer)) {
+            let c = self.buffer[i];
+            if (c == "\"") {
+                if (inQuotes && i + 1 < len(self.buffer) && self.buffer[i + 1] == "\"") {
+                    i = i + 2;
+                    continue;
+                }
+                inQuotes = !inQuotes;
+            } else if (c == "\n" && !inQuotes) {
+                return i;
+            }
+            i = i + 1;
         }
-        inQuotes = !inQuotes;
-      } else if (c == "\n" && !inQuotes) {
-        return i;
-      }
-      i = i + 1;
+        return -1;
     }
-    return -1;
-  }
-  /** True when a complete record is buffered. */
+    /** True when a complete record is buffered. */
 
-  fn hasNext(): bool {
-    return self._recordEnd() >= 0 || (self.closed && self.buffer != "");
-  }
-  /** Returns the next record. */
+    fn hasNext(): bool {
+        return self._recordEnd() >= 0 || (self.closed && self.buffer != "");
+    }
+    /** Returns the next record. */
 
-  fn next(): array {
-    let end = self._recordEnd();
-    var record = "";
-    if (end < 0) {
-      if (!self.closed || self.buffer == "") {
-        panic("csv.lines: no complete record is buffered");
-      }
-      record = self.buffer;
-      self.buffer = "";
-    } else {
-      record = self.buffer[0: end];
-      self.buffer = self.buffer[end + 1: len(self.buffer)];
+    fn next(): array {
+        let end = self._recordEnd();
+        var record = "";
+        if (end < 0) {
+            if (!self.closed || self.buffer == "") {
+                panic("csv.lines: no complete record is buffered");
+            }
+            record = self.buffer;
+            self.buffer = "";
+        } else {
+            record = self.buffer[0: end];
+            self.buffer = self.buffer[end + 1: len(self.buffer)];
+        }
+        if (len(record) > 0 && record[len(record) - 1] == "\r") {
+            record = record[0: len(record) - 1];
+        }
+        return parseWith(record, self.delimiter)[0];
     }
-    if (len(record) > 0 && record[len(record) - 1] == "\r") {
-      record = record[0: len(record) - 1];
-    }
-    return parseWith(record, self.delimiter)[0];
-  }
 }

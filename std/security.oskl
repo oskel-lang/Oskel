@@ -116,41 +116,41 @@ const _MAX_KEY_BYTES = 1024;
 /** Concatenates two byte arrays. */
 @MustUse
 fn _concatBytes(left: array, right: array): array {
-  let out = [];
-  for b in left {
-    out[len(out)] = b;
-  }
-  for b in right {
-    out[len(out)] = b;
-  }
-  return out;
+    let out = [];
+    for b in left {
+        out[len(out)] = b;
+    }
+    for b in right {
+        out[len(out)] = b;
+    }
+    return out;
 }
 
 /** A copy of a byte array, so an in-place edit cannot reach the original. */
 @MustUse
 fn _copyBytes(source: array): array {
-  let out = [];
-  for b in source {
-    out[len(out)] = b;
-  }
-  return out;
+    let out = [];
+    for b in source {
+        out[len(out)] = b;
+    }
+    return out;
 }
 
 /** True when `text` is a non-empty run of ASCII digits. */
 @MustUse
 fn _isDigitRun(text: string): bool {
-  if (len(text) == 0 || len(text) > 9) {
-    // Nine digits keep the count inside the 32-bit range every PBKDF2
-    // implementation agrees on; a longer field is a malformed hash.
-    return false;
-  }
-  for i in 0..len(text) {
-    let c = text[i];
-    if (c < "0" || c > "9") {
-      return false;
+    if (len(text) == 0 || len(text) > 9) {
+        // Nine digits keep the count inside the 32-bit range every PBKDF2
+        // implementation agrees on; a longer field is a malformed hash.
+        return false;
     }
-  }
-  return true;
+    for i in 0..len(text) {
+        let c = text[i];
+        if (c < "0" || c > "9") {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**
@@ -161,17 +161,17 @@ fn _isDigitRun(text: string): bool {
  */
 @MustUse
 fn _decodeOrEmpty(text: string): array {
-  let result = pcall(() => octets.base64UrlDecode(text));
-  if (result.ok) {
-    return result.value;
-  }
-  return [];
+    let result = pcall(() => octets.base64UrlDecode(text));
+    if (result.ok) {
+        return result.value;
+    }
+    return [];
 }
 
 /** The big-endian 32-bit block index PBKDF2 appends to the salt. */
 @MustUse
 fn _blockIndex(block: int): array {
-  return [(block / 16777216) % 256, (block / 65536) % 256, (block / 256) % 256, block % 256];
+    return [(block / 16777216) % 256, (block / 65536) % 256, (block / 256) % 256, block % 256];
 }
 
 // --- key derivation ------------------------------------------------------
@@ -207,39 +207,39 @@ fn _blockIndex(block: int): array {
  */
 @MustUse
 fn deriveKey(password: string, salt: array, iterations: int, length: int): array {
-  if (iterations < 1) {
-    panic("security.deriveKey: the iteration count must be positive");
-  }
-  if (length < 1 || length > _MAX_KEY_BYTES) {
-    panic("security.deriveKey: the key length must be between 1 and 1024 bytes");
-  }
-  if (len(salt) < _MIN_SALT_BYTES) {
-    panic("security.deriveKey: the salt must be at least 8 bytes");
-  }
-  let out = [];
-  var block = 1;
-  while (len(out) < length) {
-    // U1 = PRF(P, S ++ INT(i)); Uj = PRF(P, Uj-1); Ti = U1 ^ U2 ^ ... ^ Uc.
-    var u = hash.hmacSha256(password, _concatBytes(salt, _blockIndex(block)));
-    let acc = _copyBytes(u);
-    var i = 1;
-    while (i < iterations) {
-      u = hash.hmacSha256(password, u);
-      var j = 0;
-      while (j < len(acc)) {
-        acc[j] = acc[j] ^ u[j];
-        j = j + 1;
-      }
-      i = i + 1;
+    if (iterations < 1) {
+        panic("security.deriveKey: the iteration count must be positive");
     }
-    var k = 0;
-    while (k < len(acc) && len(out) < length) {
-      out[len(out)] = acc[k];
-      k = k + 1;
+    if (length < 1 || length > _MAX_KEY_BYTES) {
+        panic("security.deriveKey: the key length must be between 1 and 1024 bytes");
     }
-    block = block + 1;
-  }
-  return out;
+    if (len(salt) < _MIN_SALT_BYTES) {
+        panic("security.deriveKey: the salt must be at least 8 bytes");
+    }
+    let out = [];
+    var block = 1;
+    while (len(out) < length) {
+        // U1 = PRF(P, S ++ INT(i)); Uj = PRF(P, Uj-1); Ti = U1 ^ U2 ^ ... ^ Uc.
+        var u = hash.hmacSha256(password, _concatBytes(salt, _blockIndex(block)));
+        let acc = _copyBytes(u);
+        var i = 1;
+        while (i < iterations) {
+            u = hash.hmacSha256(password, u);
+            var j = 0;
+            while (j < len(acc)) {
+                acc[j] = acc[j] ^ u[j];
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        var k = 0;
+        while (k < len(acc) && len(out) < length) {
+            out[len(out)] = acc[k];
+            k = k + 1;
+        }
+        block = block + 1;
+    }
+    return out;
 }
 
 // --- hkdf -----------------------------------------------------------------
@@ -255,13 +255,13 @@ const _HKDF_MAX_BYTES = 255 * _HKDF_HASH_BYTES;
 // is its UTF-8 bytes and an array must hold integers in 0..255.
 @MustUse
 fn _bytesOf(value: any, what: string): array {
-  if (type(value) == "string") {
-    return octets.fromString(value as string);
-  }
-  if (type(value) == "array" && octets.isValid(value)) {
-    return _copyBytes(value);
-  }
-  panic("security.hkdf: " + what + " must be a string or an array of bytes");
+    if (type(value) == "string") {
+        return octets.fromString(value as string);
+    }
+    if (type(value) == "array" && octets.isValid(value)) {
+        return _copyBytes(value);
+    }
+    panic("security.hkdf: " + what + " must be a string or an array of bytes");
 }
 
 /**
@@ -295,13 +295,13 @@ fn _bytesOf(value: any, what: string): array {
  */
 @MustUse
 fn hkdfExtract(salt: array, secret: any): array {
-  if (type(salt) != "array" || !octets.isValid(salt)) {
-    panic("security.hkdfExtract: the salt must be an array of bytes");
-  }
-  // An empty salt and 32 zero bytes hash identically: HMAC pads its key to the
-  // block size with zeros either way, which is exactly what RFC 5869 §2.2 asks
-  // for, so there is no special case to get wrong here.
-  return hash.hmacSha256(salt, secret);
+    if (type(salt) != "array" || !octets.isValid(salt)) {
+        panic("security.hkdfExtract: the salt must be an array of bytes");
+    }
+    // An empty salt and 32 zero bytes hash identically: HMAC pads its key to the
+    // block size with zeros either way, which is exactly what RFC 5869 §2.2 asks
+    // for, so there is no special case to get wrong here.
+    return hash.hmacSha256(salt, secret);
 }
 
 /**
@@ -331,26 +331,26 @@ fn hkdfExtract(salt: array, secret: any): array {
  */
 @MustUse
 fn hkdfExpand(prk: array, info: any, length: int): array {
-  if (type(prk) != "array" || len(prk) < _HKDF_HASH_BYTES) {
-    panic("security.hkdfExpand: the pseudo-random key must be at least 32 bytes");
-  }
-  if (length < 1 || length > _HKDF_MAX_BYTES) {
-    panic("security.hkdfExpand: the key length must be between 1 and 8160 bytes");
-  }
-  let infoBytes = _bytesOf(info, "info");
-  let out = [];
-  var block = [];
-  var counter = 1;
-  while (len(out) < length) {
-    block = hash.hmacSha256(prk, _concatBytes(_concatBytes(block, infoBytes), [counter]));
-    var i = 0;
-    while (i < len(block) && len(out) < length) {
-      out[len(out)] = block[i];
-      i = i + 1;
+    if (type(prk) != "array" || len(prk) < _HKDF_HASH_BYTES) {
+        panic("security.hkdfExpand: the pseudo-random key must be at least 32 bytes");
     }
-    counter = counter + 1;
-  }
-  return out;
+    if (length < 1 || length > _HKDF_MAX_BYTES) {
+        panic("security.hkdfExpand: the key length must be between 1 and 8160 bytes");
+    }
+    let infoBytes = _bytesOf(info, "info");
+    let out = [];
+    var block = [];
+    var counter = 1;
+    while (len(out) < length) {
+        block = hash.hmacSha256(prk, _concatBytes(_concatBytes(block, infoBytes), [counter]));
+        var i = 0;
+        while (i < len(block) && len(out) < length) {
+            out[len(out)] = block[i];
+            i = i + 1;
+        }
+        counter = counter + 1;
+    }
+    return out;
 }
 
 /**
@@ -384,7 +384,7 @@ fn hkdfExpand(prk: array, info: any, length: int): array {
  */
 @MustUse
 fn hkdf(secret: any, salt: array, info: any, length: int): array {
-  return hkdfExpand(hkdfExtract(salt, secret), info, length);
+    return hkdfExpand(hkdfExtract(salt, secret), info, length);
 }
 
 /**
@@ -408,10 +408,10 @@ fn hkdf(secret: any, salt: array, info: any, length: int): array {
  */
 @MustUse
 fn newSalt(length: int): array {
-  if (length < _SALT_BYTES) {
-    panic("security.newSalt: the salt must be at least 16 bytes");
-  }
-  return crypto.bytes(length);
+    if (length < _SALT_BYTES) {
+        panic("security.newSalt: the salt must be at least 16 bytes");
+    }
+    return crypto.bytes(length);
 }
 
 // --- password hashing ----------------------------------------------------
@@ -440,13 +440,13 @@ fn newSalt(length: int): array {
  */
 @MustUse
 fn hashPassword(password: string, iterations: int): string {
-  if (iterations < 1) {
-    panic("security.hashPassword: the iteration count must be positive");
-  }
-  let salt = newSalt(_SALT_BYTES);
-  let digest = deriveKey(password, salt, iterations, _DIGEST_BYTES);
-  let head = _ALGORITHM + "$" + str(iterations) + "$" + octets.base64UrlEncode(salt) + "$";
-  return head + octets.base64UrlEncode(digest);
+    if (iterations < 1) {
+        panic("security.hashPassword: the iteration count must be positive");
+    }
+    let salt = newSalt(_SALT_BYTES);
+    let digest = deriveKey(password, salt, iterations, _DIGEST_BYTES);
+    let head = _ALGORITHM + "$" + str(iterations) + "$" + octets.base64UrlEncode(salt) + "$";
+    return head + octets.base64UrlEncode(digest);
 }
 
 /**
@@ -475,27 +475,27 @@ fn hashPassword(password: string, iterations: int): string {
  */
 @MustUse
 fn verifyPassword(password: string, stored: string): bool {
-  let fields = stored.split("$");
-  if (len(fields) != 4) {
-    return false;
-  }
-  if (fields[0] != _ALGORITHM) {
-    return false;
-  }
-  if (!_isDigitRun(fields[1])) {
-    return false;
-  }
-  let iterations = int(fields[1]);
-  if (iterations < 1) {
-    return false;
-  }
-  let salt = _decodeOrEmpty(fields[2]);
-  let digest = _decodeOrEmpty(fields[3]);
-  if (len(salt) < _MIN_SALT_BYTES || len(digest) < 1) {
-    return false;
-  }
-  let candidate = deriveKey(password, salt, iterations, len(digest));
-  return constantTimeEqual(candidate, digest);
+    let fields = stored.split("$");
+    if (len(fields) != 4) {
+        return false;
+    }
+    if (fields[0] != _ALGORITHM) {
+        return false;
+    }
+    if (!_isDigitRun(fields[1])) {
+        return false;
+    }
+    let iterations = int(fields[1]);
+    if (iterations < 1) {
+        return false;
+    }
+    let salt = _decodeOrEmpty(fields[2]);
+    let digest = _decodeOrEmpty(fields[3]);
+    if (len(salt) < _MIN_SALT_BYTES || len(digest) < 1) {
+        return false;
+    }
+    let candidate = deriveKey(password, salt, iterations, len(digest));
+    return constantTimeEqual(candidate, digest);
 }
 
 // --- verification and identity -------------------------------------------
@@ -523,7 +523,7 @@ fn verifyPassword(password: string, stored: string): bool {
  */
 @MustUse
 fn hmacVerify(key: any, message: any, tag: any): bool {
-  return constantTimeEqual(hash.hmacSha256(key, message), tag);
+    return constantTimeEqual(hash.hmacSha256(key, message), tag);
 }
 
 /**
@@ -545,7 +545,7 @@ fn hmacVerify(key: any, message: any, tag: any): bool {
  */
 @MustUse
 fn constantTimeEqual(left: any, right: any): bool {
-  return hash.constantTimeEqual(left, right);
+    return hash.constantTimeEqual(left, right);
 }
 
 /**
@@ -568,12 +568,12 @@ fn constantTimeEqual(left: any, right: any): bool {
  */
 @MustUse
 fn fingerprint(key: any): string {
-  let digest = hash.sha256(key);
-  let head = [];
-  var i = 0;
-  while (i < 8) {
-    head[len(head)] = digest[i];
-    i = i + 1;
-  }
-  return octets.hexEncode(head);
+    let digest = hash.sha256(key);
+    let head = [];
+    var i = 0;
+    while (i < 8) {
+        head[len(head)] = digest[i];
+        i = i + 1;
+    }
+    return octets.hexEncode(head);
 }

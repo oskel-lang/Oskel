@@ -42,37 +42,37 @@ let _bitsToDouble = bitsToDouble;
 // True when `value` is an integer in the byte range.
 @MustUse
 fn _isByte(value: any): bool {
-  return type(value) == "int" && value >= 0 && value <= 255;
+    return type(value) == "int" && value >= 0 && value <= 255;
 }
 
 // True when every item is a byte. A non-array value is not a byte string.
 /** True when `bytes` is an array of integers in `0..255`. */
 @MustUse
 fn isValid(bytes: any): bool {
-  if (type(bytes) != "array") {
-    return false;
-  }
-  for value in bytes {
-    if (!_isByte(value)) {
-      return false;
+    if (type(bytes) != "array") {
+        return false;
     }
-  }
-  return true;
+    for value in bytes {
+        if (!_isByte(value)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Raises unless every item is a byte.
 fn _checkBytes(bytes: array): void {
-  if (!isValid(bytes)) {
-    panic("std.bytes: expected an array of bytes (integers in 0..255)");
-  }
+    if (!isValid(bytes)) {
+        panic("std.bytes: expected an array of bytes (integers in 0..255)");
+    }
 }
 
 // Raises unless `[offset, offset + size)` lies inside `bytes`.
 fn _checkRange(bytes: array, offset: int, size: int): void {
-  if (offset < 0 || size < 0 || offset + size > len(bytes)) {
-    panic("std.bytes: byte range " + str(offset) + ".." + str(offset + size)
-    + " is outside a " + str(len(bytes)) + "-byte array");
-  }
+    if (offset < 0 || size < 0 || offset + size > len(bytes)) {
+        panic("std.bytes: byte range " + str(offset) + ".." + str(offset + size)
+        + " is outside a " + str(len(bytes)) + "-byte array");
+    }
 }
 
 // --- UTF-8 ------------------------------------------------------------------
@@ -81,45 +81,45 @@ fn _checkRange(bytes: array, offset: int, size: int): void {
 // bytes.
 @MustUse
 fn _utf8Bytes(code: int): array {
-  if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
-    panic("std.bytes: invalid Unicode code point " + str(code));
-  }
-  if (code <= 0x7F) {
-    return [code];
-  }
-  if (code <= 0x7FF) {
-    return [0xC0 | (code >> 6), 0x80 | (code & 0x3F)];
-  }
-  if (code <= 0xFFFF) {
-    return [0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F)];
-  }
-  return [
-  0xF0 | (code >> 18),
-  0x80 | ((code >> 12) & 0x3F),
-  0x80 | ((code >> 6) & 0x3F),
-  0x80 | (code & 0x3F)
-  ];
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        panic("std.bytes: invalid Unicode code point " + str(code));
+    }
+    if (code <= 0x7F) {
+        return [code];
+    }
+    if (code <= 0x7FF) {
+        return [0xC0 | (code >> 6), 0x80 | (code & 0x3F)];
+    }
+    if (code <= 0xFFFF) {
+        return [0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F)];
+    }
+    return [
+    0xF0 | (code >> 18),
+    0x80 | ((code >> 12) & 0x3F),
+    0x80 | ((code >> 6) & 0x3F),
+    0x80 | (code & 0x3F)
+    ];
 }
 
 // The number of UTF-8 bytes a code point occupies.
 @MustUse
 fn _utf8Length(code: int): int {
-  if (code <= 0x7F) {
-    return 1;
-  }
-  if (code <= 0x7FF) {
-    return 2;
-  }
-  if (code <= 0xFFFF) {
-    return 3;
-  }
-  return 4;
+    if (code <= 0x7F) {
+        return 1;
+    }
+    if (code <= 0x7FF) {
+        return 2;
+    }
+    if (code <= 0xFFFF) {
+        return 3;
+    }
+    return 4;
 }
 
 // True for a UTF-8 continuation byte (`10xxxxxx`).
 @MustUse
 fn _isContinuation(value: int): bool {
-  return (value & 0xC0) == 0x80;
+    return (value & 0xC0) == 0x80;
 }
 
 // The UTF-8 bytes of a string.
@@ -128,13 +128,13 @@ fn _isContinuation(value: int): bool {
 /** Encodes the UTF-8 bytes of `s` as an array. */
 @MustUse
 fn fromString(s: string): array {
-  let out = [];
-  for ch in s {
-    for value in _utf8Bytes(ord(ch)) {
-      out[len(out)] = value;
+    let out = [];
+    for ch in s {
+        for value in _utf8Bytes(ord(ch)) {
+            out[len(out)] = value;
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // The number of UTF-8 bytes a string occupies.
@@ -143,11 +143,11 @@ fn fromString(s: string): array {
 /** Returns the number of UTF-8 bytes in `s`. */
 @MustUse
 fn byteLength(s: string): int {
-  var total = 0;
-  for ch in s {
-    total = total + _utf8Length(ord(ch));
-  }
-  return total;
+    var total = 0;
+    for ch in s {
+        total = total + _utf8Length(ord(ch));
+    }
+    return total;
 }
 
 // Decodes UTF-8 bytes to a string. Raises on a truncated sequence, an
@@ -157,65 +157,65 @@ fn byteLength(s: string): int {
 /** Decodes a UTF-8 byte array; invalid UTF-8 raises. */
 @MustUse
 fn toString(bytes: array): string {
-  _checkBytes(bytes);
-  var out = "";
-  var i = 0;
-  while (i < len(bytes)) {
-    let first = bytes[i];
-    var code = 0;
-    if (first < 0x80) {
-      code = first;
-      i = i + 1;
-    } else if (first >= 0xC2 && first <= 0xDF) {
-      if (i + 1 >= len(bytes) || !_isContinuation(bytes[i + 1])) {
-        panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
-      }
-      code = ((first & 0x1F) << 6) | (bytes[i + 1] & 0x3F);
-      i = i + 2;
-    } else if (first >= 0xE0 && first <= 0xEF) {
-      if (i + 2 >= len(bytes)
-      || !_isContinuation(bytes[i + 1])
-      || !_isContinuation(bytes[i + 2])) {
-        panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
-      }
-      code = ((first & 0x0F) << 12)
-      | ((bytes[i + 1] & 0x3F) << 6)
-      | (bytes[i + 2] & 0x3F);
-      if (code < 0x800) {
-        panic("std.bytes.toString: overlong UTF-8 at byte " + str(i));
-      }
-      if (code >= 0xD800 && code <= 0xDFFF) {
-        panic("std.bytes.toString: UTF-8 encodes a surrogate at byte " + str(i));
-      }
-      i = i + 3;
-    } else if (first >= 0xF0 && first <= 0xF4) {
-      if (i + 3 >= len(bytes)
-      || !_isContinuation(bytes[i + 1])
-      || !_isContinuation(bytes[i + 2])
-      || !_isContinuation(bytes[i + 3])) {
-        panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
-      }
-      code = ((first & 0x07) << 18)
-      | ((bytes[i + 1] & 0x3F) << 12)
-      | ((bytes[i + 2] & 0x3F) << 6)
-      | (bytes[i + 3] & 0x3F);
-      if (code < 0x10000 || code > 0x10FFFF) {
-        panic("std.bytes.toString: invalid UTF-8 code point at byte " + str(i));
-      }
-      i = i + 4;
-    } else {
-      panic("std.bytes.toString: invalid UTF-8 byte at offset " + str(i));
+    _checkBytes(bytes);
+    var out = "";
+    var i = 0;
+    while (i < len(bytes)) {
+        let first = bytes[i];
+        var code = 0;
+        if (first < 0x80) {
+            code = first;
+            i = i + 1;
+        } else if (first >= 0xC2 && first <= 0xDF) {
+            if (i + 1 >= len(bytes) || !_isContinuation(bytes[i + 1])) {
+                panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
+            }
+            code = ((first & 0x1F) << 6) | (bytes[i + 1] & 0x3F);
+            i = i + 2;
+        } else if (first >= 0xE0 && first <= 0xEF) {
+            if (i + 2 >= len(bytes)
+            || !_isContinuation(bytes[i + 1])
+            || !_isContinuation(bytes[i + 2])) {
+                panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
+            }
+            code = ((first & 0x0F) << 12)
+            | ((bytes[i + 1] & 0x3F) << 6)
+            | (bytes[i + 2] & 0x3F);
+            if (code < 0x800) {
+                panic("std.bytes.toString: overlong UTF-8 at byte " + str(i));
+            }
+            if (code >= 0xD800 && code <= 0xDFFF) {
+                panic("std.bytes.toString: UTF-8 encodes a surrogate at byte " + str(i));
+            }
+            i = i + 3;
+        } else if (first >= 0xF0 && first <= 0xF4) {
+            if (i + 3 >= len(bytes)
+            || !_isContinuation(bytes[i + 1])
+            || !_isContinuation(bytes[i + 2])
+            || !_isContinuation(bytes[i + 3])) {
+                panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
+            }
+            code = ((first & 0x07) << 18)
+            | ((bytes[i + 1] & 0x3F) << 12)
+            | ((bytes[i + 2] & 0x3F) << 6)
+            | (bytes[i + 3] & 0x3F);
+            if (code < 0x10000 || code > 0x10FFFF) {
+                panic("std.bytes.toString: invalid UTF-8 code point at byte " + str(i));
+            }
+            i = i + 4;
+        } else {
+            panic("std.bytes.toString: invalid UTF-8 byte at offset " + str(i));
+        }
+        out = out + chr(code);
     }
-    out = out + chr(code);
-  }
-  return out;
+    return out;
 }
 
 // --- hexadecimal ------------------------------------------------------------
 
 @MustUse
 fn _hexDigit(value: int): string {
-  return value < 10 ? chr(48 + value) : chr(87 + value);
+    return value < 10 ? chr(48 + value) : chr(87 + value);
 }
 
 // Lowercase hexadecimal for a byte array.
@@ -224,12 +224,12 @@ fn _hexDigit(value: int): string {
 /** Returns the lower-case hexadecimal text of `bytes`. */
 @MustUse
 fn hexEncode(bytes: array): string {
-  _checkBytes(bytes);
-  var out = "";
-  for value in bytes {
-    out = out + _hexDigit(value >> 4) + _hexDigit(value & 0x0F);
-  }
-  return out;
+    _checkBytes(bytes);
+    var out = "";
+    for value in bytes {
+        out = out + _hexDigit(value >> 4) + _hexDigit(value & 0x0F);
+    }
+    return out;
 }
 
 // Decodes hexadecimal, accepting either case. Raises on an odd length or a
@@ -239,21 +239,21 @@ fn hexEncode(bytes: array): string {
 /** Decodes hexadecimal text (either case, an optional `0x`) into bytes. */
 @MustUse
 fn hexDecode(text: string): array {
-  if (len(text) % 2 != 0) {
-    panic("std.bytes.hexDecode: expected an even number of digits");
-  }
-  let out = [];
-  var i = 0;
-  while (i < len(text)) {
-    let high = _ctype.hexValue(text[i]);
-    let low = _ctype.hexValue(text[i + 1]);
-    if (high < 0 || low < 0) {
-      panic("std.bytes.hexDecode: invalid hexadecimal digit at position " + str(i));
+    if (len(text) % 2 != 0) {
+        panic("std.bytes.hexDecode: expected an even number of digits");
     }
-    out[len(out)] = high * 16 + low;
-    i = i + 2;
-  }
-  return out;
+    let out = [];
+    var i = 0;
+    while (i < len(text)) {
+        let high = _ctype.hexValue(text[i]);
+        let low = _ctype.hexValue(text[i + 1]);
+        if (high < 0 || low < 0) {
+            panic("std.bytes.hexDecode: invalid hexadecimal digit at position " + str(i));
+        }
+        out[len(out)] = high * 16 + low;
+        i = i + 2;
+    }
+    return out;
 }
 
 // --- Base64 -----------------------------------------------------------------
@@ -263,58 +263,58 @@ const _B64_URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 
 @MustUse
 fn _b64Value(c: string, urlSafe: bool): int {
-  let code = ord(c);
-  if (code >= 65 && code <= 90) {
-    return code - 65;
-  }
-  if (code >= 97 && code <= 122) {
-    return code - 71;
-  }
-  if (code >= 48 && code <= 57) {
-    return code + 4;
-  }
-  if (c == "+" || (urlSafe && c == "-")) {
-    return 62;
-  }
-  if (c == "/" || (urlSafe && c == "_")) {
-    return 63;
-  }
-  return -1;
+    let code = ord(c);
+    if (code >= 65 && code <= 90) {
+        return code - 65;
+    }
+    if (code >= 97 && code <= 122) {
+        return code - 71;
+    }
+    if (code >= 48 && code <= 57) {
+        return code + 4;
+    }
+    if (c == "+" || (urlSafe && c == "-")) {
+        return 62;
+    }
+    if (c == "/" || (urlSafe && c == "_")) {
+        return 63;
+    }
+    return -1;
 }
 
 @MustUse
 fn _base64Encode(bytes: array, alphabet: string, padded: bool): string {
-  _checkBytes(bytes);
-  var out = "";
-  var i = 0;
-  while (i + 2 < len(bytes)) {
-    let a = bytes[i];
-    let b = bytes[i + 1];
-    let c = bytes[i + 2];
-    out = out + alphabet[a >> 2]
-    + alphabet[((a & 0x03) << 4) | (b >> 4)]
-    + alphabet[((b & 0x0F) << 2) | (c >> 6)]
-    + alphabet[c & 0x3F];
-    i = i + 3;
-  }
-  let remaining = len(bytes) - i;
-  if (remaining == 1) {
-    let a = bytes[i];
-    out = out + alphabet[a >> 2] + alphabet[(a & 0x03) << 4];
-    if (padded) {
-      out = out + "==";
+    _checkBytes(bytes);
+    var out = "";
+    var i = 0;
+    while (i + 2 < len(bytes)) {
+        let a = bytes[i];
+        let b = bytes[i + 1];
+        let c = bytes[i + 2];
+        out = out + alphabet[a >> 2]
+        + alphabet[((a & 0x03) << 4) | (b >> 4)]
+        + alphabet[((b & 0x0F) << 2) | (c >> 6)]
+        + alphabet[c & 0x3F];
+        i = i + 3;
     }
-  } else if (remaining == 2) {
-    let a = bytes[i];
-    let b = bytes[i + 1];
-    out = out + alphabet[a >> 2]
-    + alphabet[((a & 0x03) << 4) | (b >> 4)]
-    + alphabet[(b & 0x0F) << 2];
-    if (padded) {
-      out = out + "=";
+    let remaining = len(bytes) - i;
+    if (remaining == 1) {
+        let a = bytes[i];
+        out = out + alphabet[a >> 2] + alphabet[(a & 0x03) << 4];
+        if (padded) {
+            out = out + "==";
+        }
+    } else if (remaining == 2) {
+        let a = bytes[i];
+        let b = bytes[i + 1];
+        out = out + alphabet[a >> 2]
+        + alphabet[((a & 0x03) << 4) | (b >> 4)]
+        + alphabet[(b & 0x0F) << 2];
+        if (padded) {
+            out = out + "=";
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // Standard Base64 with `=` padding.
@@ -323,84 +323,84 @@ fn _base64Encode(bytes: array, alphabet: string, padded: bool): string {
 /** Encodes `bytes` with the RFC 4648 Base64 alphabet, padded. */
 @MustUse
 fn base64Encode(bytes: array): string {
-  return _base64Encode(bytes, _B64_STANDARD, true);
+    return _base64Encode(bytes, _B64_STANDARD, true);
 }
 
 // URL-safe Base64 without padding, as used in URLs and JWT segments.
 /** Encodes `bytes` with the URL-safe Base64 alphabet, unpadded. */
 @MustUse
 fn base64UrlEncode(bytes: array): string {
-  return _base64Encode(bytes, _B64_URL, false);
+    return _base64Encode(bytes, _B64_URL, false);
 }
 
 @MustUse
 fn _base64Decode(text: string, urlSafe: bool): array {
-  var clean = "";
-  var padding = 0;
-  var sawPadding = false;
-  for c in text {
-    if (c == "=") {
-      sawPadding = true;
-      padding = padding + 1;
-    } else {
-      if (sawPadding) {
-        panic("std.bytes.base64Decode: padding must be at the end");
-      }
-      if (_b64Value(c, urlSafe) < 0) {
-        panic("std.bytes.base64Decode: invalid Base64 character '" + c + "'");
-      }
-      clean = clean + c;
+    var clean = "";
+    var padding = 0;
+    var sawPadding = false;
+    for c in text {
+        if (c == "=") {
+            sawPadding = true;
+            padding = padding + 1;
+        } else {
+            if (sawPadding) {
+                panic("std.bytes.base64Decode: padding must be at the end");
+            }
+            if (_b64Value(c, urlSafe) < 0) {
+                panic("std.bytes.base64Decode: invalid Base64 character '" + c + "'");
+            }
+            clean = clean + c;
+        }
     }
-  }
-  if (padding > 2) {
-    panic("std.bytes.base64Decode: too much padding");
-  }
-  if (padding > 0 && (len(clean) + padding) % 4 != 0) {
-    panic("std.bytes.base64Decode: invalid padding");
-  }
-  if (len(clean) % 4 == 1) {
-    panic("std.bytes.base64Decode: invalid Base64 length");
-  }
+    if (padding > 2) {
+        panic("std.bytes.base64Decode: too much padding");
+    }
+    if (padding > 0 && (len(clean) + padding) % 4 != 0) {
+        panic("std.bytes.base64Decode: invalid padding");
+    }
+    if (len(clean) % 4 == 1) {
+        panic("std.bytes.base64Decode: invalid Base64 length");
+    }
 
-  let out = [];
-  var i = 0;
-  while (i + 4 <= len(clean)) {
-    let a = _b64Value(clean[i], urlSafe);
-    let b = _b64Value(clean[i + 1], urlSafe);
-    let c = _b64Value(clean[i + 2], urlSafe);
-    let d = _b64Value(clean[i + 3], urlSafe);
-    out[len(out)] = (a << 2) | (b >> 4);
-    out[len(out)] = ((b & 0x0F) << 4) | (c >> 2);
-    out[len(out)] = ((c & 0x03) << 6) | d;
-    i = i + 4;
-  }
-  let remaining = len(clean) - i;
-  if (remaining == 2) {
-    let a = _b64Value(clean[i], urlSafe);
-    let b = _b64Value(clean[i + 1], urlSafe);
-    out[len(out)] = (a << 2) | (b >> 4);
-  } else if (remaining == 3) {
-    let a = _b64Value(clean[i], urlSafe);
-    let b = _b64Value(clean[i + 1], urlSafe);
-    let c = _b64Value(clean[i + 2], urlSafe);
-    out[len(out)] = (a << 2) | (b >> 4);
-    out[len(out)] = ((b & 0x0F) << 4) | (c >> 2);
-  }
-  return out;
+    let out = [];
+    var i = 0;
+    while (i + 4 <= len(clean)) {
+        let a = _b64Value(clean[i], urlSafe);
+        let b = _b64Value(clean[i + 1], urlSafe);
+        let c = _b64Value(clean[i + 2], urlSafe);
+        let d = _b64Value(clean[i + 3], urlSafe);
+        out[len(out)] = (a << 2) | (b >> 4);
+        out[len(out)] = ((b & 0x0F) << 4) | (c >> 2);
+        out[len(out)] = ((c & 0x03) << 6) | d;
+        i = i + 4;
+    }
+    let remaining = len(clean) - i;
+    if (remaining == 2) {
+        let a = _b64Value(clean[i], urlSafe);
+        let b = _b64Value(clean[i + 1], urlSafe);
+        out[len(out)] = (a << 2) | (b >> 4);
+    } else if (remaining == 3) {
+        let a = _b64Value(clean[i], urlSafe);
+        let b = _b64Value(clean[i + 1], urlSafe);
+        let c = _b64Value(clean[i + 2], urlSafe);
+        out[len(out)] = (a << 2) | (b >> 4);
+        out[len(out)] = ((b & 0x0F) << 4) | (c >> 2);
+    }
+    return out;
 }
 
 // Decodes standard Base64. Padded and unpadded input are both accepted.
 /** Decodes Base64 text in either alphabet, padded or not. */
 @MustUse
 fn base64Decode(text: string): array {
-  return _base64Decode(text, false);
+    return _base64Decode(text, false);
 }
 
 // Decodes URL-safe Base64, accepting optional padding.
 /** Decodes URL-safe Base64 text in either alphabet, padded or not. */
 @MustUse
 fn base64UrlDecode(text: string): array {
-  return _base64Decode(text, true);
+    return _base64Decode(text, true);
 }
 
 // --- fixed-width integers ---------------------------------------------------
@@ -409,201 +409,201 @@ fn base64UrlDecode(text: string): array {
 /** Reads a unsigned 8-bit integer at `offset`. */
 @MustUse
 fn readU8(bytes: array, offset: int): int {
-  _checkBytes(bytes);
-  _checkRange(bytes, offset, 1);
-  return bytes[offset];
+    _checkBytes(bytes);
+    _checkRange(bytes, offset, 1);
+    return bytes[offset];
 }
 
 // Reads one signed byte.
 /** Reads a signed 8-bit integer at `offset`. */
 @MustUse
 fn readI8(bytes: array, offset: int): int {
-  let value = readU8(bytes, offset);
-  return value >= 0x80 ? value - 0x100 : value;
+    let value = readU8(bytes, offset);
+    return value >= 0x80 ? value - 0x100 : value;
 }
 
 // Reads a little-endian unsigned 16-bit integer.
 /** Reads a unsigned 16-bit little-endian integer at `offset`. */
 @MustUse
 fn readU16LE(bytes: array, offset: int): int {
-  _checkBytes(bytes);
-  _checkRange(bytes, offset, 2);
-  return bytes[offset] + bytes[offset + 1] * 0x100;
+    _checkBytes(bytes);
+    _checkRange(bytes, offset, 2);
+    return bytes[offset] + bytes[offset + 1] * 0x100;
 }
 
 // Reads a big-endian unsigned 16-bit integer.
 /** Reads a unsigned 16-bit big-endian integer at `offset`. */
 @MustUse
 fn readU16BE(bytes: array, offset: int): int {
-  _checkBytes(bytes);
-  _checkRange(bytes, offset, 2);
-  return bytes[offset] * 0x100 + bytes[offset + 1];
+    _checkBytes(bytes);
+    _checkRange(bytes, offset, 2);
+    return bytes[offset] * 0x100 + bytes[offset + 1];
 }
 
 // Reads a little-endian signed 16-bit integer.
 /** Reads a signed 16-bit little-endian integer at `offset`. */
 @MustUse
 fn readI16LE(bytes: array, offset: int): int {
-  let value = readU16LE(bytes, offset);
-  return value >= 0x8000 ? value - 0x10000 : value;
+    let value = readU16LE(bytes, offset);
+    return value >= 0x8000 ? value - 0x10000 : value;
 }
 
 // Reads a big-endian signed 16-bit integer.
 /** Reads a signed 16-bit big-endian integer at `offset`. */
 @MustUse
 fn readI16BE(bytes: array, offset: int): int {
-  let value = readU16BE(bytes, offset);
-  return value >= 0x8000 ? value - 0x10000 : value;
+    let value = readU16BE(bytes, offset);
+    return value >= 0x8000 ? value - 0x10000 : value;
 }
 
 // Reads a little-endian unsigned 32-bit integer.
 /** Reads a unsigned 32-bit little-endian integer at `offset`. */
 @MustUse
 fn readU32LE(bytes: array, offset: int): int {
-  _checkBytes(bytes);
-  _checkRange(bytes, offset, 4);
-  return bytes[offset]
-  + bytes[offset + 1] * 0x100
-  + bytes[offset + 2] * 0x10000
-  + bytes[offset + 3] * 0x1000000;
+    _checkBytes(bytes);
+    _checkRange(bytes, offset, 4);
+    return bytes[offset]
+    + bytes[offset + 1] * 0x100
+    + bytes[offset + 2] * 0x10000
+    + bytes[offset + 3] * 0x1000000;
 }
 
 // Reads a big-endian unsigned 32-bit integer.
 /** Reads a unsigned 32-bit big-endian integer at `offset`. */
 @MustUse
 fn readU32BE(bytes: array, offset: int): int {
-  _checkBytes(bytes);
-  _checkRange(bytes, offset, 4);
-  return bytes[offset] * 0x1000000
-  + bytes[offset + 1] * 0x10000
-  + bytes[offset + 2] * 0x100
-  + bytes[offset + 3];
+    _checkBytes(bytes);
+    _checkRange(bytes, offset, 4);
+    return bytes[offset] * 0x1000000
+    + bytes[offset + 1] * 0x10000
+    + bytes[offset + 2] * 0x100
+    + bytes[offset + 3];
 }
 
 // Reads a little-endian signed 32-bit integer.
 /** Reads a signed 32-bit little-endian integer at `offset`. */
 @MustUse
 fn readI32LE(bytes: array, offset: int): int {
-  let value = readU32LE(bytes, offset);
-  return value >= 0x80000000 ? value - 0x100000000 : value;
+    let value = readU32LE(bytes, offset);
+    return value >= 0x80000000 ? value - 0x100000000 : value;
 }
 
 // Reads a big-endian signed 32-bit integer.
 /** Reads a signed 32-bit big-endian integer at `offset`. */
 @MustUse
 fn readI32BE(bytes: array, offset: int): int {
-  let value = readU32BE(bytes, offset);
-  return value >= 0x80000000 ? value - 0x100000000 : value;
+    let value = readU32BE(bytes, offset);
+    return value >= 0x80000000 ? value - 0x100000000 : value;
 }
 
 // Encodes an unsigned byte.
 /** Returns the bytes of a unsigned 8-bit `value`. */
 @MustUse
 fn writeU8(value: int): array {
-  if (value < 0 || value > 0xFF) {
-    panic("std.bytes.writeU8: value must be in 0..255");
-  }
-  return [value];
+    if (value < 0 || value > 0xFF) {
+        panic("std.bytes.writeU8: value must be in 0..255");
+    }
+    return [value];
 }
 
 // Encodes a signed byte.
 /** Returns the bytes of a signed 8-bit `value`. */
 @MustUse
 fn writeI8(value: int): array {
-  if (value < -0x80 || value > 0x7F) {
-    panic("std.bytes.writeI8: value must be in -128..127");
-  }
-  return [value < 0 ? value + 0x100 : value];
+    if (value < -0x80 || value > 0x7F) {
+        panic("std.bytes.writeI8: value must be in -128..127");
+    }
+    return [value < 0 ? value + 0x100 : value];
 }
 
 // Encodes a little-endian unsigned 16-bit integer.
 /** Returns the bytes of a unsigned 16-bit little-endian `value`. */
 @MustUse
 fn writeU16LE(value: int): array {
-  if (value < 0 || value > 0xFFFF) {
-    panic("std.bytes.writeU16LE: value must be in 0..65535");
-  }
-  return [value & 0xFF, (value >> 8) & 0xFF];
+    if (value < 0 || value > 0xFFFF) {
+        panic("std.bytes.writeU16LE: value must be in 0..65535");
+    }
+    return [value & 0xFF, (value >> 8) & 0xFF];
 }
 
 // Encodes a big-endian unsigned 16-bit integer.
 /** Returns the bytes of a unsigned 16-bit big-endian `value`. */
 @MustUse
 fn writeU16BE(value: int): array {
-  if (value < 0 || value > 0xFFFF) {
-    panic("std.bytes.writeU16BE: value must be in 0..65535");
-  }
-  return [(value >> 8) & 0xFF, value & 0xFF];
+    if (value < 0 || value > 0xFFFF) {
+        panic("std.bytes.writeU16BE: value must be in 0..65535");
+    }
+    return [(value >> 8) & 0xFF, value & 0xFF];
 }
 
 // Encodes a little-endian signed 16-bit integer.
 /** Returns the bytes of a signed 16-bit little-endian `value`. */
 @MustUse
 fn writeI16LE(value: int): array {
-  if (value < -0x8000 || value > 0x7FFF) {
-    panic("std.bytes.writeI16LE: value must be in -32768..32767");
-  }
-  return writeU16LE(value < 0 ? value + 0x10000 : value);
+    if (value < -0x8000 || value > 0x7FFF) {
+        panic("std.bytes.writeI16LE: value must be in -32768..32767");
+    }
+    return writeU16LE(value < 0 ? value + 0x10000 : value);
 }
 
 // Encodes a big-endian signed 16-bit integer.
 /** Returns the bytes of a signed 16-bit big-endian `value`. */
 @MustUse
 fn writeI16BE(value: int): array {
-  if (value < -0x8000 || value > 0x7FFF) {
-    panic("std.bytes.writeI16BE: value must be in -32768..32767");
-  }
-  return writeU16BE(value < 0 ? value + 0x10000 : value);
+    if (value < -0x8000 || value > 0x7FFF) {
+        panic("std.bytes.writeI16BE: value must be in -32768..32767");
+    }
+    return writeU16BE(value < 0 ? value + 0x10000 : value);
 }
 
 // Encodes a little-endian unsigned 32-bit integer.
 /** Returns the bytes of a unsigned 32-bit little-endian `value`. */
 @MustUse
 fn writeU32LE(value: int): array {
-  if (value < 0 || value > 0xFFFFFFFF) {
-    panic("std.bytes.writeU32LE: value must be in 0..4294967295");
-  }
-  return [
-  value & 0xFF,
-  (value >> 8) & 0xFF,
-  (value >> 16) & 0xFF,
-  (value >> 24) & 0xFF
-  ];
+    if (value < 0 || value > 0xFFFFFFFF) {
+        panic("std.bytes.writeU32LE: value must be in 0..4294967295");
+    }
+    return [
+    value & 0xFF,
+    (value >> 8) & 0xFF,
+    (value >> 16) & 0xFF,
+    (value >> 24) & 0xFF
+    ];
 }
 
 // Encodes a big-endian unsigned 32-bit integer.
 /** Returns the bytes of a unsigned 32-bit big-endian `value`. */
 @MustUse
 fn writeU32BE(value: int): array {
-  if (value < 0 || value > 0xFFFFFFFF) {
-    panic("std.bytes.writeU32BE: value must be in 0..4294967295");
-  }
-  return [
-  (value >> 24) & 0xFF,
-  (value >> 16) & 0xFF,
-  (value >> 8) & 0xFF,
-  value & 0xFF
-  ];
+    if (value < 0 || value > 0xFFFFFFFF) {
+        panic("std.bytes.writeU32BE: value must be in 0..4294967295");
+    }
+    return [
+    (value >> 24) & 0xFF,
+    (value >> 16) & 0xFF,
+    (value >> 8) & 0xFF,
+    value & 0xFF
+    ];
 }
 
 // Encodes a little-endian signed 32-bit integer.
 /** Returns the bytes of a signed 32-bit little-endian `value`. */
 @MustUse
 fn writeI32LE(value: int): array {
-  if (value < -0x80000000 || value > 0x7FFFFFFF) {
-    panic("std.bytes.writeI32LE: value must be in -2147483648..2147483647");
-  }
-  return writeU32LE(value < 0 ? value + 0x100000000 : value);
+    if (value < -0x80000000 || value > 0x7FFFFFFF) {
+        panic("std.bytes.writeI32LE: value must be in -2147483648..2147483647");
+    }
+    return writeU32LE(value < 0 ? value + 0x100000000 : value);
 }
 
 // Encodes a big-endian signed 32-bit integer.
 /** Returns the bytes of a signed 32-bit big-endian `value`. */
 @MustUse
 fn writeI32BE(value: int): array {
-  if (value < -0x80000000 || value > 0x7FFFFFFF) {
-    panic("std.bytes.writeI32BE: value must be in -2147483648..2147483647");
-  }
-  return writeU32BE(value < 0 ? value + 0x100000000 : value);
+    if (value < -0x80000000 || value > 0x7FFFFFFF) {
+        panic("std.bytes.writeI32BE: value must be in -2147483648..2147483647");
+    }
+    return writeU32BE(value < 0 ? value + 0x100000000 : value);
 }
 
 // --- 64-bit integers --------------------------------------------------------
@@ -613,32 +613,32 @@ fn writeI32BE(value: int): array {
 /** Reads a 64-bit little-endian integer at `offset`; above 2^63-1 the value is the corresponding negative `int`. */
 @MustUse
 fn readU64LE(bytes: array, offset: int): int {
-  _checkBytes(bytes);
-  _checkRange(bytes, offset, 8);
-  return bytes[offset]
-  | (bytes[offset + 1] << 8)
-  | (bytes[offset + 2] << 16)
-  | (bytes[offset + 3] << 24)
-  | (bytes[offset + 4] << 32)
-  | (bytes[offset + 5] << 40)
-  | (bytes[offset + 6] << 48)
-  | (bytes[offset + 7] << 56);
+    _checkBytes(bytes);
+    _checkRange(bytes, offset, 8);
+    return bytes[offset]
+    | (bytes[offset + 1] << 8)
+    | (bytes[offset + 2] << 16)
+    | (bytes[offset + 3] << 24)
+    | (bytes[offset + 4] << 32)
+    | (bytes[offset + 5] << 40)
+    | (bytes[offset + 6] << 48)
+    | (bytes[offset + 7] << 56);
 }
 
 // Reads a big-endian 64-bit integer.
 /** Reads a 64-bit big-endian integer at `offset`; above 2^63-1 the value is the corresponding negative `int`. */
 @MustUse
 fn readU64BE(bytes: array, offset: int): int {
-  _checkBytes(bytes);
-  _checkRange(bytes, offset, 8);
-  return (bytes[offset] << 56)
-  | (bytes[offset + 1] << 48)
-  | (bytes[offset + 2] << 40)
-  | (bytes[offset + 3] << 32)
-  | (bytes[offset + 4] << 24)
-  | (bytes[offset + 5] << 16)
-  | (bytes[offset + 6] << 8)
-  | bytes[offset + 7];
+    _checkBytes(bytes);
+    _checkRange(bytes, offset, 8);
+    return (bytes[offset] << 56)
+    | (bytes[offset + 1] << 48)
+    | (bytes[offset + 2] << 40)
+    | (bytes[offset + 3] << 32)
+    | (bytes[offset + 4] << 24)
+    | (bytes[offset + 5] << 16)
+    | (bytes[offset + 6] << 8)
+    | bytes[offset + 7];
 }
 
 // The signed and unsigned 64-bit reads answer the same bit pattern; the name
@@ -646,13 +646,13 @@ fn readU64BE(bytes: array, offset: int): int {
 /** Reads a signed 64-bit little-endian integer at `offset`. */
 @MustUse
 fn readI64LE(bytes: array, offset: int): int {
-  return readU64LE(bytes, offset);
+    return readU64LE(bytes, offset);
 }
 
 /** Reads a signed 64-bit big-endian integer at `offset`. */
 @MustUse
 fn readI64BE(bytes: array, offset: int): int {
-  return readU64BE(bytes, offset);
+    return readU64BE(bytes, offset);
 }
 
 // Encodes a little-endian 64-bit integer. Every `int` is a valid 64-bit
@@ -660,45 +660,45 @@ fn readI64BE(bytes: array, offset: int): int {
 /** Returns the bytes of a 64-bit little-endian `value`; a negative value is its two's complement. */
 @MustUse
 fn writeU64LE(value: int): array {
-  return [
-  value & 0xFF,
-  (value >> 8) & 0xFF,
-  (value >> 16) & 0xFF,
-  (value >> 24) & 0xFF,
-  (value >> 32) & 0xFF,
-  (value >> 40) & 0xFF,
-  (value >> 48) & 0xFF,
-  (value >> 56) & 0xFF
-  ];
+    return [
+    value & 0xFF,
+    (value >> 8) & 0xFF,
+    (value >> 16) & 0xFF,
+    (value >> 24) & 0xFF,
+    (value >> 32) & 0xFF,
+    (value >> 40) & 0xFF,
+    (value >> 48) & 0xFF,
+    (value >> 56) & 0xFF
+    ];
 }
 
 // Encodes a big-endian 64-bit integer.
 /** Returns the bytes of a 64-bit big-endian `value`; a negative value is its two's complement. */
 @MustUse
 fn writeU64BE(value: int): array {
-  return [
-  (value >> 56) & 0xFF,
-  (value >> 48) & 0xFF,
-  (value >> 40) & 0xFF,
-  (value >> 32) & 0xFF,
-  (value >> 24) & 0xFF,
-  (value >> 16) & 0xFF,
-  (value >> 8) & 0xFF,
-  value & 0xFF
-  ];
+    return [
+    (value >> 56) & 0xFF,
+    (value >> 48) & 0xFF,
+    (value >> 40) & 0xFF,
+    (value >> 32) & 0xFF,
+    (value >> 24) & 0xFF,
+    (value >> 16) & 0xFF,
+    (value >> 8) & 0xFF,
+    value & 0xFF
+    ];
 }
 
 // The signed and unsigned 64-bit writes emit the same bytes.
 /** Returns the bytes of a signed 64-bit little-endian `value`. */
 @MustUse
 fn writeI64LE(value: int): array {
-  return writeU64LE(value);
+    return writeU64LE(value);
 }
 
 /** Returns the bytes of a signed 64-bit big-endian `value`. */
 @MustUse
 fn writeI64BE(value: int): array {
-  return writeU64BE(value);
+    return writeU64BE(value);
 }
 
 // --- IEEE-754 floating point ------------------------------------------------
@@ -709,49 +709,49 @@ fn writeI64BE(value: int): array {
 /** Reads an IEEE-754 binary32 little-endian value at `offset`. */
 @MustUse
 fn readF32LE(bytes: array, offset: int): float {
-  return _bitsToFloat(readU32LE(bytes, offset));
+    return _bitsToFloat(readU32LE(bytes, offset));
 }
 
 /** Reads an IEEE-754 binary32 big-endian value at `offset`. */
 @MustUse
 fn readF32BE(bytes: array, offset: int): float {
-  return _bitsToFloat(readU32BE(bytes, offset));
+    return _bitsToFloat(readU32BE(bytes, offset));
 }
 
 /** Reads an IEEE-754 binary64 little-endian value at `offset`. */
 @MustUse
 fn readF64LE(bytes: array, offset: int): double {
-  return _bitsToDouble(readU64LE(bytes, offset));
+    return _bitsToDouble(readU64LE(bytes, offset));
 }
 
 /** Reads an IEEE-754 binary64 big-endian value at `offset`. */
 @MustUse
 fn readF64BE(bytes: array, offset: int): double {
-  return _bitsToDouble(readU64BE(bytes, offset));
+    return _bitsToDouble(readU64BE(bytes, offset));
 }
 
 /** Returns the bytes of an IEEE-754 binary32 little-endian `value`. */
 @MustUse
 fn writeF32LE(value: double): array {
-  return writeU32LE(_floatToBits(value));
+    return writeU32LE(_floatToBits(value));
 }
 
 /** Returns the bytes of an IEEE-754 binary32 big-endian `value`. */
 @MustUse
 fn writeF32BE(value: double): array {
-  return writeU32BE(_floatToBits(value));
+    return writeU32BE(_floatToBits(value));
 }
 
 /** Returns the bytes of an IEEE-754 binary64 little-endian `value`. */
 @MustUse
 fn writeF64LE(value: double): array {
-  return writeU64LE(_doubleToBits(value));
+    return writeU64LE(_doubleToBits(value));
 }
 
 /** Returns the bytes of an IEEE-754 binary64 big-endian `value`. */
 @MustUse
 fn writeF64BE(value: double): array {
-  return writeU64BE(_doubleToBits(value));
+    return writeU64BE(_doubleToBits(value));
 }
 
 // --- array helpers ----------------------------------------------------------
@@ -760,199 +760,199 @@ fn writeF64BE(value: double): array {
 /** Returns the concatenation of two byte arrays. */
 @MustUse
 fn concat(left: array, right: array): array {
-  _checkBytes(left);
-  _checkBytes(right);
-  let out = [];
-  for value in left {
-    out[len(out)] = value;
-  }
-  for value in right {
-    out[len(out)] = value;
-  }
-  return out;
+    _checkBytes(left);
+    _checkBytes(right);
+    let out = [];
+    for value in left {
+        out[len(out)] = value;
+    }
+    for value in right {
+        out[len(out)] = value;
+    }
+    return out;
 }
 
 // The bytes in `[start, end)`.
 /** Returns the bytes in `[start, end)`. */
 @MustUse
 fn slice(bytes: array, start: int, end: int): array {
-  _checkBytes(bytes);
-  if (start < 0 || end < start || end > len(bytes)) {
-    panic("std.bytes.slice: invalid range " + str(start) + ".." + str(end));
-  }
-  let out = [];
-  var i = start;
-  while (i < end) {
-    out[len(out)] = bytes[i];
-    i = i + 1;
-  }
-  return out;
+    _checkBytes(bytes);
+    if (start < 0 || end < start || end > len(bytes)) {
+        panic("std.bytes.slice: invalid range " + str(start) + ".." + str(end));
+    }
+    let out = [];
+    var i = start;
+    while (i < end) {
+        out[len(out)] = bytes[i];
+        i = i + 1;
+    }
+    return out;
 }
 
 // The first index of `needle` in `bytes`, or `-1`. An empty needle is at 0.
 /** Returns the first index of `needle` in `bytes`, or `-1`. */
 @MustUse
 fn indexOf(bytes: array, needle: array): int {
-  _checkBytes(bytes);
-  _checkBytes(needle);
-  if (len(needle) == 0) {
-    return 0;
-  }
-  if (len(needle) > len(bytes)) {
+    _checkBytes(bytes);
+    _checkBytes(needle);
+    if (len(needle) == 0) {
+        return 0;
+    }
+    if (len(needle) > len(bytes)) {
+        return -1;
+    }
+    var i = 0;
+    while (i + len(needle) <= len(bytes)) {
+        var j = 0;
+        var matches = true;
+        while (j < len(needle)) {
+            if (bytes[i + j] != needle[j]) {
+                matches = false;
+                break;
+            }
+            j = j + 1;
+        }
+        if (matches) {
+            return i;
+        }
+        i = i + 1;
+    }
     return -1;
-  }
-  var i = 0;
-  while (i + len(needle) <= len(bytes)) {
-    var j = 0;
-    var matches = true;
-    while (j < len(needle)) {
-      if (bytes[i + j] != needle[j]) {
-        matches = false;
-        break;
-      }
-      j = j + 1;
-    }
-    if (matches) {
-      return i;
-    }
-    i = i + 1;
-  }
-  return -1;
 }
 
 // True when `needle` occurs in `bytes`. The empty needle occurs everywhere.
 /** True when `bytes` contains `needle`. */
 @MustUse
 fn contains(bytes: array, needle: array): bool {
-  return indexOf(bytes, needle) >= 0;
+    return indexOf(bytes, needle) >= 0;
 }
 
 // True when `bytes` starts with `prefix`.
 /** True when `bytes` starts with `prefix`. */
 @MustUse
 fn startsWith(bytes: array, prefix: array): bool {
-  _checkBytes(bytes);
-  _checkBytes(prefix);
-  if (len(prefix) > len(bytes)) {
-    return false;
-  }
-  return slice(bytes, 0, len(prefix)) == prefix;
+    _checkBytes(bytes);
+    _checkBytes(prefix);
+    if (len(prefix) > len(bytes)) {
+        return false;
+    }
+    return slice(bytes, 0, len(prefix)) == prefix;
 }
 
 // True when `bytes` ends with `suffix`.
 /** True when `bytes` ends with `suffix`. */
 @MustUse
 fn endsWith(bytes: array, suffix: array): bool {
-  _checkBytes(bytes);
-  _checkBytes(suffix);
-  if (len(suffix) > len(bytes)) {
-    return false;
-  }
-  return slice(bytes, len(bytes) - len(suffix), len(bytes)) == suffix;
+    _checkBytes(bytes);
+    _checkBytes(suffix);
+    if (len(suffix) > len(bytes)) {
+        return false;
+    }
+    return slice(bytes, len(bytes) - len(suffix), len(bytes)) == suffix;
 }
 
 // True when both arrays hold the same bytes.
 /** True when both arrays hold the same bytes. */
 @MustUse
 fn equals(left: array, right: array): bool {
-  _checkBytes(left);
-  _checkBytes(right);
-  if (len(left) != len(right)) {
-    return false;
-  }
-  var i = 0;
-  while (i < len(left)) {
-    if (left[i] != right[i]) {
-      return false;
+    _checkBytes(left);
+    _checkBytes(right);
+    if (len(left) != len(right)) {
+        return false;
     }
-    i = i + 1;
-  }
-  return true;
+    var i = 0;
+    while (i < len(left)) {
+        if (left[i] != right[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
 }
 
 // Lexicographic comparison: `-1`, `0` or `1`.
 /** Returns `-1`, `0` or `1` for the lexicographic order of the two arrays. */
 @MustUse
 fn compare(left: array, right: array): int {
-  _checkBytes(left);
-  _checkBytes(right);
-  var i = 0;
-  while (i < len(left) && i < len(right)) {
-    if (left[i] < right[i]) {
-      return -1;
+    _checkBytes(left);
+    _checkBytes(right);
+    var i = 0;
+    while (i < len(left) && i < len(right)) {
+        if (left[i] < right[i]) {
+            return -1;
+        }
+        if (left[i] > right[i]) {
+            return 1;
+        }
+        i = i + 1;
     }
-    if (left[i] > right[i]) {
-      return 1;
+    if (len(left) < len(right)) {
+        return -1;
     }
-    i = i + 1;
-  }
-  if (len(left) < len(right)) {
-    return -1;
-  }
-  if (len(left) > len(right)) {
-    return 1;
-  }
-  return 0;
+    if (len(left) > len(right)) {
+        return 1;
+    }
+    return 0;
 }
 
 // A new array with the bytes in reverse order.
 /** Returns a reversed copy. */
 @MustUse
 fn reversed(bytes: array): array {
-  _checkBytes(bytes);
-  let out = [];
-  var i = len(bytes) - 1;
-  while (i >= 0) {
-    out[len(out)] = bytes[i];
-    i = i - 1;
-  }
-  return out;
+    _checkBytes(bytes);
+    let out = [];
+    var i = len(bytes) - 1;
+    while (i >= 0) {
+        out[len(out)] = bytes[i];
+        i = i - 1;
+    }
+    return out;
 }
 
 // `bytes` repeated `count` times.
 /** Returns `bytes` repeated `count` times. */
 @MustUse
 fn repeat(bytes: array, count: int): array {
-  _checkBytes(bytes);
-  if (count < 0) {
-    panic("std.bytes.repeat: count must not be negative");
-  }
-  let out = [];
-  var n = 0;
-  while (n < count) {
-    for value in bytes {
-      out[len(out)] = value;
+    _checkBytes(bytes);
+    if (count < 0) {
+        panic("std.bytes.repeat: count must not be negative");
     }
-    n = n + 1;
-  }
-  return out;
+    let out = [];
+    var n = 0;
+    while (n < count) {
+        for value in bytes {
+            out[len(out)] = value;
+        }
+        n = n + 1;
+    }
+    return out;
 }
 
 // A new array of `count` zero bytes. A negative count is a runtime error.
 /** Returns `count` zero bytes. */
 @MustUse
 fn zero(count: int): array {
-  if (count < 0) {
-    panic("std.bytes.zero: count must not be negative");
-  }
-  let out = [];
-  var i = 0;
-  while (i < count) {
-    out[len(out)] = 0;
-    i = i + 1;
-  }
-  return out;
+    if (count < 0) {
+        panic("std.bytes.zero: count must not be negative");
+    }
+    let out = [];
+    var i = 0;
+    while (i < count) {
+        out[len(out)] = 0;
+        i = i + 1;
+    }
+    return out;
 }
 
 // True when every byte is below `0x80`.
 /** True when every byte is below `0x80`. */
 @MustUse
 fn isAscii(bytes: array): bool {
-  _checkBytes(bytes);
-  for value in bytes {
-    if (value >= 0x80) {
-      return false;
+    _checkBytes(bytes);
+    for value in bytes {
+        if (value >= 0x80) {
+            return false;
+        }
     }
-  }
-  return true;
+    return true;
 }

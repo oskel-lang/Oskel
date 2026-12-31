@@ -70,7 +70,7 @@ print("zipped  = ${zip(map(sales, (s: any) => s.amount), map(sales, (s: any) => 
 // Group the sales by region: a map from region to the sales in it.
 let byRegion = groupBy(sales, (s: any) => s.region);
 for region, group in byRegion {
-  print("region  = ${region}: n=${len(group)} total=${sumBy(group, (s: any) => s.amount)}");
+    print("region  = ${region}: n=${len(group)} total=${sumBy(group, (s: any) => s.amount)}");
 }
 print("counts  = ${countBy(sales, (s: any) => s.region)}");
 
@@ -92,7 +92,7 @@ print("regions = ${sort(unique(map(sales, (s: any) => s.region)))}");
 // `for k, v` (it is not an array), then the groups are sorted by size.
 var groups = [];
 for region, group in byRegion {
-  groups[len(groups)] = group;
+    groups[len(groups)] = group;
 }
 let busiest = sortByKey(groups, (group: any) => -len(group));
 print("busiest = ${len(busiest)} groups, largest ${len(busiest[0])}");
@@ -121,7 +121,7 @@ print("queue   = ${queue.dequeue()} left=${queue.toArray()}");
 
 let regions = Set();
 for region in map(sales, (s: any) => s.region) {
-  regions.add(region);
+    regions.add(region);
 }
 print("set     = ${regions.size()} regions: ${regions.toArray()}");
 
@@ -174,7 +174,7 @@ print("linkedStack = ${linkedStack.toArray()} top=${linkedStack.pop()}");
 
 let regionBag = Bag();
 for sale in sales {
-  regionBag.add(sale.region);
+    regionBag.add(sale.region);
 }
 print("bag     = ${regionBag.count("north")} north, ${regionBag.uniqueSize()} distinct");
 

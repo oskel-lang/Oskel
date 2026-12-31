@@ -21,14 +21,14 @@ let Date = DateClass;
 /** Returns today's civil date at the host offset. */
 @MustUse
 fn today(): any {
-  let d = dt.today();
-  return Date(d.year, d.month, d.day);
+    let d = dt.today();
+    return Date(d.year, d.month, d.day);
 }
 
 // The civil date `seconds` since the Unix epoch falls on, at UTC.
 /** Returns the civil date of an epoch second count. */
 @MustUse
 fn fromEpoch(seconds: int): any {
-  let d = dt.fromEpoch(seconds);
-  return Date(d.year, d.month, d.day);
+    let d = dt.fromEpoch(seconds);
+    return Date(d.year, d.month, d.day);
 }

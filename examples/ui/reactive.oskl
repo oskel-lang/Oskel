@@ -26,10 +26,10 @@ let countLabel = ui.Text("Count: 0", 28);
 let doubleLabel = ui.Text("Double: 0", 16);
 
 ui.bind(count, (value: any) => {
-  countLabel.content = "Count: " + str(value);
+    countLabel.content = "Count: " + str(value);
 });
 ui.bind(doubled, (value: any) => {
-  doubleLabel.content = "Double: " + str(value);
+    doubleLabel.content = "Double: " + str(value);
 });
 
 let root = ui.Window("Reactive counter", WIDTH, HEIGHT,
@@ -49,15 +49,15 @@ ui.layout(root, WIDTH, HEIGHT);
 
 let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
-  // `tools/capture_ui_screenshots.py` renders this display list without SDL3.
-  print(json.stringify({
-    "width": WIDTH,
-    "height": HEIGHT,
-    "background": root.background,
-    "commands": ui.commands(root),
-    "tree": ui.describe(root),
-  }));
+    // `tools/capture_ui_screenshots.py` renders this display list without SDL3.
+    print(json.stringify({
+        "width": WIDTH,
+        "height": HEIGHT,
+        "background": root.background,
+        "commands": ui.commands(root),
+        "tree": ui.describe(root),
+    }));
 } else {
-  // maxFrames <= 0 runs until the window closes or Escape is pressed.
-  ui_window.run("Reactive counter", root, WIDTH, HEIGHT, 0);
+    // maxFrames <= 0 runs until the window closes or Escape is pressed.
+    ui_window.run("Reactive counter", root, WIDTH, HEIGHT, 0);
 }

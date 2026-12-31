@@ -41,71 +41,71 @@ import std.ctype as _ctype;
 
 // The index of the first `ch` in `text`, or -1.
 fn _indexOfChar(text: string, ch: string): int {
-  var i = 0;
-  while (i < len(text)) {
-    if (text[i] == ch) {
-      return i;
+    var i = 0;
+    while (i < len(text)) {
+        if (text[i] == ch) {
+            return i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return -1;
+    return -1;
 }
 
 // `text` cut at every `sep`. A separator at either end produces an empty part,
 // so `_splitOn("a:", ":")` is `["a", ""]` -- the caller decides whether an
 // empty part is valid.
 fn _splitOn(text: string, sep: string): array {
-  let parts = [];
-  var start = 0;
-  var i = 0;
-  while (i < len(text)) {
-    if (text[i] == sep) {
-      parts[len(parts)] = text[start: i];
-      start = i + 1;
+    let parts = [];
+    var start = 0;
+    var i = 0;
+    while (i < len(text)) {
+        if (text[i] == sep) {
+            parts[len(parts)] = text[start: i];
+            start = i + 1;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  parts[len(parts)] = text[start: len(text)];
-  return parts;
+    parts[len(parts)] = text[start: len(text)];
+    return parts;
 }
 
 // --- IPv4 -------------------------------------------------------------------
 
 // One dotted-quad part, or -1 when it is not a decimal octet in `0..255`.
 fn _parseOctet(text: string): int {
-  if (text == "" || len(text) > 3) {
-    return -1;
-  }
-  if (len(text) > 1 && text[0] == "0") {
-    return -1;
-  }
-  var value = 0;
-  for c in text {
-    if (!_ctype.isAsciiDigit(c)) {
-      return -1;
+    if (text == "" || len(text) > 3) {
+        return -1;
     }
-    value = value * 10 + (ord(c) - 48);
-  }
-  if (value > 255) {
-    return -1;
-  }
-  return value;
+    if (len(text) > 1 && text[0] == "0") {
+        return -1;
+    }
+    var value = 0;
+    for c in text {
+        if (!_ctype.isAsciiDigit(c)) {
+            return -1;
+        }
+        value = value * 10 + (ord(c) - 48);
+    }
+    if (value > 255) {
+        return -1;
+    }
+    return value;
 }
 
 fn _tryParseIPv4(text: any): int {
-  let parts = _splitOn(text, ".");
-  if (len(parts) != 4) {
-    return -1;
-  }
-  var value = 0;
-  for part in parts {
-    let octet = _parseOctet(part);
-    if (octet < 0) {
-      return -1;
+    let parts = _splitOn(text, ".");
+    if (len(parts) != 4) {
+        return -1;
     }
-    value = (value << 8) + octet;
-  }
-  return value;
+    var value = 0;
+    for part in parts {
+        let octet = _parseOctet(part);
+        if (octet < 0) {
+            return -1;
+        }
+        value = (value << 8) + octet;
+    }
+    return value;
 }
 
 // True when `text` is a dotted quad.
@@ -116,7 +116,7 @@ fn _tryParseIPv4(text: any): int {
 /** True when `text` is a dotted-quad IPv4 address. */
 @MustUse
 fn isIPv4(text: any): bool {
-  return _tryParseIPv4(text) >= 0;
+    return _tryParseIPv4(text) >= 0;
 }
 
 // A dotted quad as one `int` in `0..4294967295`.
@@ -127,11 +127,11 @@ fn isIPv4(text: any): bool {
 /** Parses a dotted-quad address into an `int` in host order. */
 @MustUse
 fn parseIPv4(text: any): int {
-  let value = _tryParseIPv4(text);
-  if (value < 0) {
-    panic("std.net.parseIPv4: expected a dotted quad, got '" + text + "'");
-  }
-  return value;
+    let value = _tryParseIPv4(text);
+    if (value < 0) {
+        panic("std.net.parseIPv4: expected a dotted quad, got '" + text + "'");
+    }
+    return value;
 }
 
 // The dotted-quad text of an address in `0..4294967295`.
@@ -141,109 +141,109 @@ fn parseIPv4(text: any): int {
 /** Formats an IPv4 `int` as a dotted quad. */
 @MustUse
 fn formatIPv4(value: int): string {
-  if (type(value) != "int" || value < 0 || value > 4294967295) {
-    panic("std.net.formatIPv4: expected an address in 0..4294967295, got '" + str(value) + "'");
-  }
-  return str((value >> 24) & 255) + "." + str((value >> 16) & 255) + "."
-  + str((value >> 8) & 255) + "." + str(value & 255);
+    if (type(value) != "int" || value < 0 || value > 4294967295) {
+        panic("std.net.formatIPv4: expected an address in 0..4294967295, got '" + str(value) + "'");
+    }
+    return str((value >> 24) & 255) + "." + str((value >> 16) & 255) + "."
+    + str((value >> 8) & 255) + "." + str(value & 255);
 }
 
 // --- IPv6 -------------------------------------------------------------------
 
 // One colon-separated group, or -1 when it is not one to four hex digits.
 fn _parseGroup(text: string): int {
-  if (text == "" || len(text) > 4) {
-    return -1;
-  }
-  var value = 0;
-  for c in text {
-    if (!_ctype.isAsciiHexDigit(c)) {
-      return -1;
+    if (text == "" || len(text) > 4) {
+        return -1;
     }
-    value = value * 16 + _ctype.hexValue(c);
-  }
-  return value;
+    var value = 0;
+    for c in text {
+        if (!_ctype.isAsciiHexDigit(c)) {
+            return -1;
+        }
+        value = value * 16 + _ctype.hexValue(c);
+    }
+    return value;
 }
 
 // The groups of one side of a `::`, or `nil` when the side is malformed. Only
 // the last part of the whole address may carry an embedded IPv4 tail, which is
 // why `allowIpv4Tail` is threaded through rather than assumed.
 fn _parseIPv6Side(text: string, allowIpv4Tail: bool): any {
-  if (text == "") {
-    return [];
-  }
-  let parts = _splitOn(text, ":");
-  let groups = [];
-  var index = 0;
-  while (index < len(parts)) {
-    let part = parts[index];
-    if (_indexOfChar(part, ".") >= 0) {
-      if (!allowIpv4Tail || index != len(parts) - 1) {
-        return nil;
-      }
-      let address = _tryParseIPv4(part);
-      if (address < 0) {
-        return nil;
-      }
-      groups[len(groups)] = (address >> 16) & 65535;
-      groups[len(groups)] = address & 65535;
-    } else {
-      let group = _parseGroup(part);
-      if (group < 0) {
-        return nil;
-      }
-      groups[len(groups)] = group;
+    if (text == "") {
+        return [];
     }
-    index = index + 1;
-  }
-  return groups;
+    let parts = _splitOn(text, ":");
+    let groups = [];
+    var index = 0;
+    while (index < len(parts)) {
+        let part = parts[index];
+        if (_indexOfChar(part, ".") >= 0) {
+            if (!allowIpv4Tail || index != len(parts) - 1) {
+                return nil;
+            }
+            let address = _tryParseIPv4(part);
+            if (address < 0) {
+                return nil;
+            }
+            groups[len(groups)] = (address >> 16) & 65535;
+            groups[len(groups)] = address & 65535;
+        } else {
+            let group = _parseGroup(part);
+            if (group < 0) {
+                return nil;
+            }
+            groups[len(groups)] = group;
+        }
+        index = index + 1;
+    }
+    return groups;
 }
 
 fn _tryParseIPv6(text: any): any {
-  if (text == "" || len(text) > 45) {
-    return nil;
-  }
-  var doubleColon = -1;
-  var i = 0;
-  while (i + 1 < len(text)) {
-    if (text[i] == ":" && text[i + 1] == ":") {
-      if (doubleColon >= 0) {
-        return nil; // at most one `::`
-      }
-      doubleColon = i;
-      i = i + 1;
+    if (text == "" || len(text) > 45) {
+        return nil;
     }
-    i = i + 1;
-  }
-  if (doubleColon < 0) {
-    let groups = _parseIPv6Side(text, true);
-    if (groups == nil || len(groups) != 8) {
-      return nil;
+    var doubleColon = -1;
+    var i = 0;
+    while (i + 1 < len(text)) {
+        if (text[i] == ":" && text[i + 1] == ":") {
+            if (doubleColon >= 0) {
+                return nil; // at most one `::`
+            }
+            doubleColon = i;
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    if (doubleColon < 0) {
+        let groups = _parseIPv6Side(text, true);
+        if (groups == nil || len(groups) != 8) {
+            return nil;
+        }
+        return groups;
+    }
+    let left = _parseIPv6Side(text[0: doubleColon], false);
+    let right = _parseIPv6Side(text[doubleColon + 2: len(text)], true);
+    if (left == nil || right == nil) {
+        return nil;
+    }
+    let zeros = 8 - len(left) - len(right);
+    if (zeros < 1) {
+        return nil; // `::` must stand for at least one zero group
+    }
+    let groups = [];
+    for group in left {
+        groups[len(groups)] = group;
+    }
+    var z = 0;
+    while (z < zeros) {
+        groups[len(groups)] = 0;
+        z = z + 1;
+    }
+    for group in right {
+        groups[len(groups)] = group;
     }
     return groups;
-  }
-  let left = _parseIPv6Side(text[0: doubleColon], false);
-  let right = _parseIPv6Side(text[doubleColon + 2: len(text)], true);
-  if (left == nil || right == nil) {
-    return nil;
-  }
-  let zeros = 8 - len(left) - len(right);
-  if (zeros < 1) {
-    return nil; // `::` must stand for at least one zero group
-  }
-  let groups = [];
-  for group in left {
-    groups[len(groups)] = group;
-  }
-  var z = 0;
-  while (z < zeros) {
-    groups[len(groups)] = 0;
-    z = z + 1;
-  }
-  for group in right {
-    groups[len(groups)] = group;
-  }
-  return groups;
 }
 
 // True when `text` is an IPv6 address, in either the compressed (`::`) or the
@@ -256,7 +256,7 @@ fn _tryParseIPv6(text: any): any {
 /** True when `text` is an IPv6 address. */
 @MustUse
 fn isIPv6(text: any): bool {
-  return _tryParseIPv6(text) != nil;
+    return _tryParseIPv6(text) != nil;
 }
 
 // An IPv6 address as eight groups of 16 bits.
@@ -266,24 +266,24 @@ fn isIPv6(text: any): bool {
 /** Parses an IPv6 address into eight 16-bit groups. */
 @MustUse
 fn parseIPv6(text: any): array {
-  let groups = _tryParseIPv6(text);
-  if (groups == nil) {
-    panic("std.net.parseIPv6: expected an IPv6 address, got '" + text + "'");
-  }
-  return groups;
+    let groups = _tryParseIPv6(text);
+    if (groups == nil) {
+        panic("std.net.parseIPv6: expected an IPv6 address, got '" + text + "'");
+    }
+    return groups;
 }
 
 fn _formatGroup(value: int): string {
-  if (value == 0) {
-    return "0";
-  }
-  let digits = "0123456789abcdef";
-  var text = "";
-  while (value > 0) {
-    text = digits[value % 16] + text;
-    value = value / 16;
-  }
-  return text;
+    if (value == 0) {
+        return "0";
+    }
+    let digits = "0123456789abcdef";
+    var text = "";
+    while (value > 0) {
+        text = digits[value % 16] + text;
+        value = value / 16;
+    }
+    return text;
 }
 
 // The RFC 5952 text of eight groups: lowercase, no leading zeros, and the
@@ -295,57 +295,57 @@ fn _formatGroup(value: int): string {
 /** Formats eight 16-bit groups as an IPv6 address, with `::` compression. */
 @MustUse
 fn formatIPv6(groups: array): string {
-  if (type(groups) != "array" || len(groups) != 8) {
-    panic("std.net.formatIPv6: expected eight groups, got '" + str(groups) + "'");
-  }
-  var index = 0;
-  while (index < 8) {
-    let group = groups[index];
-    if (type(group) != "int" || group < 0 || group > 65535) {
-      panic("std.net.formatIPv6: group " + str(index) + " is outside 0..65535");
+    if (type(groups) != "array" || len(groups) != 8) {
+        panic("std.net.formatIPv6: expected eight groups, got '" + str(groups) + "'");
     }
-    index = index + 1;
-  }
-  // The longest run of zero groups, and the first one when two runs tie.
-  var bestStart = -1;
-  var bestLength = 0;
-  var i = 0;
-  while (i < 8) {
-    if (groups[i] == 0) {
-      var j = i;
-      while (j < 8 && groups[j] == 0) {
-        j = j + 1;
-      }
-      if (j - i > bestLength) {
-        bestStart = i;
-        bestLength = j - i;
-      }
-      i = j;
-    } else {
-      i = i + 1;
+    var index = 0;
+    while (index < 8) {
+        let group = groups[index];
+        if (type(group) != "int" || group < 0 || group > 65535) {
+            panic("std.net.formatIPv6: group " + str(index) + " is outside 0..65535");
+        }
+        index = index + 1;
     }
-  }
-  if (bestLength < 2) {
-    bestStart = -1;
-  }
-  var text = "";
-  i = 0;
-  while (i < 8) {
-    if (i == bestStart) {
-      text = text + "::";
-      i = i + bestLength;
-      continue;
+    // The longest run of zero groups, and the first one when two runs tie.
+    var bestStart = -1;
+    var bestLength = 0;
+    var i = 0;
+    while (i < 8) {
+        if (groups[i] == 0) {
+            var j = i;
+            while (j < 8 && groups[j] == 0) {
+                j = j + 1;
+            }
+            if (j - i > bestLength) {
+                bestStart = i;
+                bestLength = j - i;
+            }
+            i = j;
+        } else {
+            i = i + 1;
+        }
     }
-    if (text != "" && text[len(text) - 1] != ":") {
-      text = text + ":";
+    if (bestLength < 2) {
+        bestStart = -1;
     }
-    text = text + _formatGroup(groups[i]);
-    i = i + 1;
-  }
-  if (text == "") {
-    return "::";
-  }
-  return text;
+    var text = "";
+    i = 0;
+    while (i < 8) {
+        if (i == bestStart) {
+            text = text + "::";
+            i = i + bestLength;
+            continue;
+        }
+        if (text != "" && text[len(text) - 1] != ":") {
+            text = text + ":";
+        }
+        text = text + _formatGroup(groups[i]);
+        i = i + 1;
+    }
+    if (text == "") {
+        return "::";
+    }
+    return text;
 }
 
 // --- addresses in general ---------------------------------------------------
@@ -358,26 +358,26 @@ fn formatIPv6(groups: array): string {
 /** True when `text` is an IPv4 or IPv6 address. */
 @MustUse
 fn isIP(text: any): bool {
-  return isIPv4(text) || isIPv6(text);
+    return isIPv4(text) || isIPv6(text);
 }
 
 // --- host and port ----------------------------------------------------------
 
 fn _parsePort(text: string): any {
-  if (text == "" || len(text) > 5) {
-    panic("std.net: expected a port in 0..65535, got '" + text + "'");
-  }
-  var value = 0;
-  for c in text {
-    if (!_ctype.isAsciiDigit(c)) {
-      panic("std.net: expected a port in 0..65535, got '" + text + "'");
+    if (text == "" || len(text) > 5) {
+        panic("std.net: expected a port in 0..65535, got '" + text + "'");
     }
-    value = value * 10 + (ord(c) - 48);
-  }
-  if (value > 65535) {
-    panic("std.net: expected a port in 0..65535, got '" + text + "'");
-  }
-  return value;
+    var value = 0;
+    for c in text {
+        if (!_ctype.isAsciiDigit(c)) {
+            panic("std.net: expected a port in 0..65535, got '" + text + "'");
+        }
+        value = value * 10 + (ord(c) - 48);
+    }
+    if (value > 65535) {
+        panic("std.net: expected a port in 0..65535, got '" + text + "'");
+    }
+    return value;
 }
 
 // A `host:port` pair split into `{host, port}`; `port` is `nil` when the text
@@ -392,43 +392,43 @@ fn _parsePort(text: string): any {
 /** Splits `host:port`, `[v6]:port` or a bare host into `{host, port}`. */
 @MustUse
 fn splitHostPort(text: any): map {
-  if (text == "") {
-    panic("std.net.splitHostPort: expected a host, got an empty string");
-  }
-  if (text[0] == "[") {
-    let close = _indexOfChar(text, "]");
-    if (close < 0) {
-      panic("std.net.splitHostPort: unterminated '[' in '" + text + "'");
+    if (text == "") {
+        panic("std.net.splitHostPort: expected a host, got an empty string");
     }
-    let host = text[1: close];
-    if (!isIPv6(host)) {
-      panic("std.net.splitHostPort: '" + host + "' is not an IPv6 address");
+    if (text[0] == "[") {
+        let close = _indexOfChar(text, "]");
+        if (close < 0) {
+            panic("std.net.splitHostPort: unterminated '[' in '" + text + "'");
+        }
+        let host = text[1: close];
+        if (!isIPv6(host)) {
+            panic("std.net.splitHostPort: '" + host + "' is not an IPv6 address");
+        }
+        if (close == len(text) - 1) {
+            return {host: host, port: nil};
+        }
+        if (text[close + 1] != ":") {
+            panic("std.net.splitHostPort: expected ':' after ']' in '" + text + "'");
+        }
+        return {host: host, port: _parsePort(text[close + 2: len(text)])};
     }
-    if (close == len(text) - 1) {
-      return {host: host, port: nil};
+    let colon = _indexOfChar(text, ":");
+    if (colon < 0) {
+        return {host: text, port: nil};
     }
-    if (text[close + 1] != ":") {
-      panic("std.net.splitHostPort: expected ':' after ']' in '" + text + "'");
+    // More than one colon is a bare IPv6 address, not a host and a port: the
+    // split would be ambiguous, and RFC 3986 requires the brackets instead.
+    if (_indexOfChar(text[colon + 1: len(text)], ":") >= 0) {
+        if (!isIPv6(text)) {
+            panic("std.net.splitHostPort: '" + text + "' is not an IPv6 address");
+        }
+        return {host: text, port: nil};
     }
-    return {host: host, port: _parsePort(text[close + 2: len(text)])};
-  }
-  let colon = _indexOfChar(text, ":");
-  if (colon < 0) {
-    return {host: text, port: nil};
-  }
-  // More than one colon is a bare IPv6 address, not a host and a port: the
-  // split would be ambiguous, and RFC 3986 requires the brackets instead.
-  if (_indexOfChar(text[colon + 1: len(text)], ":") >= 0) {
-    if (!isIPv6(text)) {
-      panic("std.net.splitHostPort: '" + text + "' is not an IPv6 address");
+    let host = text[0: colon];
+    if (host == "") {
+        panic("std.net.splitHostPort: expected a host before ':' in '" + text + "'");
     }
-    return {host: text, port: nil};
-  }
-  let host = text[0: colon];
-  if (host == "") {
-    panic("std.net.splitHostPort: expected a host before ':' in '" + text + "'");
-  }
-  return {host: host, port: _parsePort(text[colon + 1: len(text)])};
+    return {host: host, port: _parsePort(text[colon + 1: len(text)])};
 }
 
 // The `host:port` text of a pair, bracketing an IPv6 host. A `nil` port leaves
@@ -440,16 +440,16 @@ fn splitHostPort(text: any): map {
 /** Joins a host and a port, bracketing an IPv6 host. */
 @MustUse
 fn joinHostPort(host: string, port: any): string {
-  if (port == nil) {
-    return host;
-  }
-  if (type(port) != "int" || port < 0 || port > 65535) {
-    panic("std.net.joinHostPort: expected a port in 0..65535, got '" + str(port) + "'");
-  }
-  if (_indexOfChar(host, ":") >= 0) {
-    return "[" + host + "]:" + str(port);
-  }
-  return host + ":" + str(port);
+    if (port == nil) {
+        return host;
+    }
+    if (type(port) != "int" || port < 0 || port > 65535) {
+        panic("std.net.joinHostPort: expected a port in 0..65535, got '" + str(port) + "'");
+    }
+    if (_indexOfChar(host, ":") >= 0) {
+        return "[" + host + "]:" + str(port);
+    }
+    return host + ":" + str(port);
 }
 
 // The canonical text of a host: an address is reformatted, and a name is
@@ -462,43 +462,43 @@ fn joinHostPort(host: string, port: any): string {
 /** Lower-cases a host and strips the brackets of an IPv6 literal. */
 @MustUse
 fn normalizeHost(text: any): string {
-  if (text == "") {
-    panic("std.net.normalizeHost: expected a host, got an empty string");
-  }
-  var host = text;
-  if (host[0] == "[" && host[len(host) - 1] == "]") {
-    host = host[1: len(host) - 1];
-  }
-  if (isIPv6(host)) {
-    return formatIPv6(parseIPv6(host));
-  }
-  if (isIPv4(host)) {
-    return formatIPv4(parseIPv4(host));
-  }
-  var lowered = host.lower();
-  if (len(lowered) > 1 && lowered[len(lowered) - 1] == ".") {
-    lowered = lowered[0: len(lowered) - 1];
-  }
-  return lowered;
+    if (text == "") {
+        panic("std.net.normalizeHost: expected a host, got an empty string");
+    }
+    var host = text;
+    if (host[0] == "[" && host[len(host) - 1] == "]") {
+        host = host[1: len(host) - 1];
+    }
+    if (isIPv6(host)) {
+        return formatIPv6(parseIPv6(host));
+    }
+    if (isIPv4(host)) {
+        return formatIPv4(parseIPv4(host));
+    }
+    var lowered = host.lower();
+    if (len(lowered) > 1 && lowered[len(lowered) - 1] == ".") {
+        lowered = lowered[0: len(lowered) - 1];
+    }
+    return lowered;
 }
 
 // --- CIDR -------------------------------------------------------------------
 
 fn _parsePrefix(text: string): any {
-  if (text == "" || len(text) > 2) {
-    panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
-  }
-  var value = 0;
-  for c in text {
-    if (!_ctype.isAsciiDigit(c)) {
-      panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
+    if (text == "" || len(text) > 2) {
+        panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
     }
-    value = value * 10 + (ord(c) - 48);
-  }
-  if (value > 32) {
-    panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
-  }
-  return value;
+    var value = 0;
+    for c in text {
+        if (!_ctype.isAsciiDigit(c)) {
+            panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
+        }
+        value = value * 10 + (ord(c) - 48);
+    }
+    if (value > 32) {
+        panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
+    }
+    return value;
 }
 
 // The 32-bit netmask of a prefix length.
@@ -508,13 +508,13 @@ fn _parsePrefix(text: string): any {
 /** Returns the IPv4 netmask of a prefix length. */
 @MustUse
 fn prefixToMask(prefix: int): int {
-  if (type(prefix) != "int" || prefix < 0 || prefix > 32) {
-    panic("std.net.prefixToMask: expected a prefix in 0..32, got '" + str(prefix) + "'");
-  }
-  if (prefix == 0) {
-    return 0;
-  }
-  return (4294967295 << (32 - prefix)) & 4294967295;
+    if (type(prefix) != "int" || prefix < 0 || prefix > 32) {
+        panic("std.net.prefixToMask: expected a prefix in 0..32, got '" + str(prefix) + "'");
+    }
+    if (prefix == 0) {
+        return 0;
+    }
+    return (4294967295 << (32 - prefix)) & 4294967295;
 }
 
 // The prefix length of a contiguous netmask; a mask with a zero before a one
@@ -525,17 +525,17 @@ fn prefixToMask(prefix: int): int {
 /** Returns the prefix length of an IPv4 netmask, or `-1` when it is not contiguous. */
 @MustUse
 fn maskToPrefix(mask: any): int {
-  if (type(mask) != "int" || mask < 0 || mask > 4294967295) {
-    panic("std.net.maskToPrefix: expected a 32-bit mask, got '" + str(mask) + "'");
-  }
-  var prefix = 0;
-  while (prefix < 32 && ((mask >> (31 - prefix)) & 1) == 1) {
-    prefix = prefix + 1;
-  }
-  if (prefixToMask(prefix) != mask) {
-    panic("std.net.maskToPrefix: '" + str(mask) + "' is not a contiguous mask");
-  }
-  return prefix;
+    if (type(mask) != "int" || mask < 0 || mask > 4294967295) {
+        panic("std.net.maskToPrefix: expected a 32-bit mask, got '" + str(mask) + "'");
+    }
+    var prefix = 0;
+    while (prefix < 32 && ((mask >> (31 - prefix)) & 1) == 1) {
+        prefix = prefix + 1;
+    }
+    if (prefixToMask(prefix) != mask) {
+        panic("std.net.maskToPrefix: '" + str(mask) + "' is not a contiguous mask");
+    }
+    return prefix;
 }
 
 // The network address of `address` under `prefix`: the address with the host
@@ -545,7 +545,7 @@ fn maskToPrefix(mask: any): int {
 /** Returns the network address of `address` under `prefix`. */
 @MustUse
 fn networkOf(address: int, prefix: int): int {
-  return address & prefixToMask(prefix);
+    return address & prefixToMask(prefix);
 }
 
 // The last address of the network, the one with every host bit set.
@@ -554,8 +554,8 @@ fn networkOf(address: int, prefix: int): int {
 /** Returns the broadcast address of `address` under `prefix`. */
 @MustUse
 fn broadcastOf(address: int, prefix: int): int {
-  let mask = prefixToMask(prefix);
-  return (address & mask) + (4294967295 - mask);
+    let mask = prefixToMask(prefix);
+    return (address & mask) + (4294967295 - mask);
 }
 
 // The number of addresses a prefix covers, counting the network and the
@@ -566,10 +566,10 @@ fn broadcastOf(address: int, prefix: int): int {
 /** Returns how many addresses the prefix covers. */
 @MustUse
 fn addressCount(prefix: int): int {
-  if (type(prefix) != "int" || prefix < 0 || prefix > 32) {
-    panic("std.net.addressCount: expected a prefix in 0..32, got '" + str(prefix) + "'");
-  }
-  return 1 << (32 - prefix);
+    if (type(prefix) != "int" || prefix < 0 || prefix > 32) {
+        panic("std.net.addressCount: expected a prefix in 0..32, got '" + str(prefix) + "'");
+    }
+    return 1 << (32 - prefix);
 }
 
 // The number of usable hosts a prefix leaves, which is the address count minus
@@ -582,11 +582,11 @@ fn addressCount(prefix: int): int {
 /** Returns how many of those addresses are usable hosts. */
 @MustUse
 fn hostCount(prefix: int): int {
-  let total = addressCount(prefix);
-  if (total < 2) {
-    return 0;
-  }
-  return total - 2;
+    let total = addressCount(prefix);
+    if (total < 2) {
+        return 0;
+    }
+    return total - 2;
 }
 
 // A CIDR block parsed into `{network, prefix}`, with the address already
@@ -596,13 +596,13 @@ fn hostCount(prefix: int): int {
 /** Parses `a.b.c.d/n` into `{address, prefix, network, broadcast}`. */
 @MustUse
 fn parseCIDR(text: any): map {
-  let slash = _indexOfChar(text, "/");
-  if (slash < 0) {
-    panic("std.net.parseCIDR: expected 'address/prefix', got '" + text + "'");
-  }
-  let address = parseIPv4(text[0: slash]);
-  let prefix = _parsePrefix(text[slash + 1: len(text)]);
-  return {network: networkOf(address, prefix), prefix: prefix};
+    let slash = _indexOfChar(text, "/");
+    if (slash < 0) {
+        panic("std.net.parseCIDR: expected 'address/prefix', got '" + text + "'");
+    }
+    let address = parseIPv4(text[0: slash]);
+    let prefix = _parsePrefix(text[slash + 1: len(text)]);
+    return {network: networkOf(address, prefix), prefix: prefix};
 }
 
 // True when `address` belongs to the network `network`/`prefix`. `network` may
@@ -612,7 +612,7 @@ fn parseCIDR(text: any): map {
 /** True when `address` is inside the network. */
 @MustUse
 fn contains(network: int, prefix: int, address: int): bool {
-  return networkOf(network, prefix) == networkOf(address, prefix);
+    return networkOf(network, prefix) == networkOf(address, prefix);
 }
 
 // --- classification ---------------------------------------------------------
@@ -621,41 +621,41 @@ fn contains(network: int, prefix: int, address: int): bool {
 /** True for `127.0.0.0/8`. */
 @MustUse
 fn isLoopback(address: int): bool {
-  return (address >> 24) == 127;
+    return (address >> 24) == 127;
 }
 
 // 0.0.0.0.
 /** True for `0.0.0.0`. */
 @MustUse
 fn isUnspecified(address: int): bool {
-  return address == 0;
+    return address == 0;
 }
 
 // 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 (RFC 1918).
 /** True for an RFC 1918 address. */
 @MustUse
 fn isPrivate(address: int): bool {
-  if ((address >> 24) == 10) {
-    return true;
-  }
-  if ((address >> 20) == ((172 << 4) + 1)) {
-    return true; // 172.16.0.0/12 is 172.16..172.31
-  }
-  return (address >> 16) == ((192 << 8) + 168);
+    if ((address >> 24) == 10) {
+        return true;
+    }
+    if ((address >> 20) == ((172 << 4) + 1)) {
+        return true; // 172.16.0.0/12 is 172.16..172.31
+    }
+    return (address >> 16) == ((192 << 8) + 168);
 }
 
 // 169.254.0.0/16, the link-local range a host assigns itself.
 /** True for `169.254.0.0/16`. */
 @MustUse
 fn isLinkLocal(address: int): bool {
-  return (address >> 16) == ((169 << 8) + 254);
+    return (address >> 16) == ((169 << 8) + 254);
 }
 
 // 224.0.0.0/4.
 /** True for `224.0.0.0/4`. */
 @MustUse
 fn isMulticast(address: int): bool {
-  return (address >> 28) == 14;
+    return (address >> 28) == 14;
 }
 
 // --- schemes ----------------------------------------------------------------
@@ -669,33 +669,33 @@ fn isMulticast(address: int): bool {
 /** Returns the default port of a scheme (`http`, `https`, `ssh`, ...), or `nil`. */
 @MustUse
 fn defaultPort(scheme: any): any {
-  if (scheme == nil || type(scheme) != "string") {
+    if (scheme == nil || type(scheme) != "string") {
+        return nil;
+    }
+    let lowered = scheme.lower();
+    if (lowered == "http" || lowered == "ws") {
+        return 80;
+    }
+    if (lowered == "https" || lowered == "wss") {
+        return 443;
+    }
+    if (lowered == "ftp") {
+        return 21;
+    }
+    if (lowered == "ssh" || lowered == "sftp") {
+        return 22;
+    }
+    if (lowered == "smtp") {
+        return 25;
+    }
+    if (lowered == "dns") {
+        return 53;
+    }
+    if (lowered == "imap") {
+        return 143;
+    }
+    if (lowered == "pop3") {
+        return 110;
+    }
     return nil;
-  }
-  let lowered = scheme.lower();
-  if (lowered == "http" || lowered == "ws") {
-    return 80;
-  }
-  if (lowered == "https" || lowered == "wss") {
-    return 443;
-  }
-  if (lowered == "ftp") {
-    return 21;
-  }
-  if (lowered == "ssh" || lowered == "sftp") {
-    return 22;
-  }
-  if (lowered == "smtp") {
-    return 25;
-  }
-  if (lowered == "dns") {
-    return 53;
-  }
-  if (lowered == "imap") {
-    return 143;
-  }
-  if (lowered == "pop3") {
-    return 110;
-  }
-  return nil;
 }

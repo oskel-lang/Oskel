@@ -39,40 +39,40 @@ let exit = exit;
 /** Returns the pointer size in bytes. */
 @MustUse
 fn pointerSize(): int {
-  return arch() == "wasm32" ? 4 : 8;
+    return arch() == "wasm32" ? 4 : 8;
 }
 
 // True when the target uses 64-bit pointers.
 /** True on a 64-bit target. */
 @MustUse
 fn is64Bit(): bool {
-  return pointerSize() == 8;
+    return pointerSize() == 8;
 }
 
 // True when the target is Windows.
 /** True on Windows. */
 @MustUse
 fn isWindows(): bool {
-  return platform() == "windows";
+    return platform() == "windows";
 }
 
 // True when the target is Linux.
 /** True on Linux. */
 @MustUse
 fn isLinux(): bool {
-  return platform() == "linux";
+    return platform() == "linux";
 }
 
 // True when the target is macOS.
 /** True on macOS. */
 @MustUse
 fn isMacOs(): bool {
-  return platform() == "macos";
+    return platform() == "macos";
 }
 
 // True when the target is a bare-metal image.
 /** True in a bare-metal image. */
 @MustUse
 fn isBareMetal(): bool {
-  return platform() == "freestanding";
+    return platform() == "freestanding";
 }

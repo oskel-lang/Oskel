@@ -17,23 +17,23 @@ import oskelp.workspace as workspace;
 
 /** True on Windows. */
 fn isWindows(): bool {
-  return platform() == "windows";
+    return platform() == "windows";
 }
 
 /** Returns the executable suffix of the host. */
 fn executableSuffix(): string {
-  return isWindows() ? ".exe" : "";
+    return isWindows() ? ".exe" : "";
 }
 
 // The two variables the compiler reads: `<project>/src` is the module root and
 // `.oskel/deps` holds the dependencies, one directory per package.
 /** Returns the compiler environment with the module hooks. */
 fn environment(project: map, depsDir: string): map {
-  return {"OSKEL_MODULE_ROOT": path.join(project.dir, "src"), "OSKEL_PACKAGES": depsDir};
+    return {"OSKEL_MODULE_ROOT": path.join(project.dir, "src"), "OSKEL_PACKAGES": depsDir};
 }
 
 fn _sortedKeys(table: map): array {
-  return table.keys().sorted();
+    return table.keys().sorted();
 }
 
 // Runs `program` with `environment` set for it and `cwd` as its directory.
@@ -41,64 +41,64 @@ fn _sortedKeys(table: map): array {
 // `VAR=value cmd` under POSIX and `set "VAR=value" && cmd` under cmd.exe.
 /** Runs `program` and returns its exit code. */
 fn run(program: string, arguments: array, environment: map, cwd: string): int {
-  let previous = dirs.currentDir();
-  if (cwd != "" && cwd != previous) {
-    dirs.changeDir(cwd);
-  }
-  let line = _commandLine(program, arguments, environment);
-  let code = process.exec(line);
-  if (cwd != "" && cwd != previous) {
-    dirs.changeDir(previous);
-  }
-  return code;
+    let previous = dirs.currentDir();
+    if (cwd != "" && cwd != previous) {
+        dirs.changeDir(cwd);
+    }
+    let line = _commandLine(program, arguments, environment);
+    let code = process.exec(line);
+    if (cwd != "" && cwd != previous) {
+        dirs.changeDir(previous);
+    }
+    return code;
 }
 
 fn _commandLine(program: string, arguments: array, environment: map): string {
-  let command = [];
-  command.push(process.shellQuote(program));
-  for argument in arguments {
-    command.push(process.shellQuote(str(argument)));
-  }
-  if (!isWindows()) {
-    var prefix = "";
-    for key in _sortedKeys(environment) {
-      prefix = prefix + key + "=" + process.shellQuote(environment[key]) + " ";
+    let command = [];
+    command.push(process.shellQuote(program));
+    for argument in arguments {
+        command.push(process.shellQuote(str(argument)));
     }
-    return prefix + command.join(" ");
-  }
-  // cmd.exe needs the variables set by a preceding command, so only the `set`
-  // statements are chained with `&&`; the program and its arguments are one
-  // command, or every argument would run as a command of its own.
-  let setup = [];
-  for key in _sortedKeys(environment) {
-    setup.push("set \"${key}=${environment[key]}\"");
-  }
-  if (len(setup) == 0) {
-    return command.join(" ");
-  }
-  return setup.join(" && ") + " && " + command.join(" ");
+    if (!isWindows()) {
+        var prefix = "";
+        for key in _sortedKeys(environment) {
+            prefix = prefix + key + "=" + process.shellQuote(environment[key]) + " ";
+        }
+        return prefix + command.join(" ");
+    }
+    // cmd.exe needs the variables set by a preceding command, so only the `set`
+    // statements are chained with `&&`; the program and its arguments are one
+    // command, or every argument would run as a command of its own.
+    let setup = [];
+    for key in _sortedKeys(environment) {
+        setup.push("set \"${key}=${environment[key]}\"");
+    }
+    if (len(setup) == 0) {
+        return command.join(" ");
+    }
+    return setup.join(" && ") + " && " + command.join(" ");
 }
 
 fn _pathEntries(): array {
-  let separator = isWindows() ? ";" : ":";
-  return process.envOr("PATH", "").split(separator);
+    let separator = isWindows() ? ";" : ":";
+    return process.envOr("PATH", "").split(separator);
 }
 
 // The environment variable that overrides `name`, or "" for a tool without one.
 fn _overrideVariable(name: string): string {
-  if (name == "oskel") {
-    return "OSKEL";
-  }
-  if (name == "oskelc") {
-    return "OSKELC";
-  }
-  if (name == "oskelld") {
-    return "OSKELLD";
-  }
-  if (name == "oskel-fmt") {
-    return "OSKEL_FMT";
-  }
-  return "";
+    if (name == "oskel") {
+        return "OSKEL";
+    }
+    if (name == "oskelc") {
+        return "OSKELC";
+    }
+    if (name == "oskelld") {
+        return "OSKELLD";
+    }
+    if (name == "oskel-fmt") {
+        return "OSKEL_FMT";
+    }
+    return "";
 }
 
 // `$OSKEL`/`$OSKELC`/`$OSKELLD`/`$OSKEL_FMT` win, then the directory of the
@@ -107,89 +107,89 @@ fn _overrideVariable(name: string): string {
 // there is no "beside me" probe.
 /** Finds `name` beside the compiler or on `PATH`. */
 fn findTool(name: string): string {
-  let variable = _overrideVariable(name);
-  let override = variable == "" ? "" : process.env(variable);
-  if (override != "") {
-    return override;
-  }
-  // The installed tools sit together, so a tool beside the engine is the one
-  // this `oskelp` was built with. The PATH search is the installed case.
-  for companion in ["OSKELC", "OSKEL"] {
-    let value = process.env(companion);
-    let directory = value == "" ? "" : path.dirname(value);
-    if (directory == "") {
-      continue;
+    let variable = _overrideVariable(name);
+    let override = variable == "" ? "" : process.env(variable);
+    if (override != "") {
+        return override;
     }
-    let candidate = path.join(directory, name + executableSuffix());
-    if (fs.exists(candidate)) {
-      return candidate;
+    // The installed tools sit together, so a tool beside the engine is the one
+    // this `oskelp` was built with. The PATH search is the installed case.
+    for companion in ["OSKELC", "OSKEL"] {
+        let value = process.env(companion);
+        let directory = value == "" ? "" : path.dirname(value);
+        if (directory == "") {
+            continue;
+        }
+        let candidate = path.join(directory, name + executableSuffix());
+        if (fs.exists(candidate)) {
+            return candidate;
+        }
     }
-  }
-  for directory in _pathEntries() {
-    if (directory == "") {
-      continue;
+    for directory in _pathEntries() {
+        if (directory == "") {
+            continue;
+        }
+        let candidate = path.join(directory, name + executableSuffix());
+        if (fs.exists(candidate)) {
+            return candidate;
+        }
     }
-    let candidate = path.join(directory, name + executableSuffix());
-    if (fs.exists(candidate)) {
-      return candidate;
-    }
-  }
-  return "";
+    return "";
 }
 
 // The compiler and the subcommand that builds: `oskelc` takes the file
 // directly, while the development engine spells it `oskel build`.
 /** Returns the compiler command and its path. */
 fn compiler(): map {
-  let host = findTool("oskelc");
-  if (host != "") {
-    return {ok: true, error: "", program: host, prefix: []};
-  }
-  let engine = findTool("oskel");
-  if (engine != "") {
-    return {ok: true, error: "", program: engine, prefix: ["build"]};
-  }
-  return {ok: false, error: "cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL"};
+    let host = findTool("oskelc");
+    if (host != "") {
+        return {ok: true, error: "", program: host, prefix: []};
+    }
+    let engine = findTool("oskel");
+    if (engine != "") {
+        return {ok: true, error: "", program: engine, prefix: ["build"]};
+    }
+    return {ok: false, error: "cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL"};
 }
 
 /** Returns the output path of `name` for `target`. */
 fn targetBinary(root: string, name: string, target: string): string {
-  // A named target decides the executable format; only the host fallback uses
-  // this machine's convention.
-  let suffix = target != "" ? (target.contains("windows") ? ".exe" : "") : executableSuffix();
-  return path.join(path.join(root, "target"), name + suffix);
+    // A named target decides the executable format; only the host fallback uses
+    // this machine's convention.
+    let suffix = target != "" ? (target.contains("windows") ? ".exe" : "") : executableSuffix();
+    return path.join(path.join(root, "target"), name + suffix);
 }
 
 // A relocatable object keeps the destination's container convention: COFF
 // objects are `.obj`, ELF and Mach-O ones `.o`.
 /** Returns the object suffix of `target`. */
 fn objectSuffix(target: string): string {
-  let windows = target == "" ? isWindows() : target.contains("windows");
-  return windows ? ".obj" : ".o";
+    let windows = target == "" ? isWindows() : target.contains("windows");
+    return windows ? ".obj" : ".o";
 }
 
 /** Returns the relocatable object path of `name` for `target`. */
 fn targetObject(root: string, name: string, target: string): string {
-  return path.join(path.join(root, "target"), name + objectSuffix(target));
+    return path.join(path.join(root, "target"), name + objectSuffix(target));
 }
 
 // A shared library follows the destination's container convention: a Windows
 // DLL, a Mach-O `.dylib`, an ELF `.so`.
 /** Returns the shared-library suffix of `target`. */
 fn sharedSuffix(target: string): string {
-  let name = target == "" ? platform() : target;
-  if (name.contains("windows")) {
-    return ".dll";
-  }
-  if (name.contains("macos") || name.contains("darwin")) {
-    return ".dylib";
-  }
-  return ".so";
+    let name = target == "" ? platform() : target;
+    if (name.contains("windows")) {
+        return ".dll";
+    }
+    if (name.contains("macos") || name.contains("darwin")) {
+        return ".dylib";
+    }
+    return ".so";
 }
 
 /** Returns the shared-library path of `name` for `target`. */
 fn targetShared(root: string, name: string, target: string): string {
-  return path.join(path.join(root, "target"), name + sharedSuffix(target));
+    return path.join(path.join(root, "target"), name + sharedSuffix(target));
 }
 
 // The canonical target name of this machine, in the spelling the compiler and
@@ -197,124 +197,124 @@ fn targetShared(root: string, name: string, target: string): string {
 // drives it has to name the target rather than rely on that default.
 /** Returns the canonical target name of the host. */
 fn hostTarget(): string {
-  let osName = platform();
-  if (osName == "windows") {
-    return "windows-x64";
-  }
-  if (osName == "macos") {
-    return arch() == "aarch64" ? "macos-arm64" : "macos-x64";
-  }
-  return arch() == "aarch64" ? "linux-arm64" : "linux-x64";
+    let osName = platform();
+    if (osName == "windows") {
+        return "windows-x64";
+    }
+    if (osName == "macos") {
+        return arch() == "aarch64" ? "macos-arm64" : "macos-x64";
+    }
+    return arch() == "aarch64" ? "linux-arm64" : "linux-x64";
 }
 
 // The command line `run` would start, with the environment prefix, so a
 // `--verbose` build can echo what it ran instead of describing it.
 /** Returns the shell command line of a run. */
 fn describe(program: string, arguments: array, environment: map): string {
-  return _commandLine(program, arguments, environment);
+    return _commandLine(program, arguments, environment);
 }
 
 // A package's modules live in `src/<package>/`, and that directory is what the
 // compiler sees as the module root of the dependency.
 fn _materialize(depsDir: string, resolution: map): map {
-  files.removeTree(depsDir);
-  files.makeDirs(depsDir);
-  for name in resolution.order {
-    let package = resolution.packages[name];
-    if (package.source == "") {
-      continue;
+    files.removeTree(depsDir);
+    files.makeDirs(depsDir);
+    for name in resolution.order {
+        let package = resolution.packages[name];
+        if (package.source == "") {
+            continue;
+        }
+        let source = path.join(path.join(package.dir, "src"), name);
+        if (!dirs.isDir(source)) {
+            // The reference reports the OS error when the directory is missing and
+            // the package-shaped message when it exists but is not a directory.
+            if (!fs.exists(source)) {
+                return {ok: false, error: "cannot read '${source}': No such file or directory", exit: 1};
+            }
+            return {
+                ok: false,
+                error: "package '${name}' has no '${source}'; a package's modules must live in src/<package>/",
+                exit: 1
+            };
+        }
+        files.copyTree(source, path.join(depsDir, name));
     }
-    let source = path.join(path.join(package.dir, "src"), name);
-    if (!dirs.isDir(source)) {
-      // The reference reports the OS error when the directory is missing and
-      // the package-shaped message when it exists but is not a directory.
-      if (!fs.exists(source)) {
-        return {ok: false, error: "cannot read '${source}': No such file or directory", exit: 1};
-      }
-      return {
-        ok: false,
-        error: "package '${name}' has no '${source}'; a package's modules must live in src/<package>/",
-        exit: 1
-      };
-    }
-    files.copyTree(source, path.join(depsDir, name));
-  }
-  return {ok: true, error: ""};
+    return {ok: true, error: ""};
 }
 
 // Refreshes `.oskel/deps` from a resolution the caller already computed. A
 // workspace keeps one directory for every member.
 /** Copies the resolved packages under `.oskel/deps`. */
 fn materialize(project: map, resolution: map): map {
-  return _materialize(path.join(project.rootDir, ".oskel/deps"), resolution);
+    return _materialize(path.join(project.rootDir, ".oskel/deps"), resolution);
 }
 
 fn _samePath(left: string, right: string): bool {
-  return path.normalize(left) == path.normalize(right);
+    return path.normalize(left) == path.normalize(right);
 }
 
 // `--locked`: the lockfile must describe exactly what the manifest resolves to.
 // Path sources are relative to the workspace root, where `oskel.lock` lives.
 /** Verifies `pins` against `resolution`. */
 fn verifyLock(rootDir: string, resolution: map, pins: map): map {
-  let expected = lockfile.packagesOf(resolution);
-  for name in expected.keys().sorted() {
-    if (!pins.has(name)) {
-      return {ok: false, error: "the lockfile is missing '${name}'"};
+    let expected = lockfile.packagesOf(resolution);
+    for name in expected.keys().sorted() {
+        if (!pins.has(name)) {
+            return {ok: false, error: "the lockfile is missing '${name}'"};
+        }
+        let pinned = pins[name];
+        let wanted = expected[name];
+        if (pinned.version != wanted.version) {
+            return {
+                ok: false,
+                error: "the lockfile pins '${name}' at ${pinned.version} but the manifest resolves to ${wanted.version}"
+            };
+        }
+        if (pinned.source.startsWith("path+")) {
+            let sourcePath = pinned.source[5: len(pinned.source)];
+            let resolved = resolution.packages[name];
+            if (!_samePath(path.join(rootDir, sourcePath), resolved.dir)) {
+                return {
+                    ok: false,
+                    error: "the lockfile points '${name}' at '${sourcePath}', but the manifest resolves it to '${resolved.dir}'"
+                };
+            }
+        } else if (pinned.source.startsWith("git+")) {
+            if (pinned.source != wanted.source) {
+                return {
+                    ok: false,
+                    error: "the lockfile source for '${name}' is '${pinned.source}', but the manifest resolves it to '${wanted.source}'"
+                };
+            }
+        } else if (pinned.source.startsWith("registry+")) {
+            if (pinned.source != wanted.source) {
+                return {
+                    ok: false,
+                    error: "the lockfile source for '${name}' is '${pinned.source}', but the manifest resolves it to '${wanted.source}'"
+                };
+            }
+            if (pinned.checksum == "") {
+                return {
+                    ok: false,
+                    error: "the lockfile has no checksum for '${name}'; run `oskelp build` once without --locked to add it"
+                };
+            }
+            if (pinned.checksum != wanted.checksum) {
+                return {
+                    ok: false,
+                    error: "the registry content of '${name}' does not match oskel.lock: expected ${pinned.checksum}, got ${wanted.checksum}"
+                };
+            }
+        } else {
+            return {ok: false, error: "the lockfile source for '${name}' is neither a path, a registry nor a Git source"};
+        }
     }
-    let pinned = pins[name];
-    let wanted = expected[name];
-    if (pinned.version != wanted.version) {
-      return {
-        ok: false,
-        error: "the lockfile pins '${name}' at ${pinned.version} but the manifest resolves to ${wanted.version}"
-      };
+    for name in pins.keys().sorted() {
+        if (!expected.has(name)) {
+            return {ok: false, error: "the lockfile contains '${name}', which the manifest no longer depends on"};
+        }
     }
-    if (pinned.source.startsWith("path+")) {
-      let sourcePath = pinned.source[5: len(pinned.source)];
-      let resolved = resolution.packages[name];
-      if (!_samePath(path.join(rootDir, sourcePath), resolved.dir)) {
-        return {
-          ok: false,
-          error: "the lockfile points '${name}' at '${sourcePath}', but the manifest resolves it to '${resolved.dir}'"
-        };
-      }
-    } else if (pinned.source.startsWith("git+")) {
-      if (pinned.source != wanted.source) {
-        return {
-          ok: false,
-          error: "the lockfile source for '${name}' is '${pinned.source}', but the manifest resolves it to '${wanted.source}'"
-        };
-      }
-    } else if (pinned.source.startsWith("registry+")) {
-      if (pinned.source != wanted.source) {
-        return {
-          ok: false,
-          error: "the lockfile source for '${name}' is '${pinned.source}', but the manifest resolves it to '${wanted.source}'"
-        };
-      }
-      if (pinned.checksum == "") {
-        return {
-          ok: false,
-          error: "the lockfile has no checksum for '${name}'; run `oskelp build` once without --locked to add it"
-        };
-      }
-      if (pinned.checksum != wanted.checksum) {
-        return {
-          ok: false,
-          error: "the registry content of '${name}' does not match oskel.lock: expected ${pinned.checksum}, got ${wanted.checksum}"
-        };
-      }
-    } else {
-      return {ok: false, error: "the lockfile source for '${name}' is neither a path, a registry nor a Git source"};
-    }
-  }
-  for name in pins.keys().sorted() {
-    if (!expected.has(name)) {
-      return {ok: false, error: "the lockfile contains '${name}', which the manifest no longer depends on"};
-    }
-  }
-  return {ok: true, error: ""};
+    return {ok: true, error: ""};
 }
 
 // Loads the workspace, resolves the graph and writes `oskel.lock` (or verifies
@@ -324,51 +324,51 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
 // `{ok, error, exit, workspace, resolution, depsDir}`.
 /** Resolves, verifies the lock and materialises the dependencies. */
 fn prepare(manifestPath: string, locked: bool, materialize: bool): map {
-  let loaded = workspace.load(manifestPath);
-  if (!loaded.ok) {
-    return {ok: false, error: loaded.error, exit: 66};
-  }
-  let ws = loaded.value;
-  workspace.reportWarnings(ws);
-  let lockPath = path.join(ws.rootDir, "oskel.lock");
-  let pins = lockfile.read(lockPath);
-  if (!pins.ok) {
-    return {ok: false, error: pins.error, exit: 66};
-  }
-  let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
-  if (!resolution.ok) {
-    return {ok: false, error: resolution.error, exit: 1};
-  }
-  if (locked) {
-    if (!fs.exists(lockPath)) {
-      return {
-        ok: false,
-        error: "--locked requires oskel.lock; run `oskelp build` once without it",
-        exit: 1
-      };
+    let loaded = workspace.load(manifestPath);
+    if (!loaded.ok) {
+        return {ok: false, error: loaded.error, exit: 66};
     }
-    let verified = verifyLock(ws.rootDir, resolution.value, pins.value);
-    if (!verified.ok) {
-      return {ok: false, error: verified.error, exit: 1};
+    let ws = loaded.value;
+    workspace.reportWarnings(ws);
+    let lockPath = path.join(ws.rootDir, "oskel.lock");
+    let pins = lockfile.read(lockPath);
+    if (!pins.ok) {
+        return {ok: false, error: pins.error, exit: 66};
     }
-  } else {
-    fs.writeText(lockPath, lockfile.render(resolution.value));
-  }
-  let depsDir = path.join(ws.rootDir, ".oskel/deps");
-  if (materialize) {
-    let materialized = _materialize(depsDir, resolution.value);
-    if (!materialized.ok) {
-      return {ok: false, error: materialized.error, exit: materialized.exit};
+    let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
+    if (!resolution.ok) {
+        return {ok: false, error: resolution.error, exit: 1};
     }
-  }
-  return {
-    ok: true,
-    error: "",
-    exit: 0,
-    workspace: ws,
-    resolution: resolution.value,
-    depsDir: depsDir
-  };
+    if (locked) {
+        if (!fs.exists(lockPath)) {
+            return {
+                ok: false,
+                error: "--locked requires oskel.lock; run `oskelp build` once without it",
+                exit: 1
+            };
+        }
+        let verified = verifyLock(ws.rootDir, resolution.value, pins.value);
+        if (!verified.ok) {
+            return {ok: false, error: verified.error, exit: 1};
+        }
+    } else {
+        fs.writeText(lockPath, lockfile.render(resolution.value));
+    }
+    let depsDir = path.join(ws.rootDir, ".oskel/deps");
+    if (materialize) {
+        let materialized = _materialize(depsDir, resolution.value);
+        if (!materialized.ok) {
+            return {ok: false, error: materialized.error, exit: materialized.exit};
+        }
+    }
+    return {
+        ok: true,
+        error: "",
+        exit: 0,
+        workspace: ws,
+        resolution: resolution.value,
+        depsDir: depsDir
+    };
 }
 
 // Loads the workspace and resolves the graph without writing `oskel.lock` or
@@ -376,20 +376,20 @@ fn prepare(manifestPath: string, locked: bool, materialize: bool): map {
 // resolution}`.
 /** Resolves the graph without writing anything. */
 fn resolveOnly(manifestPath: string): map {
-  let loaded = workspace.load(manifestPath);
-  if (!loaded.ok) {
-    return {ok: false, error: loaded.error, exit: 66};
-  }
-  let ws = loaded.value;
-  let pins = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
-  if (!pins.ok) {
-    return {ok: false, error: pins.error, exit: 66};
-  }
-  let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
-  if (!resolution.ok) {
-    return {ok: false, error: resolution.error, exit: 1};
-  }
-  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
+    let loaded = workspace.load(manifestPath);
+    if (!loaded.ok) {
+        return {ok: false, error: loaded.error, exit: 66};
+    }
+    let ws = loaded.value;
+    let pins = lockfile.read(path.join(ws.rootDir, "oskel.lock"));
+    if (!pins.ok) {
+        return {ok: false, error: pins.error, exit: 66};
+    }
+    let resolution = resolve.resolveGraph(ws.root, pins.value, {}, ws.memberNames, {});
+    if (!resolution.ok) {
+        return {ok: false, error: resolution.error, exit: 1};
+    }
+    return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
 }
 
 // Re-resolves with `overrides` in place, for `add`/`remove`: the edited
@@ -397,35 +397,35 @@ fn resolveOnly(manifestPath: string): map {
 // untouched. `{ok, error, exit, resolution}`.
 /** Resolves the graph with `overrides` applied. */
 fn resolveEdited(manifestPath: string, overrides: map): map {
-  let loaded = workspace.load(manifestPath);
-  if (!loaded.ok) {
-    return {ok: false, error: loaded.error, exit: 66};
-  }
-  let ws = loaded.value;
-  let lockPath = path.join(ws.rootDir, "oskel.lock");
-  let pins = lockfile.read(lockPath);
-  if (!pins.ok) {
-    return {ok: false, error: pins.error, exit: 66};
-  }
-  // A single package is its own root, so the edit replaces the root as well;
-  // in a workspace the synthetic root names the members, which the override
-  // reaches through their path dependencies.
-  var root = ws.root;
-  if (!ws.isWorkspace && len(ws.members) == 1 && overrides.has(ws.members[0].name)) {
-    root = overrides[ws.members[0].name];
-  }
-  let resolution = resolve.resolveGraph(root, pins.value, {}, ws.memberNames, overrides);
-  if (!resolution.ok) {
-    return {ok: false, error: resolution.error, exit: 1};
-  }
-  return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
+    let loaded = workspace.load(manifestPath);
+    if (!loaded.ok) {
+        return {ok: false, error: loaded.error, exit: 66};
+    }
+    let ws = loaded.value;
+    let lockPath = path.join(ws.rootDir, "oskel.lock");
+    let pins = lockfile.read(lockPath);
+    if (!pins.ok) {
+        return {ok: false, error: pins.error, exit: 66};
+    }
+    // A single package is its own root, so the edit replaces the root as well;
+    // in a workspace the synthetic root names the members, which the override
+    // reaches through their path dependencies.
+    var root = ws.root;
+    if (!ws.isWorkspace && len(ws.members) == 1 && overrides.has(ws.members[0].name)) {
+        root = overrides[ws.members[0].name];
+    }
+    let resolution = resolve.resolveGraph(root, pins.value, {}, ws.memberNames, overrides);
+    if (!resolution.ok) {
+        return {ok: false, error: resolution.error, exit: 1};
+    }
+    return {ok: true, error: "", exit: 0, workspace: ws, resolution: resolution.value};
 }
 
 // Writes `oskel.lock` and refreshes `.oskel/deps` from a resolution the caller
 // already computed, at the workspace root.
 /** Writes the lockfile and materialises the graph. */
 fn commit(ws: map, resolution: map): map {
-  let lockPath = path.join(ws.rootDir, "oskel.lock");
-  fs.writeText(lockPath, lockfile.render(resolution));
-  return _materialize(path.join(ws.rootDir, ".oskel/deps"), resolution);
+    let lockPath = path.join(ws.rootDir, "oskel.lock");
+    fs.writeText(lockPath, lockfile.render(resolution));
+    return _materialize(path.join(ws.rootDir, ".oskel/deps"), resolution);
 }

@@ -39,65 +39,65 @@ import std.url as _url;
 // Parses a request message without raising. The value is a `Request`.
 /** Parses a request into `{ok, value, error}`. */
 fn tryParseRequest(text: any): map {
-  let split = _splitMessage(text, "std.http.parseRequest");
-  if (!split.ok) {
-    return {ok: false, value: nil, error: split.error};
-  }
-  let parsed = _tryParseRequestHead(split.head, "std.http.parseRequest");
-  if (!parsed.ok) {
-    return parsed;
-  }
-  let r = parsed.value as Request;
-  r.body = split.body;
-  let decoded = _decodeChunkedBody(r, "std.http.parseRequest");
-  if (!decoded.ok) {
-    return {ok: false, value: nil, error: decoded.error};
-  }
-  _setBodyBytes(r, _bytes.fromString(r.body));
-  return {ok: true, value: r, error: nil};
+    let split = _splitMessage(text, "std.http.parseRequest");
+    if (!split.ok) {
+        return {ok: false, value: nil, error: split.error};
+    }
+    let parsed = _tryParseRequestHead(split.head, "std.http.parseRequest");
+    if (!parsed.ok) {
+        return parsed;
+    }
+    let r = parsed.value as Request;
+    r.body = split.body;
+    let decoded = _decodeChunkedBody(r, "std.http.parseRequest");
+    if (!decoded.ok) {
+        return {ok: false, value: nil, error: decoded.error};
+    }
+    _setBodyBytes(r, _bytes.fromString(r.body));
+    return {ok: true, value: r, error: nil};
 }
 
 // The head of a request, with no body. The bytes parser shares it, so the
 // request line and the fields are validated once.
 fn _tryParseRequestHead(head: string, who: string): map {
-  let lines = _splitHead(head);
-  let line = lines[0];
-  let fields = line.split(" ");
-  if (len(fields) != 3) {
-    return {ok: false, value: nil,
-      error: who + ": expected 'METHOD target HTTP/1.1', got '" + line + "'"};
-  }
-  if (!_headers.isValidName(fields[0])) {
-    return {ok: false, value: nil,
-      error: who + ": '" + fields[0] + "' is not a valid method"};
-  }
-  let version = _parseVersion(fields[2], who);
-  if (!version.ok) {
-    return {ok: false, value: nil, error: version.error};
-  }
-  let classified = _target.classify(fields[1]);
-  if (!classified.ok) {
-    return {ok: false, value: nil, error: classified.error};
-  }
-  let headers = _headers.tryParseLines(lines[1: len(lines)], who);
-  if (!headers.ok) {
-    return {ok: false, value: nil, error: headers.error};
-  }
-  let r = Request(fields[0], fields[1]);
-  r.version = version.value;
-  r.headers = headers.value;
-  if (r.host == nil) {
-    let hostField = _headers.get(r.headers, "Host");
-    if (hostField != nil) {
-      let derived = _hostFromField(hostField, who);
-      if (!derived.ok) {
-        return {ok: false, value: nil, error: derived.error};
-      }
-      r.host = derived.host;
-      r.port = derived.port;
+    let lines = _splitHead(head);
+    let line = lines[0];
+    let fields = line.split(" ");
+    if (len(fields) != 3) {
+        return {ok: false, value: nil,
+            error: who + ": expected 'METHOD target HTTP/1.1', got '" + line + "'"};
     }
-  }
-  return {ok: true, value: r, error: nil};
+    if (!_headers.isValidName(fields[0])) {
+        return {ok: false, value: nil,
+            error: who + ": '" + fields[0] + "' is not a valid method"};
+    }
+    let version = _parseVersion(fields[2], who);
+    if (!version.ok) {
+        return {ok: false, value: nil, error: version.error};
+    }
+    let classified = _target.classify(fields[1]);
+    if (!classified.ok) {
+        return {ok: false, value: nil, error: classified.error};
+    }
+    let headers = _headers.tryParseLines(lines[1: len(lines)], who);
+    if (!headers.ok) {
+        return {ok: false, value: nil, error: headers.error};
+    }
+    let r = Request(fields[0], fields[1]);
+    r.version = version.value;
+    r.headers = headers.value;
+    if (r.host == nil) {
+        let hostField = _headers.get(r.headers, "Host");
+        if (hostField != nil) {
+            let derived = _hostFromField(hostField, who);
+            if (!derived.ok) {
+                return {ok: false, value: nil, error: derived.error};
+            }
+            r.host = derived.host;
+            r.port = derived.port;
+        }
+    }
+    return {ok: true, value: r, error: nil};
 }
 
 // Parses a request whose head and body are already separated as bytes. A body
@@ -105,354 +105,354 @@ fn _tryParseRequestHead(head: string, who: string): map {
 // `hasBinaryBody`, so a payload that is not text still round-trips.
 /** Parses request bytes into `{ok, value, error}`. */
 fn tryParseRequestBytes(values: array): map {
-  let split = _splitBytes(values, "std.http.parseRequest");
-  if (!split.ok) {
-    return {ok: false, value: nil, error: split.error};
-  }
-  if (!_bytes.isValid(split.head)) {
-    return {ok: false, value: nil,
-      error: "std.http.parseRequest: the header block is not valid UTF-8"};
-  }
-  let headText = pcall(() => _bytes.toString(split.head));
-  if (!headText.ok) {
-    return {ok: false, value: nil,
-      error: "std.http.parseRequest: the header block is not valid UTF-8"};
-  }
-  let parsed = _tryParseRequestHead(headText.value as string, "std.http.parseRequest");
-  if (!parsed.ok) {
-    return parsed;
-  }
-  let r = parsed.value as Request;
-  let decoded = _decodeChunkedBodyBytes(r, split.body, "std.http.parseRequest");
-  if (!decoded.ok) {
-    return {ok: false, value: nil, error: decoded.error};
-  }
-  _setBodyBytes(r, decoded.data);
-  return {ok: true, value: r, error: nil};
+    let split = _splitBytes(values, "std.http.parseRequest");
+    if (!split.ok) {
+        return {ok: false, value: nil, error: split.error};
+    }
+    if (!_bytes.isValid(split.head)) {
+        return {ok: false, value: nil,
+            error: "std.http.parseRequest: the header block is not valid UTF-8"};
+    }
+    let headText = pcall(() => _bytes.toString(split.head));
+    if (!headText.ok) {
+        return {ok: false, value: nil,
+            error: "std.http.parseRequest: the header block is not valid UTF-8"};
+    }
+    let parsed = _tryParseRequestHead(headText.value as string, "std.http.parseRequest");
+    if (!parsed.ok) {
+        return parsed;
+    }
+    let r = parsed.value as Request;
+    let decoded = _decodeChunkedBodyBytes(r, split.body, "std.http.parseRequest");
+    if (!decoded.ok) {
+        return {ok: false, value: nil, error: decoded.error};
+    }
+    _setBodyBytes(r, decoded.data);
+    return {ok: true, value: r, error: nil};
 }
 
 // Parses request bytes, raising on a malformed message.
 /** Parses request bytes; malformed bytes raise. */
 fn parseRequestBytes(values: array): Request {
-  let result = tryParseRequestBytes(values);
-  if (!result.ok) {
-    panic(str(result.error));
-  }
-  return result.value as Request;
+    let result = tryParseRequestBytes(values);
+    if (!result.ok) {
+        panic(str(result.error));
+    }
+    return result.value as Request;
 }
 
 // Parses a request message, raising on a malformed one.
 /** Parses a request, raising on an invalid message. */
 fn parseRequest(text: any): Request {
-  let result = tryParseRequest(text);
-  if (!result.ok) {
-    panic(result.error);
-  }
-  return result.value;
+    let result = tryParseRequest(text);
+    if (!result.ok) {
+        panic(result.error);
+    }
+    return result.value;
 }
 
 // Parses a response message without raising. The value is a `Response`.
 /** Parses a response into `{ok, value, error}`. */
 fn tryParseResponse(text: any): map {
-  let split = _splitMessage(text, "std.http.parseResponse");
-  if (!split.ok) {
-    return {ok: false, value: nil, error: split.error};
-  }
-  let parsed = _tryParseResponseHead(split.head, "std.http.parseResponse");
-  if (!parsed.ok) {
-    return parsed;
-  }
-  let r = parsed.value as Response;
-  r.body = split.body;
-  let decoded = _decodeChunkedBody(r, "std.http.parseResponse");
-  if (!decoded.ok) {
-    return {ok: false, value: nil, error: decoded.error};
-  }
-  _setBodyBytes(r, _bytes.fromString(r.body));
-  return {ok: true, value: r, error: nil};
+    let split = _splitMessage(text, "std.http.parseResponse");
+    if (!split.ok) {
+        return {ok: false, value: nil, error: split.error};
+    }
+    let parsed = _tryParseResponseHead(split.head, "std.http.parseResponse");
+    if (!parsed.ok) {
+        return parsed;
+    }
+    let r = parsed.value as Response;
+    r.body = split.body;
+    let decoded = _decodeChunkedBody(r, "std.http.parseResponse");
+    if (!decoded.ok) {
+        return {ok: false, value: nil, error: decoded.error};
+    }
+    _setBodyBytes(r, _bytes.fromString(r.body));
+    return {ok: true, value: r, error: nil};
 }
 
 // The head of a response, with no body.
 fn _tryParseResponseHead(head: string, who: string): map {
-  let lines = _splitHead(head);
-  let line = lines[0];
-  let firstSpace = line.indexOf(" ");
-  if (firstSpace < 0) {
-    return {ok: false, value: nil,
-      error: who + ": expected 'HTTP/1.1 200 OK', got '" + line + "'"};
-  }
-  let version = _parseVersion(line[0: firstSpace], who);
-  if (!version.ok) {
-    return {ok: false, value: nil, error: version.error};
-  }
-  let rest = line[firstSpace + 1: len(line)];
-  let secondSpace = rest.indexOf(" ");
-  var codeText = rest;
-  var reason = "";
-  if (secondSpace >= 0) {
-    codeText = rest[0: secondSpace];
-    reason = rest[secondSpace + 1: len(rest)];
-  }
-  if (!_allDigits(codeText) || len(codeText) != 3) {
-    return {ok: false, value: nil,
-      error: who + ": expected a three-digit status, got '" + codeText + "'"};
-  }
-  let code = int(codeText);
-  if (!_status.isValid(code)) {
-    return {ok: false, value: nil,
-      error: who + ": expected a status in 100..599, got '" + codeText + "'"};
-  }
-  let headers = _headers.tryParseLines(lines[1: len(lines)], who);
-  if (!headers.ok) {
-    return {ok: false, value: nil, error: headers.error};
-  }
-  let r = Response(code, "");
-  r.version = version.value;
-  r.headers = headers.value;
-  if (reason != "") {
-    r.reason = reason;
-  }
-  return {ok: true, value: r, error: nil};
+    let lines = _splitHead(head);
+    let line = lines[0];
+    let firstSpace = line.indexOf(" ");
+    if (firstSpace < 0) {
+        return {ok: false, value: nil,
+            error: who + ": expected 'HTTP/1.1 200 OK', got '" + line + "'"};
+    }
+    let version = _parseVersion(line[0: firstSpace], who);
+    if (!version.ok) {
+        return {ok: false, value: nil, error: version.error};
+    }
+    let rest = line[firstSpace + 1: len(line)];
+    let secondSpace = rest.indexOf(" ");
+    var codeText = rest;
+    var reason = "";
+    if (secondSpace >= 0) {
+        codeText = rest[0: secondSpace];
+        reason = rest[secondSpace + 1: len(rest)];
+    }
+    if (!_allDigits(codeText) || len(codeText) != 3) {
+        return {ok: false, value: nil,
+            error: who + ": expected a three-digit status, got '" + codeText + "'"};
+    }
+    let code = int(codeText);
+    if (!_status.isValid(code)) {
+        return {ok: false, value: nil,
+            error: who + ": expected a status in 100..599, got '" + codeText + "'"};
+    }
+    let headers = _headers.tryParseLines(lines[1: len(lines)], who);
+    if (!headers.ok) {
+        return {ok: false, value: nil, error: headers.error};
+    }
+    let r = Response(code, "");
+    r.version = version.value;
+    r.headers = headers.value;
+    if (reason != "") {
+        r.reason = reason;
+    }
+    return {ok: true, value: r, error: nil};
 }
 
 // Parses a response whose head and body are already separated as bytes.
 /** Parses response bytes into `{ok, value, error}`. */
 fn tryParseResponseBytes(values: array): map {
-  let split = _splitBytes(values, "std.http.parseResponse");
-  if (!split.ok) {
-    return {ok: false, value: nil, error: split.error};
-  }
-  if (!_bytes.isValid(split.head)) {
-    return {ok: false, value: nil,
-      error: "std.http.parseResponse: the header block is not valid UTF-8"};
-  }
-  let headText = pcall(() => _bytes.toString(split.head));
-  if (!headText.ok) {
-    return {ok: false, value: nil,
-      error: "std.http.parseResponse: the header block is not valid UTF-8"};
-  }
-  let parsed = _tryParseResponseHead(headText.value as string, "std.http.parseResponse");
-  if (!parsed.ok) {
-    return parsed;
-  }
-  let r = parsed.value as Response;
-  let decoded = _decodeChunkedBodyBytes(r, split.body, "std.http.parseResponse");
-  if (!decoded.ok) {
-    return {ok: false, value: nil, error: decoded.error};
-  }
-  _setBodyBytes(r, decoded.data);
-  return {ok: true, value: r, error: nil};
+    let split = _splitBytes(values, "std.http.parseResponse");
+    if (!split.ok) {
+        return {ok: false, value: nil, error: split.error};
+    }
+    if (!_bytes.isValid(split.head)) {
+        return {ok: false, value: nil,
+            error: "std.http.parseResponse: the header block is not valid UTF-8"};
+    }
+    let headText = pcall(() => _bytes.toString(split.head));
+    if (!headText.ok) {
+        return {ok: false, value: nil,
+            error: "std.http.parseResponse: the header block is not valid UTF-8"};
+    }
+    let parsed = _tryParseResponseHead(headText.value as string, "std.http.parseResponse");
+    if (!parsed.ok) {
+        return parsed;
+    }
+    let r = parsed.value as Response;
+    let decoded = _decodeChunkedBodyBytes(r, split.body, "std.http.parseResponse");
+    if (!decoded.ok) {
+        return {ok: false, value: nil, error: decoded.error};
+    }
+    _setBodyBytes(r, decoded.data);
+    return {ok: true, value: r, error: nil};
 }
 
 // Parses response bytes, raising on a malformed message.
 /** Parses response bytes; malformed bytes raise. */
 fn parseResponseBytes(values: array): Response {
-  let result = tryParseResponseBytes(values);
-  if (!result.ok) {
-    panic(str(result.error));
-  }
-  return result.value as Response;
+    let result = tryParseResponseBytes(values);
+    if (!result.ok) {
+        panic(str(result.error));
+    }
+    return result.value as Response;
 }
 
 // Parses a response message, raising on a malformed one.
 /** Parses a response, raising on an invalid message. */
 fn parseResponse(text: any): Response {
-  let result = tryParseResponse(text);
-  if (!result.ok) {
-    panic(result.error);
-  }
-  return result.value;
+    let result = tryParseResponse(text);
+    if (!result.ok) {
+        panic(result.error);
+    }
+    return result.value;
 }
 
 // The head and the body of a message, split at the first blank line. A body is
 // left exactly as it arrived, so a binary payload keeps its line endings.
 fn _splitMessage(text: any, who: string): map {
-  if (type(text) != "string") {
-    return {ok: false, head: nil, body: nil, error: who + ": expected a string"};
-  }
-  let crlf = text.indexOf("\r\n\r\n");
-  let lf = text.indexOf("\n\n");
-  var at = crlf;
-  var skip = 4;
-  if (at < 0 || (lf >= 0 && lf < at)) {
-    at = lf;
-    skip = 2;
-  }
-  if (at < 0) {
-    return {ok: false, head: nil, body: nil,
-      error: who + ": the message has no blank line after the header block"};
-  }
-  return {ok: true, head: text[0: at], body: text[at + skip: len(text)], error: nil};
+    if (type(text) != "string") {
+        return {ok: false, head: nil, body: nil, error: who + ": expected a string"};
+    }
+    let crlf = text.indexOf("\r\n\r\n");
+    let lf = text.indexOf("\n\n");
+    var at = crlf;
+    var skip = 4;
+    if (at < 0 || (lf >= 0 && lf < at)) {
+        at = lf;
+        skip = 2;
+    }
+    if (at < 0) {
+        return {ok: false, head: nil, body: nil,
+            error: who + ": the message has no blank line after the header block"};
+    }
+    return {ok: true, head: text[0: at], body: text[at + skip: len(text)], error: nil};
 }
 
 // The head and the body of a message split at the first blank line, as byte
 // arrays, so a binary body never has to be decoded as text first.
 fn _splitBytes(values: array, who: string): map {
-  var i = 0;
-  while (i + 1 < len(values)) {
-    if (i + 3 < len(values) && values[i] == 13 && values[i + 1] == 10 &&
-    values[i + 2] == 13 && values[i + 3] == 10) {
-      return {ok: true, head: values[0: i], body: values[i + 4: len(values)], error: nil};
+    var i = 0;
+    while (i + 1 < len(values)) {
+        if (i + 3 < len(values) && values[i] == 13 && values[i + 1] == 10 &&
+        values[i + 2] == 13 && values[i + 3] == 10) {
+            return {ok: true, head: values[0: i], body: values[i + 4: len(values)], error: nil};
+        }
+        if (values[i] == 10 && values[i + 1] == 10) {
+            return {ok: true, head: values[0: i], body: values[i + 2: len(values)], error: nil};
+        }
+        i = i + 1;
     }
-    if (values[i] == 10 && values[i + 1] == 10) {
-      return {ok: true, head: values[0: i], body: values[i + 2: len(values)], error: nil};
-    }
-    i = i + 1;
-  }
-  return {ok: false, head: nil, body: nil,
-    error: who + ": the message has no blank line after the header block"};
+    return {ok: false, head: nil, body: nil,
+        error: who + ": the message has no blank line after the header block"};
 }
 
 // The lines of a head, one trailing `\r` removed from each. A bare LF and CRLF
 // both end a line, so a message written by hand parses too.
 fn _splitHead(head: string): array {
-  let lines = [];
-  var start = 0;
-  var i = 0;
-  while (i <= len(head)) {
-    if (i == len(head) || head[i] == "\n") {
-      var line = head[start: i];
-      if (len(line) > 0 && line[len(line) - 1] == "\r") {
-        line = line[0: len(line) - 1];
-      }
-      lines.push(line);
-      start = i + 1;
+    let lines = [];
+    var start = 0;
+    var i = 0;
+    while (i <= len(head)) {
+        if (i == len(head) || head[i] == "\n") {
+            var line = head[start: i];
+            if (len(line) > 0 && line[len(line) - 1] == "\r") {
+                line = line[0: len(line) - 1];
+            }
+            lines.push(line);
+            start = i + 1;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return lines;
+    return lines;
 }
 
 // An HTTP/1.x version token, or the error that rejects it.
 fn _parseVersion(text: string, who: string): map {
-  if (!text.startsWith("HTTP/1.") || len(text) < 8) {
-    return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
-  }
-  if (!_allDigits(text[7: len(text)])) {
-    return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
-  }
-  return {ok: true, value: text, error: nil};
+    if (!text.startsWith("HTTP/1.") || len(text) < 8) {
+        return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
+    }
+    if (!_allDigits(text[7: len(text)])) {
+        return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
+    }
+    return {ok: true, value: text, error: nil};
 }
 
 // True when every character is an ASCII digit (and the string is not empty).
 fn _allDigits(text: string): bool {
-  if (len(text) == 0) {
-    return false;
-  }
-  for c in text {
-    if (!_ctype.isAsciiDigit(c)) {
-      return false;
+    if (len(text) == 0) {
+        return false;
     }
-  }
-  return true;
+    for c in text {
+        if (!_ctype.isAsciiDigit(c)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The index of the first `ch` in `text`, or -1.
 fn _indexOfChar(text: string, ch: string): int {
-  var i = 0;
-  while (i < len(text)) {
-    if (text[i] == ch) {
-      return i;
+    var i = 0;
+    while (i < len(text)) {
+        if (text[i] == ch) {
+            return i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return -1;
+    return -1;
 }
 
 // The host and port a `Host` field names, or the error for a malformed one.
 fn _hostFromField(value: string, who: string): map {
-  let parsed = _url.tryParse("//" + value);
-  if (!parsed.ok) {
-    return {ok: false, host: nil, port: nil, error: parsed.error};
-  }
-  let u = parsed.value;
-  if (u.host == nil || str(u.host) == "" || u.user != nil || u.query != nil ||
-  u.fragment != nil || str(u.path) != "") {
-    return {ok: false, host: nil, port: nil,
-      error: who + ": the Host field '" + value + "' is not a valid authority"};
-  }
-  // `std.url` keeps an address verbatim, so the address shape is checked here:
-  // more than one colon is only legal for an IPv6 address, and a space is
-  // never part of a host.
-  var host = str(u.host);
-  if (host[0] == "[" && host[len(host) - 1] == "]") {
-    host = host[1: len(host) - 1];
-  }
-  if (_indexOfChar(host, " ") >= 0 || _indexOfChar(host, "\t") >= 0 ||
-  (_indexOfChar(host, ":") >= 0 && !_net.isIPv6(host))) {
-    return {ok: false, host: nil, port: nil,
-      error: who + ": the Host field '" + value + "' is not a valid authority"};
-  }
-  return {ok: true, host: u.host, port: u.port, error: nil};
+    let parsed = _url.tryParse("//" + value);
+    if (!parsed.ok) {
+        return {ok: false, host: nil, port: nil, error: parsed.error};
+    }
+    let u = parsed.value;
+    if (u.host == nil || str(u.host) == "" || u.user != nil || u.query != nil ||
+    u.fragment != nil || str(u.path) != "") {
+        return {ok: false, host: nil, port: nil,
+            error: who + ": the Host field '" + value + "' is not a valid authority"};
+    }
+    // `std.url` keeps an address verbatim, so the address shape is checked here:
+    // more than one colon is only legal for an IPv6 address, and a space is
+    // never part of a host.
+    var host = str(u.host);
+    if (host[0] == "[" && host[len(host) - 1] == "]") {
+        host = host[1: len(host) - 1];
+    }
+    if (_indexOfChar(host, " ") >= 0 || _indexOfChar(host, "\t") >= 0 ||
+    (_indexOfChar(host, ":") >= 0 && !_net.isIPv6(host))) {
+        return {ok: false, host: nil, port: nil,
+            error: who + ": the Host field '" + value + "' is not a valid authority"};
+    }
+    return {ok: true, host: u.host, port: u.port, error: nil};
 }
 
 // Decodes the body of a message whose `Transfer-Encoding` ends in `chunked`,
 // in place. A message with no such coding is left exactly as it arrived.
 fn _decodeChunkedBody(r: any, who: string): map {
-  let decoded = _decodeChunkedBodyBytes(r, _bytes.fromString(r.body), who);
-  if (!decoded.ok) {
-    return {ok: false, error: decoded.error};
-  }
-  let attempt = pcall(() => _bytes.toString(decoded.data));
-  if (!attempt.ok) {
-    return {ok: false, error: who + ": invalid UTF-8 in the chunked body"};
-  }
-  r.body = attempt.value;
-  return {ok: true, error: nil};
+    let decoded = _decodeChunkedBodyBytes(r, _bytes.fromString(r.body), who);
+    if (!decoded.ok) {
+        return {ok: false, error: decoded.error};
+    }
+    let attempt = pcall(() => _bytes.toString(decoded.data));
+    if (!attempt.ok) {
+        return {ok: false, error: who + ": invalid UTF-8 in the chunked body"};
+    }
+    r.body = attempt.value;
+    return {ok: true, error: nil};
 }
 
 // The byte form of `_decodeChunkedBody`, shared with the bytes parsers.
 fn _decodeChunkedBodyBytes(r: any, body: array, who: string): map {
-  let coding = _headers.get(r.headers, "Transfer-Encoding");
-  if (coding == nil) {
-    return {ok: true, data: body, error: nil};
-  }
-  let parts = _splitCoding(coding);
-  if (len(parts) == 0 || parts[len(parts) - 1].lower() != "chunked") {
-    return {ok: true, data: body, error: nil};
-  }
-  let decoded = _decodeChunkedBytes(body, who);
-  if (!decoded.ok) {
-    return {ok: false, data: nil, error: decoded.error};
-  }
-  _headers.remove(r.headers, "Content-Length");
-  _headers.remove(r.headers, "Trailer");
-  let rest = parts[0: len(parts) - 1];
-  if (len(rest) == 0) {
-    _headers.remove(r.headers, "Transfer-Encoding");
-  } else {
-    _headers.set(r.headers, "Transfer-Encoding", rest.join(", "));
-  }
-  for trailer in decoded.trailers {
-    _headers.append(r.headers, trailer.name, trailer.value);
-  }
-  return {ok: true, data: decoded.data, error: nil};
+    let coding = _headers.get(r.headers, "Transfer-Encoding");
+    if (coding == nil) {
+        return {ok: true, data: body, error: nil};
+    }
+    let parts = _splitCoding(coding);
+    if (len(parts) == 0 || parts[len(parts) - 1].lower() != "chunked") {
+        return {ok: true, data: body, error: nil};
+    }
+    let decoded = _decodeChunkedBytes(body, who);
+    if (!decoded.ok) {
+        return {ok: false, data: nil, error: decoded.error};
+    }
+    _headers.remove(r.headers, "Content-Length");
+    _headers.remove(r.headers, "Trailer");
+    let rest = parts[0: len(parts) - 1];
+    if (len(rest) == 0) {
+        _headers.remove(r.headers, "Transfer-Encoding");
+    } else {
+        _headers.set(r.headers, "Transfer-Encoding", rest.join(", "));
+    }
+    for trailer in decoded.trailers {
+        _headers.append(r.headers, trailer.name, trailer.value);
+    }
+    return {ok: true, data: decoded.data, error: nil};
 }
 
 // Fills `body`/`bodyBytes` from decoded bytes: valid UTF-8 is text, anything
 // else is a binary body.
 fn _setBodyBytes(r: any, data: array): void {
-  r.bodyBytes = data;
-  let text = pcall(() => _bytes.toString(data));
-  if (text.ok) {
-    r.body = text.value as string;
-    r.hasBinaryBody = false;
-  } else {
-    r.body = "";
-    r.hasBinaryBody = true;
-  }
+    r.bodyBytes = data;
+    let text = pcall(() => _bytes.toString(data));
+    if (text.ok) {
+        r.body = text.value as string;
+        r.hasBinaryBody = false;
+    } else {
+        r.body = "";
+        r.hasBinaryBody = true;
+    }
 }
 
 // The codings of a `Transfer-Encoding` value, trimmed and without empties.
 fn _splitCoding(value: string): array {
-  let out = [];
-  for part in value.split(",") {
-    let trimmed = part.trim();
-    if (trimmed != "") {
-      out.push(trimmed);
+    let out = [];
+    for part in value.split(",") {
+        let trimmed = part.trim();
+        if (trimmed != "") {
+            out.push(trimmed);
+        }
     }
-  }
-  return out;
+    return out;
 }
 
 // The chunked transfer coding, decoded. The sizes are hexadecimal byte counts,
@@ -460,110 +460,110 @@ fn _splitCoding(value: string): array {
 // `;extension` on a size line is ignored and the trailer fields are returned
 // for the caller to append.
 fn _decodeChunkedBytes(bytes: array, who: string): map {
-  let out = [];
-  let trailers = [];
-  var at = 0;
-  while (true) {
-    let end = _byteLineEnd(bytes, at);
-    if (end < 0) {
-      return {ok: false, data: nil, trailers: nil, error: who + ": truncated chunk size"};
-    }
-    let line = _byteLine(bytes, at, end);
-    at = end + 1;
-    let semi = line.indexOf(";");
-    let sizeText = (semi >= 0 ? line[0 : semi]: line).trim();
-    let size = _parseHex(sizeText);
-    if (size < 0) {
-      return {ok: false, data: nil, trailers: nil,
-        error: who + ": invalid chunk size '" + sizeText + "'"};
-    }
-    if (size == 0) {
-      while (true) {
-        let trailerEnd = _byteLineEnd(bytes, at);
-        if (trailerEnd < 0) {
-          return {ok: false, data: nil, trailers: nil, error: who + ": truncated trailer"};
+    let out = [];
+    let trailers = [];
+    var at = 0;
+    while (true) {
+        let end = _byteLineEnd(bytes, at);
+        if (end < 0) {
+            return {ok: false, data: nil, trailers: nil, error: who + ": truncated chunk size"};
         }
-        let trailer = _byteLine(bytes, at, trailerEnd);
-        at = trailerEnd + 1;
-        if (trailer == "") {
-          break;
+        let line = _byteLine(bytes, at, end);
+        at = end + 1;
+        let semi = line.indexOf(";");
+        let sizeText = (semi >= 0 ? line[0 : semi]: line).trim();
+        let size = _parseHex(sizeText);
+        if (size < 0) {
+            return {ok: false, data: nil, trailers: nil,
+                error: who + ": invalid chunk size '" + sizeText + "'"};
         }
-        let colon = trailer.indexOf(":");
-        if (colon <= 0) {
-          return {ok: false, data: nil, trailers: nil,
-            error: who + ": invalid trailer '" + trailer + "'"};
+        if (size == 0) {
+            while (true) {
+                let trailerEnd = _byteLineEnd(bytes, at);
+                if (trailerEnd < 0) {
+                    return {ok: false, data: nil, trailers: nil, error: who + ": truncated trailer"};
+                }
+                let trailer = _byteLine(bytes, at, trailerEnd);
+                at = trailerEnd + 1;
+                if (trailer == "") {
+                    break;
+                }
+                let colon = trailer.indexOf(":");
+                if (colon <= 0) {
+                    return {ok: false, data: nil, trailers: nil,
+                        error: who + ": invalid trailer '" + trailer + "'"};
+                }
+                let name = trailer[0: colon].trim();
+                let value = trailer[colon + 1: len(trailer)].trim();
+                if (!_headers.isValidName(name)) {
+                    return {ok: false, data: nil, trailers: nil,
+                        error: who + ": invalid trailer name '" + name + "'"};
+                }
+                trailers.push({name: name, value: value});
+            }
+            break;
         }
-        let name = trailer[0: colon].trim();
-        let value = trailer[colon + 1: len(trailer)].trim();
-        if (!_headers.isValidName(name)) {
-          return {ok: false, data: nil, trailers: nil,
-            error: who + ": invalid trailer name '" + name + "'"};
+        if (size > len(bytes) - at) {
+            return {ok: false, data: nil, trailers: nil, error: who + ": truncated chunk"};
         }
-        trailers.push({name: name, value: value});
-      }
-      break;
+        var i = 0;
+        while (i < size) {
+            out.push(bytes[at + i]);
+            i = i + 1;
+        }
+        at = at + size;
+        if (at < len(bytes) && bytes[at] == 13) {
+            at = at + 1;
+        }
+        if (at < len(bytes) && bytes[at] == 10) {
+            at = at + 1;
+        } else {
+            return {ok: false, data: nil, trailers: nil,
+                error: who + ": expected CRLF after a chunk"};
+        }
     }
-    if (size > len(bytes) - at) {
-      return {ok: false, data: nil, trailers: nil, error: who + ": truncated chunk"};
-    }
-    var i = 0;
-    while (i < size) {
-      out.push(bytes[at + i]);
-      i = i + 1;
-    }
-    at = at + size;
-    if (at < len(bytes) && bytes[at] == 13) {
-      at = at + 1;
-    }
-    if (at < len(bytes) && bytes[at] == 10) {
-      at = at + 1;
-    } else {
-      return {ok: false, data: nil, trailers: nil,
-        error: who + ": expected CRLF after a chunk"};
-    }
-  }
-  return {ok: true, data: out, trailers: trailers, error: nil};
+    return {ok: true, data: out, trailers: trailers, error: nil};
 }
 
 // The index of the next LF in `bytes`, or -1.
 fn _byteLineEnd(bytes: array, start: int): int {
-  var i = start;
-  while (i < len(bytes)) {
-    if (bytes[i] == 10) {
-      return i;
+    var i = start;
+    while (i < len(bytes)) {
+        if (bytes[i] == 10) {
+            return i;
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return -1;
+    return -1;
 }
 
 // One CRLF/LF-terminated line of an ASCII protocol element, as a string.
 fn _byteLine(bytes: array, start: int, end: int): string {
-  var stop = end;
-  if (stop > start && bytes[stop - 1] == 13) {
-    stop = stop - 1;
-  }
-  var out = "";
-  var i = start;
-  while (i < stop) {
-    out = out + chr(bytes[i]);
-    i = i + 1;
-  }
-  return out;
+    var stop = end;
+    if (stop > start && bytes[stop - 1] == 13) {
+        stop = stop - 1;
+    }
+    var out = "";
+    var i = start;
+    while (i < stop) {
+        out = out + chr(bytes[i]);
+        i = i + 1;
+    }
+    return out;
 }
 
 // A chunk size in hexadecimal, or -1 for anything that is not one.
 fn _parseHex(text: string): int {
-  if (len(text) == 0) {
-    return -1;
-  }
-  var value = 0;
-  for c in text {
-    let digit = _ctype.hexValue(c);
-    if (digit < 0) {
-      return -1;
+    if (len(text) == 0) {
+        return -1;
     }
-    value = value * 16 + digit;
-  }
-  return value;
+    var value = 0;
+    for c in text {
+        let digit = _ctype.hexValue(c);
+        if (digit < 0) {
+            return -1;
+        }
+        value = value * 16 + digit;
+    }
+    return value;
 }

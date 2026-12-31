@@ -30,90 +30,90 @@
 
 /** First insertion point for `x` in the sorted array `xs`, keeping equal items to the right. */
 fn bisectLeft(xs: array, x: any): int {
-  var lo = 0;
-  var hi = len(xs);
-  while (lo < hi) {
-    let mid = lo + (hi - lo) / 2;
-    if (xs[mid] < x) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2;
+        if (xs[mid] < x) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
     }
-  }
-  return lo;
+    return lo;
 }
 
 /** Last insertion point for `x` in the sorted array `xs`, keeping equal items to the left. */
 fn bisectRight(xs: array, x: any): int {
-  var lo = 0;
-  var hi = len(xs);
-  while (lo < hi) {
-    let mid = lo + (hi - lo) / 2;
-    if (x < xs[mid]) {
-      hi = mid;
-    } else {
-      lo = mid + 1;
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2;
+        if (x < xs[mid]) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
     }
-  }
-  return lo;
+    return lo;
 }
 
 /** Alias of `bisectRight`, as in Python. */
 fn bisect(xs: array, x: any): int {
-  return bisectRight(xs, x);
+    return bisectRight(xs, x);
 }
 
 /** `bisectLeft` where each element of `xs` is compared through `key`; `x` is already a key value. */
 fn bisectLeftBy(xs: array, x: any, key: function): int {
-  var lo = 0;
-  var hi = len(xs);
-  while (lo < hi) {
-    let mid = lo + (hi - lo) / 2;
-    if (key(xs[mid]) < x) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2;
+        if (key(xs[mid]) < x) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
     }
-  }
-  return lo;
+    return lo;
 }
 
 /** `bisectRight` where each element of `xs` is compared through `key`; `x` is already a key value. */
 fn bisectRightBy(xs: array, x: any, key: function): int {
-  var lo = 0;
-  var hi = len(xs);
-  while (lo < hi) {
-    let mid = lo + (hi - lo) / 2;
-    if (x < key(xs[mid])) {
-      hi = mid;
-    } else {
-      lo = mid + 1;
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2;
+        if (x < key(xs[mid])) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
     }
-  }
-  return lo;
+    return lo;
 }
 
 /** Insert `x` into `xs` at the leftmost position that keeps the order. */
 fn insortLeft(xs: array, x: any): void {
-  xs.insert(bisectLeft(xs, x), x);
+    xs.insert(bisectLeft(xs, x), x);
 }
 
 /** Insert `x` into `xs` at the rightmost position that keeps the order. */
 fn insortRight(xs: array, x: any): void {
-  xs.insert(bisectRight(xs, x), x);
+    xs.insert(bisectRight(xs, x), x);
 }
 
 /** Alias of `insortRight`, as in Python. */
 fn insort(xs: array, x: any): void {
-  insortRight(xs, x);
+    insortRight(xs, x);
 }
 
 /** `insortLeft` ordered by `key`: inserts `x` at the leftmost point where `key(x)` fits. */
 fn insortLeftBy(xs: array, x: any, key: function): void {
-  xs.insert(bisectLeftBy(xs, key(x), key), x);
+    xs.insert(bisectLeftBy(xs, key(x), key), x);
 }
 
 /** `insortRight` ordered by `key`: inserts `x` at the rightmost point where `key(x)` fits. */
 fn insortRightBy(xs: array, x: any, key: function): void {
-  xs.insert(bisectRightBy(xs, key(x), key), x);
+    xs.insert(bisectRightBy(xs, key(x), key), x);
 }

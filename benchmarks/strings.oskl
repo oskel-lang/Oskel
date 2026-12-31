@@ -13,14 +13,14 @@ var n = 20000;
 var parts = [];
 var i = 0;
 while (i < n) {
-  parts.push("item-" + str(i));
-  i = i + 1;
+    parts.push("item-" + str(i));
+    i = i + 1;
 }
 
 var text = parts.join(",");
 var words = text.split(",");
 var chars = 0;
 for w in words {
-  chars = chars + len(w);
+    chars = chars + len(w);
 }
 print("strings ${len(text)} ${len(words)} ${chars}");

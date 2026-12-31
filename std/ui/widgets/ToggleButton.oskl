@@ -11,61 +11,61 @@ import std.ui.widgets.internal as internal;
  * The unchecked colours are the inherited Button ones.
  */
 class ToggleButton extends Button {
-  checked: bool;
-  onChange: function;
-  checkedBackground: int = 0xFFDBEAFE;
-  checkedHoverBackground: int = 0xFFBFDBFE;
-  checkedPressedBackground: int = 0xFF93C5FD;
-  checkedColor: int = 0xFF1D4ED8;
+    checked: bool;
+    onChange: function;
+    checkedBackground: int = 0xFFDBEAFE;
+    checkedHoverBackground: int = 0xFFBFDBFE;
+    checkedPressedBackground: int = 0xFF93C5FD;
+    checkedColor: int = 0xFF1D4ED8;
 
-  /** Creates the widget. */
-  fn init(label: string, checked: bool, onChange: function) {
-    self.checked = checked;
-    self.onChange = onChange;
-    super (label, () => nil);
-  }
-
-  /** Returns the list with its checked-row colours set. */
-  fn withCheckedStyle(background: int, hoverBackground: int,
-  pressedBackground: int, color: int) {
-    self.checkedBackground = background;
-    self.checkedHoverBackground = hoverBackground;
-    self.checkedPressedBackground = pressedBackground;
-    self.checkedColor = color;
-    return self;
-  }
-
-  /** Appends the widget's display-list commands to `out`. */
-  fn collect(out: array) {
-    let base = self.checked ? self.checkedBackground : self.background;
-    let hover = self.checked ? self.checkedHoverBackground
-    : self.hoverBackground;
-    let pressed = self.checked ? self.checkedPressedBackground
-    : self.pressedBackground;
-    var textColor = self.checked ? self.checkedColor : self.color;
-    if (self.disabled) {
-      textColor = self.disabledColor;
+    /** Creates the widget. */
+    fn init(label: string, checked: bool, onChange: function) {
+        self.checked = checked;
+        self.onChange = onChange;
+        super (label, () => nil);
     }
-    let fill = internal.stateFill(self, base, hover, pressed,
-    self.disabledBackground);
-    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-    self.radius);
-    internal.push(out, "text", self.x + 12,
-    self.y + int((self.h + self.size) / 2), self.w - 24, self.size,
-    textColor, self.label, self.size);
-    if (self.focus && !self.disabled) {
-      internal.push(out, "focus", self.x, self.y, self.w, self.h,
-      self.focusColor, "", self.focusWidth);
-    }
-  }
 
-  /** Activates the widget; true when it handled the activation. */
-  fn activate(): bool {
-    if (self.disabled) {
-      return false;
+    /** Returns the list with its checked-row colours set. */
+    fn withCheckedStyle(background: int, hoverBackground: int,
+    pressedBackground: int, color: int) {
+        self.checkedBackground = background;
+        self.checkedHoverBackground = hoverBackground;
+        self.checkedPressedBackground = pressedBackground;
+        self.checkedColor = color;
+        return self;
     }
-    self.checked = !self.checked;
-    self.onChange(self.checked);
-    return true;
-  }
+
+    /** Appends the widget's display-list commands to `out`. */
+    fn collect(out: array) {
+        let base = self.checked ? self.checkedBackground : self.background;
+        let hover = self.checked ? self.checkedHoverBackground
+        : self.hoverBackground;
+        let pressed = self.checked ? self.checkedPressedBackground
+        : self.pressedBackground;
+        var textColor = self.checked ? self.checkedColor : self.color;
+        if (self.disabled) {
+            textColor = self.disabledColor;
+        }
+        let fill = internal.stateFill(self, base, hover, pressed,
+        self.disabledBackground);
+        internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+        self.radius);
+        internal.push(out, "text", self.x + 12,
+        self.y + int((self.h + self.size) / 2), self.w - 24, self.size,
+        textColor, self.label, self.size);
+        if (self.focus && !self.disabled) {
+            internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+        }
+    }
+
+    /** Activates the widget; true when it handled the activation. */
+    fn activate(): bool {
+        if (self.disabled) {
+            return false;
+        }
+        self.checked = !self.checked;
+        self.onChange(self.checked);
+        return true;
+    }
 }

@@ -16,16 +16,16 @@
 
 /** Renders `value` as a type-tagged key for a collection index. */
 fn encode(value: any): string {
-  let t = type(value);
-  if (t == "nil") {
-    return "nil";
-  }
-  if (t == "string") {
-    return "string:" + value;
-  }
-  if (t == "int" || t == "bool" || t == "float" || t == "double") {
-    return t + ":" + str(value);
-  }
-  panic("collection keys must be nil, bool, int, float, double or string, got '" + t + "'");
-  return "";
+    let t = type(value);
+    if (t == "nil") {
+        return "nil";
+    }
+    if (t == "string") {
+        return "string:" + value;
+    }
+    if (t == "int" || t == "bool" || t == "float" || t == "double") {
+        return t + ":" + str(value);
+    }
+    panic("collection keys must be nil, bool, int, float, double or string, got '" + t + "'");
+    return "";
 }

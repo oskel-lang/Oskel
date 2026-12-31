@@ -27,40 +27,40 @@ root.background = theme.background;
 ui.applyTheme(root, theme);
 
 fn refresh(): void {
-  status.content = toast.visible ? "toast visible: true" : "toast visible: false";
-  status.lines = [status.content];
-  ui.layout(root, WIDTH, HEIGHT);
+    status.content = toast.visible ? "toast visible: true" : "toast visible: false";
+    status.lines = [status.content];
+    ui.layout(root, WIDTH, HEIGHT);
 }
 
 let toast = stack.push("Saved", "success", 1000);
 
 fn main(): void {
-  let argv = args();
-  if (len(argv) > 0 && argv[0] == "--dump") {
-    let step = len(argv) > 1 ? int(argv[1]) : 1;
-    ui.layout(root, WIDTH, HEIGHT);
-    if (step >= 1) {
-      _ = ui.pointerMove(root, toast.x + toast.w / 2, toast.y + toast.h / 2);
-      _ = stack.tick();
-      _ = toast.tickAt(toast.shownAt + 2.0);
-      refresh();
+    let argv = args();
+    if (len(argv) > 0 && argv[0] == "--dump") {
+        let step = len(argv) > 1 ? int(argv[1]) : 1;
+        ui.layout(root, WIDTH, HEIGHT);
+        if (step >= 1) {
+            _ = ui.pointerMove(root, toast.x + toast.w / 2, toast.y + toast.h / 2);
+            _ = stack.tick();
+            _ = toast.tickAt(toast.shownAt + 2.0);
+            refresh();
+        }
+        if (step >= 2) {
+            _ = ui.pointerMove(root, -1, -1);
+            _ = stack.tick();
+            _ = toast.tickAt(toast.shownAt + 2.0);
+            refresh();
+        }
+        print(json.stringify({
+            "width": WIDTH,
+            "height": HEIGHT,
+            "background": root.background,
+            "commands": ui.commands(root),
+            "tree": ui.describe(root),
+        }));
+    } else {
+        ui_window.run("Oskel toast pause", root, WIDTH, HEIGHT, 0);
     }
-    if (step >= 2) {
-      _ = ui.pointerMove(root, -1, -1);
-      _ = stack.tick();
-      _ = toast.tickAt(toast.shownAt + 2.0);
-      refresh();
-    }
-    print(json.stringify({
-      "width": WIDTH,
-      "height": HEIGHT,
-      "background": root.background,
-      "commands": ui.commands(root),
-      "tree": ui.describe(root),
-    }));
-  } else {
-    ui_window.run("Oskel toast pause", root, WIDTH, HEIGHT, 0);
-  }
 }
 
 main();
