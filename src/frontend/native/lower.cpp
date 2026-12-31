@@ -5595,6 +5595,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         CodeGen::Label exhausted = cg.newLabel();
         CodeGen::Label finish = cg.newLabel();
         CodeGen::Label intItem = cg.newLabel();
+        CodeGen::Label int32Item = cg.newLabel();
         CodeGen::Label itemRead = cg.newLabel();
         cg.cmpImm32(X64Reg::Rsi, static_cast<std::int32_t>(AotTag::Array));
         cg.jcc(Jcc::Ne, notArray);
@@ -5627,10 +5628,22 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.movFromMem(X64Reg::R10, X64Reg::R11, 8);
         cg.jmp(itemRead);
         cg.bind(intItem);
+        // The 4-byte refinement (PHASE 14.24): bit 62 becomes the sign bit of
+        // a shifted copy, since it has no imm32 encoding.
+        cg.shlImm8(X64Reg::R10, 1);
+        cg.testReg(X64Reg::R10);
+        cg.jcc(Jcc::S, int32Item);
         cg.movReg(X64Reg::R8, X64Reg::R9);
         cg.shlImm8(X64Reg::R8, 3);
         cg.addReg(X64Reg::R11, X64Reg::R8);
         cg.movFromMem(X64Reg::R10, X64Reg::R11, 0);
+        cg.movImm(X64Reg::R8, static_cast<std::int64_t>(AotTag::Int));
+        cg.jmp(itemRead);
+        cg.bind(int32Item);
+        cg.movReg(X64Reg::R8, X64Reg::R9);
+        cg.shlImm8(X64Reg::R8, 2);
+        cg.addReg(X64Reg::R11, X64Reg::R8);
+        cg.movsxFromMem32(X64Reg::R10, X64Reg::R11, 0);
         cg.movImm(X64Reg::R8, static_cast<std::int64_t>(AotTag::Int));
         cg.bind(itemRead);
         storeValue(cg, instr.a, X64Reg::R8, X64Reg::R10);

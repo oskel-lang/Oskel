@@ -157,8 +157,46 @@ constexpr std::size_t kAotArrayHeaderSize = 3 * sizeof(std::uint64_t);
  */
 constexpr std::uint64_t kAotArrayIntFlag = std::uint64_t{1} << 63;
 
+/**
+ * The `int32` refinement of that kind (bit 62): the same specialized array with
+ * 4-byte slots. It is only meaningful together with `kAotArrayIntFlag`, and the
+ * ladder is monotone -- generic becomes `int32` when the first value fits,
+ * `int32` becomes `int64` when one does not, and either becomes generic again
+ * when a non-`int` arrives. Nothing narrows, so a block never flips back.
+ */
+constexpr std::uint64_t kAotArrayInt32Flag = std::uint64_t{1} << 62;
+
+/** The count of a capacity word: both kind bits cleared. */
+constexpr std::uint64_t kAotArrayCountMask = kAotArrayInt32Flag - 1;
+
 /** The bytes one `int` slot of a specialized array takes. */
 constexpr std::size_t kAotArrayIntItemSize = sizeof(std::int64_t);
+
+/** The bytes one slot takes when the array is refined to `int32`. */
+constexpr std::size_t kAotArrayInt32ItemSize = sizeof(std::int32_t);
+
+/** The bytes one generic slot takes; pinned to `sizeof(AotValue)` below. */
+constexpr std::size_t kAotArrayValueItemSize = 16;
+
+/** The kind a capacity word names. */
+enum class AotArrayKind { Generic, Int32, Int64 };
+
+constexpr AotArrayKind aotArrayKindOf(std::uint64_t capacity) {
+  if ((capacity & kAotArrayIntFlag) == 0) return AotArrayKind::Generic;
+  return (capacity & kAotArrayInt32Flag) != 0 ? AotArrayKind::Int32 : AotArrayKind::Int64;
+}
+
+constexpr std::size_t aotArrayItemSizeOf(std::uint64_t capacity) {
+  switch (aotArrayKindOf(capacity)) {
+    case AotArrayKind::Int32:
+      return kAotArrayInt32ItemSize;
+    case AotArrayKind::Int64:
+      return kAotArrayIntItemSize;
+    case AotArrayKind::Generic:
+      break;
+  }
+  return kAotArrayValueItemSize;
+}
 
 /**
  * On-image layout of a map (PHASE 7c.3): an insertion-ordered array of entries
@@ -373,6 +411,12 @@ static_assert(kAotClosureHeaderSize == 32 && kAotClosureCodeOffset == 0 &&
 static_assert(kAotArrayIntFlag > (std::uint64_t{1} << 40) && kAotArrayIntItemSize == 8 &&
                   kAotArrayIntFlag % kAotArrayIntItemSize == 0,
               "the int kind bit is the top bit of a capacity and keeps 8-byte alignment");
+static_assert(kAotArrayValueItemSize == sizeof(AotValue) && kAotArrayValueItemSize == 16,
+              "a generic slot is one AotValue");
+static_assert(kAotArrayInt32Flag > (std::uint64_t{1} << 40) && kAotArrayInt32ItemSize == 4 &&
+                  kAotArrayCountMask == kAotArrayInt32Flag - 1 &&
+                  kAotArrayCountMask > (std::uint64_t{1} << 40),
+              "the int32 bit sits under the int bit and both leave the count alone");
 static_assert(kAotArrayHeaderSize == 24 && kAotArrayLengthOffset == 0 &&
                   kAotArrayCapacityOffset == 8 && kAotArrayItemsOffset == 16,
               "an array header is length, capacity and items");

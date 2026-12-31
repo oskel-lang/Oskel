@@ -1,11 +1,12 @@
-// PHASE 14.20: an array whose items are all `int`s stores them as bare 64-bit
-// payloads, so its block is `capacity * 8` bytes instead of `capacity * 16`.
-// The kind lives in the top bit of the header's `capacity`; a store of an `int`
-// into an empty or already-specialized array makes it (or keeps it) `int`, and
-// a store of anything else converts the block back to 16-byte slots. This
-// fixture walks both representations and every path that has to tell them
-// apart: `push`, `pop`, the index get/set, the `for-in` step, and the whole
-// method surface, which widens the receiver first.
+// PHASE 14.20/14.24: an array whose items are all `int`s stores them as bare
+// payloads, 4 bytes when every value fits an `int32` and 8 otherwise. The kind
+// lives in the top two bits of the header's `capacity`; a store of an `int`
+// into an empty array makes it `int32` (or `int64` when the value is wide),
+// `int32` becomes `int64` and either becomes generic when a value does not fit
+// or a non-`int` arrives. Nothing narrows. This fixture walks all three
+// representations and every path that has to tell them apart: `push`, `pop`,
+// the index get/set, the `for-in` step, and the whole method surface, which
+// widens the receiver first.
 //
 // The output is the VM's, byte for byte -- the AOT backend runs the same file
 // through `tests/build_binary.cmake`, so a helper that reads a bare payload as
@@ -131,6 +132,56 @@ fn main(): void {
   var outer = [[1, 2], [3, 4]];
   print("nested ${outer}");
   print("nested join ${outer[0].join("-")}");
+
+  // --- the 4-byte refinement (PHASE 14.24) ---
+  // The range ends are the interesting ones: a value that fits an `int32` keeps
+  // the 4-byte block, and one that does not widens it to 8-byte slots.
+  var narrow = [-2147483648, -5, 0, 2147483647];
+  print("int32 ${describe(narrow)} ${narrow.sum()}");
+  print("int32 index ${narrow[0]} ${narrow[1]} ${narrow[3]}");
+  print("int32 pop ${narrow.pop()} ${describe(narrow)}");
+  var negTotal = 0;
+  for v in narrow {
+    negTotal = negTotal + v;
+  }
+  print("int32 for-in ${negTotal}");
+  print("int32 methods ${narrow.contains(-5)} ${narrow.indexOf(-5)} ${narrow.join("/")}");
+  print("int32 slice ${narrow.slice(1, 3)} ${narrow.reversed()} ${narrow.sorted()}");
+
+  // A value one past the `int32` range widens the block, and the array keeps
+  // working: the same item read back, then a smaller one added afterwards.
+  var widened = [1, 2];
+  widened.push(2147483648);
+  print("widened push ${describe(widened)} ${widened[2]}");
+  widened.push(-9);
+  print("widened then small ${describe(widened)}");
+  var under = [0];
+  under[0] = -2147483649;
+  print("widened store ${describe(under)} ${under[0]}");
+
+  // A first value that does not fit starts the array at 8 bytes.
+  var wide = [4294967296];
+  wide.push(3);
+  print("int64 from the start ${describe(wide)} ${wide[0]}");
+
+  // An in-range store keeps the 4-byte block, and a non-int converts it.
+  var stored = [7];
+  stored[0] = -7;
+  print("int32 store ${stored[0]}");
+  stored[0] = 1.5;
+  print("widened by a double ${describe(stored)}");
+  stored[1] = "x";
+  print("widened by a string ${describe(stored)}");
+
+  // An empty array of each shape: `clear()` then a small value re-promotes.
+  var reused = [2147483647, 1];
+  reused.clear();
+  reused.push(2);
+  print("int32 reused ${describe(reused)}");
+  var reusedWide = [2147483648];
+  reusedWide.clear();
+  reusedWide.push(2);
+  print("int64 reused ${describe(reusedWide)}");
 
   // --- an int array of one item, and the empty shapes ---
   print("single ${[9].sum()} ${[].sum()}");
