@@ -11528,6 +11528,7 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
 void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label arr = cg.newLabel();
   CodeGen::Label arrAppend = cg.newLabel();
+  CodeGen::Label arrAppendTag = cg.newLabel();
   CodeGen::Label arrAppendInt = cg.newLabel();
   CodeGen::Label arrAppendGeneric = cg.newLabel();
   CodeGen::Label arrAppendGrow = cg.newLabel();
@@ -11585,12 +11586,12 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movToMem(Rbp, -56, R8);  // the normalized index, for the widening store
   cg.jmp(arrStore);
   cg.bind(arrAppend);
-  // Append at index == length. The kind decides the slot width: an array that
-  // is empty or already specialized takes an `int` as a bare payload (PHASE
-  // 14.20), and everything else grows the 16-byte form.
+  // Append at index == length. The kind decides the slot width: a specialized
+  // array takes an `int` as a bare payload and widens for anything else, and an
+  // empty generic array specializes on its first `int` (PHASE 14.20).
   cg.movFromMem(R11, R12, kTableCapacityOffset);
   cg.testReg(R11);
-  cg.jcc(Jcc::S, arrAppendInt);
+  cg.jcc(Jcc::S, arrAppendTag);
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.testReg(R9);
   cg.jcc(Jcc::Ne, arrAppendGeneric);
@@ -11604,6 +11605,12 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movImm(Rax, kArrayIntFlag);
   cg.orReg(R11, Rax);
   cg.movToMem(R12, kTableCapacityOffset, R11);
+  cg.jmp(arrAppendInt);
+  cg.bind(arrAppendTag);
+  // A specialized array takes no non-int: convert it back before growing.
+  cg.movFromMem(R10, Rbp, -40);  // the value's tag
+  cg.cmpImm32(R10, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, arrAppendGeneric);
   cg.bind(arrAppendInt);
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.movReg(Rdi, R12);

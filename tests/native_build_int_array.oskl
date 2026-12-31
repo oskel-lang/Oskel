@@ -89,6 +89,12 @@ fn main(): void {
   print("widened by store ${describe(mixed2)}");
   var mixed3 = [1, 2, 3];
   print("widened by concat ${describe(mixed3.concat(["z"]))}");
+  // An append at index == length goes through the same widening as `push`, and
+  // a literal whose first item is an `int` starts specialized.
+  var appended = [1, 2];
+  appended[2] = "x";
+  print("widened by append ${describe(appended)}");
+  print("mixed literal ${describe([1, "two"])}");
 
   // --- a specialized array keeps working after clear() ---
   var cleared = [1, 2, 3];
