@@ -4294,8 +4294,8 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   every 8-byte word to `mark_word`, which marks only a word that resolves to an
   arena block, and the sweep advances by the size word `block_ensure` writes.
   Measured on the `arrays` row (200 000 `push` of an `int`, Release, whole
-  process): peak RSS 7564 -> 4992 KiB (-34%), the checksum and the printed trace
-  unchanged, and `benchmarks/memory.oskl` moves with it. Fixture:
+  process): peak RSS 7564 -> 4992 KiB (-34%), with the checksum and the printed
+  trace unchanged. Fixture:
   `tests/native_build_int_array.oskl`, on the AOT parity list and through both
   emitters -- both representations, the promotion on `push` and on the index
   store, the widening by `push`, by an in-range store and by `concat`,
