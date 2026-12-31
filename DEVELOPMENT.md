@@ -4293,14 +4293,23 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   carries across the call. The collector needed no change: `scan_block` hands
   every 8-byte word to `mark_word`, which marks only a word that resolves to an
   arena block, and the sweep advances by the size word `block_ensure` writes.
+  Four consumers outside that list still read a program-built array and each
+  had to learn the kind, all four a garbage read or a crash first: the bytecode
+  emitter's inline `for-in` walk (`lower.cpp`), `$wait`'s descriptor loop,
+  `threadStart`'s argument snapshot -- which converts the caller's array once
+  and then copies it unchanged -- and `contains`/`indexOf`, whose needle was
+  parked in `r13`/`r14`; those two are the arena cursor and end, and the
+  converter allocates, so restoring them rewound the cursor past the block the
+  conversion had just handed out and the next allocation overwrote it.
   Measured on the `arrays` row (200 000 `push` of an `int`, Release, whole
   process): peak RSS 7564 -> 4992 KiB (-34%), with the checksum and the printed
   trace unchanged. Fixture:
   `tests/native_build_int_array.oskl`, on the AOT parity list and through both
   emitters -- both representations, the promotion on `push` and on the index
   store, the widening by `push`, by an in-range store and by `concat`,
-  `clear()` then reuse, 1000 pushes across several block sizes, nesting and the
-  whole method surface. The VM keeps its `vector<Value>`: peak RSS is not a
+  `clear()` then reuse, 1000 pushes across several block sizes, nesting, a
+  specialized array as another array's `concat` source, `contains`/`indexOf`
+  before another method on the same receiver, and the whole method surface. The VM keeps its `vector<Value>`: peak RSS is not a
   parity contract, and the two engines agree on every printed line, which is
   what the fixture asserts.
 
