@@ -37,6 +37,54 @@ buffer.
 
 ## Functions
 
+### `sha3_256(input: any): array`
+
+Returns the SHA3-256 digest of `input`.
+
+### `sha3_256Hex(input: any): string`
+
+Returns the SHA3-256 digest as lower-case hexadecimal.
+
+### `sha3_224(input: any): array`
+
+Returns the SHA3-224 digest of `input`.
+
+### `sha3_224Hex(input: any): string`
+
+Returns the SHA3-224 digest as lower-case hexadecimal.
+
+### `sha3_384(input: any): array`
+
+Returns the SHA3-384 digest of `input`.
+
+### `sha3_384Hex(input: any): string`
+
+Returns the SHA3-384 digest as lower-case hexadecimal.
+
+### `sha3_512(input: any): array`
+
+Returns the SHA3-512 digest of `input`.
+
+### `sha3_512Hex(input: any): string`
+
+Returns the SHA3-512 digest as lower-case hexadecimal.
+
+### `shake128(input: any, length: int): array`
+
+Returns `length` bytes of SHAKE128(`input`).
+
+### `shake128Hex(input: any, length: int): string`
+
+Returns `length` bytes of SHAKE128(`input`) as lower-case hexadecimal.
+
+### `shake256(input: any, length: int): array`
+
+Returns `length` bytes of SHAKE256(`input`).
+
+### `shake256Hex(input: any, length: int): string`
+
+Returns `length` bytes of SHAKE256(`input`) as lower-case hexadecimal.
+
 ### `sha256(input: any): array`
 
 Returns the SHA-256 digest of `input` (a string or a byte array).

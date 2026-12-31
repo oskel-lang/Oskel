@@ -479,6 +479,241 @@ fn _sha512Compress(bytes: array, iv: array, outLen: int): array {
   return out;
 }
 
+// --- SHA-3 and SHAKE (FIPS 202) ---------------------------------------------
+
+// The Keccak-f[1600] round constants. A value above 2^63-1 is written as its
+// two's-complement negative, because an integer literal that large does not
+// parse; the bit pattern is what the permutation uses either way.
+let _RC_KECCAK = [
+0x1, 0x8082,
+-0x7fffffffffff7f76, -0x7fffffff7fff8000,
+0x808b, 0x80000001,
+-0x7fffffff7fff7f7f, -0x7fffffffffff7ff7,
+0x8a, 0x88,
+0x80008009, 0x8000000a,
+0x8000808b, -0x7fffffffffffff75,
+-0x7fffffffffff7f77, -0x7fffffffffff7ffd,
+-0x7fffffffffff7ffe, -0x7fffffffffffff80,
+0x800a, -0x7fffffff7ffffff6,
+-0x7fffffff7fff7f7f, -0x7fffffffffff7f80,
+0x80000001, -0x7fffffff7fff7ff8,
+];
+
+// The rho rotation of every lane, indexed `x + 5y` exactly like the state.
+let _RHO_KECCAK = [
+0, 1, 62, 28, 27,
+36, 44, 6, 55, 20,
+3, 10, 43, 25, 39,
+41, 45, 15, 21, 8,
+18, 2, 61, 56, 14,
+];
+
+// Rotate a 64-bit word left by `n` bits, keeping the word at 64 bits.
+@MustUse
+fn _rotl64(x: int, n: int): int {
+  return (x << n) | _shr64(x, 64 - n);
+}
+
+// One Keccak-f[1600] permutation, in place over the 25 lanes of `a`. The five
+// steps are the standard's: theta mixes the columns, rho rotates each lane and
+// pi moves it, chi is the only non-linear step, and iota breaks the symmetry
+// with a round constant.
+fn _keccakF(a: array): void {
+  let b = [];
+  var i = 0;
+  while (i < 25) {
+    b.push(0);
+    i = i + 1;
+  }
+  var round = 0;
+  while (round < 24) {
+    let c = [];
+    var x = 0;
+    while (x < 5) {
+      c.push(a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20]);
+      x = x + 1;
+    }
+    x = 0;
+    while (x < 5) {
+      let d = c[(x + 4) % 5] ^ _rotl64(c[(x + 1) % 5], 1);
+      var y = 0;
+      while (y < 5) {
+        a[x + 5 * y] = a[x + 5 * y] ^ d;
+        y = y + 1;
+      }
+      x = x + 1;
+    }
+    x = 0;
+    while (x < 5) {
+      var y = 0;
+      while (y < 5) {
+        let from = x + 5 * y;
+        let to = y + 5 * ((2 * x + 3 * y) % 5);
+        let rotation = _RHO_KECCAK[from];
+        b[to] = rotation == 0 ? a[from] : _rotl64(a[from], rotation);
+        y = y + 1;
+      }
+      x = x + 1;
+    }
+    x = 0;
+    while (x < 5) {
+      var y = 0;
+      while (y < 5) {
+        a[x + 5 * y] = b[x + 5 * y] ^ (~b[(x + 1) % 5 + 5 * y] & b[(x + 2) % 5 + 5 * y]);
+        y = y + 1;
+      }
+      x = x + 1;
+    }
+    a[0] = a[0] ^ _RC_KECCAK[round];
+    round = round + 1;
+  }
+}
+
+// The sponge padding: the message, the domain-separation suffix, zeros up to a
+// whole `rate` and 0x80 in the last byte. When the suffix lands on that last
+// byte the two OR together (0x86 for SHA-3, 0x9F for SHAKE), which is the
+// multi-rate padding the standard defines.
+@MustUse
+fn _keccakPad(data: array, rate: int, suffix: int): array {
+  let block = [];
+  for b in data {
+    block.push(b & 0xFF);
+  }
+  block.push(suffix);
+  while (len(block) % rate != 0) {
+    block.push(0);
+  }
+  block[len(block) - 1] = block[len(block) - 1] | 0x80;
+  return block;
+}
+
+// The sponge: absorb every `rate`-byte block, then squeeze `outLen` bytes,
+// permuting again whenever the rate is exhausted. Lanes are little-endian.
+@MustUse
+fn _keccak(rate: int, suffix: int, data: array, outLen: int): array {
+  let state = [];
+  var i = 0;
+  while (i < 25) {
+    state.push(0);
+    i = i + 1;
+  }
+  let block = _keccakPad(data, rate, suffix);
+  var offset = 0;
+  while (offset < len(block)) {
+    var j = 0;
+    while (j < rate) {
+      let lane = j / 8;
+      state[lane] = state[lane] ^ ((block[offset + j] & 0xFF) << (8 * (j % 8)));
+      j = j + 1;
+    }
+    _keccakF(state);
+    offset = offset + rate;
+  }
+  let out = [];
+  while (len(out) < outLen) {
+    var j = 0;
+    while (j < rate && len(out) < outLen) {
+      out.push((state[j / 8] >> (8 * (j % 8))) & 0xFF);
+      j = j + 1;
+    }
+    if (len(out) < outLen) {
+      _keccakF(state);
+    }
+  }
+  return out;
+}
+
+// The SHA3-256 digest of a string (UTF-8) or a byte array, as 32 bytes.
+/** Returns the SHA3-256 digest of `input`. */
+@MustUse
+fn sha3_256(input: any): array {
+  return _keccak(136, 0x06, _inputBytes(input, "sha3_256"), 32);
+}
+
+// The SHA3-256 digest as 64 lowercase hexadecimal characters.
+/** Returns the SHA3-256 digest as lower-case hexadecimal. */
+@MustUse
+fn sha3_256Hex(input: any): string {
+  return _bytes.hexEncode(sha3_256(input));
+}
+
+// The SHA3-224 digest, as 28 bytes.
+/** Returns the SHA3-224 digest of `input`. */
+@MustUse
+fn sha3_224(input: any): array {
+  return _keccak(144, 0x06, _inputBytes(input, "sha3_224"), 28);
+}
+
+// The SHA3-224 digest as 56 lowercase hexadecimal characters.
+/** Returns the SHA3-224 digest as lower-case hexadecimal. */
+@MustUse
+fn sha3_224Hex(input: any): string {
+  return _bytes.hexEncode(sha3_224(input));
+}
+
+// The SHA3-384 digest, as 48 bytes.
+/** Returns the SHA3-384 digest of `input`. */
+@MustUse
+fn sha3_384(input: any): array {
+  return _keccak(104, 0x06, _inputBytes(input, "sha3_384"), 48);
+}
+
+// The SHA3-384 digest as 96 lowercase hexadecimal characters.
+/** Returns the SHA3-384 digest as lower-case hexadecimal. */
+@MustUse
+fn sha3_384Hex(input: any): string {
+  return _bytes.hexEncode(sha3_384(input));
+}
+
+// The SHA3-512 digest, as 64 bytes.
+/** Returns the SHA3-512 digest of `input`. */
+@MustUse
+fn sha3_512(input: any): array {
+  return _keccak(72, 0x06, _inputBytes(input, "sha3_512"), 64);
+}
+
+// The SHA3-512 digest as 128 lowercase hexadecimal characters.
+/** Returns the SHA3-512 digest as lower-case hexadecimal. */
+@MustUse
+fn sha3_512Hex(input: any): string {
+  return _bytes.hexEncode(sha3_512(input));
+}
+
+// `length` bytes of the SHAKE128 extensible-output function, which is SHA-3
+// with a different suffix and an output as long as the caller asks for.
+/** Returns `length` bytes of SHAKE128(`input`). */
+@MustUse
+fn shake128(input: any, length: int): array {
+  if (type(length) != "int" || length < 0) {
+    panic("std.hash: the SHAKE length must be a non-negative int");
+  }
+  return _keccak(168, 0x1F, _inputBytes(input, "shake128"), length);
+}
+
+// The SHAKE128 output as lowercase hexadecimal.
+/** Returns `length` bytes of SHAKE128(`input`) as lower-case hexadecimal. */
+@MustUse
+fn shake128Hex(input: any, length: int): string {
+  return _bytes.hexEncode(shake128(input, length));
+}
+
+// `length` bytes of SHAKE256, the 256-bit variant of SHAKE128.
+/** Returns `length` bytes of SHAKE256(`input`). */
+@MustUse
+fn shake256(input: any, length: int): array {
+  if (type(length) != "int" || length < 0) {
+    panic("std.hash: the SHAKE length must be a non-negative int");
+  }
+  return _keccak(136, 0x1F, _inputBytes(input, "shake256"), length);
+}
+
+// The SHAKE256 output as lowercase hexadecimal.
+/** Returns `length` bytes of SHAKE256(`input`) as lower-case hexadecimal. */
+@MustUse
+fn shake256Hex(input: any, length: int): string {
+  return _bytes.hexEncode(shake256(input, length));
+}
+
 // --- HMAC -------------------------------------------------------------------
 
 // `left ++ right` over byte arrays.

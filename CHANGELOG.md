@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.hash`: SHA-3 and SHAKE (FIPS 202).** `sha3_224/256/384/512` (with the
+  `...Hex` forms) and the extensible-output `shake128`/`shake256`, over one
+  Keccak-f[1600] sponge: only the rate and the domain-separation suffix differ
+  between the six functions. The fixtures pin the standard's empty and `abc`
+  vectors and the rate boundary, where the padding suffix and `0x80` share the
+  last byte of a block, and the module stays plain Oskel, so the VM, both AOT
+  emitters, WebAssembly and arm64 under qemu agree byte for byte.
 - **`std.jwt`: JSON Web Tokens over HMAC (`HS256`, `HS384`, `HS512`).**
   `sign` writes the compact token and `tryVerify`/`verify` check it. The three
   decisions that make an HMAC JWT safe are the module's, not the caller's: the
