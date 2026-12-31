@@ -704,18 +704,21 @@ class Parser {
   }
 
   /**
-   * The documentation comment a declaration carries: the keyword's own, or the
-   * one its attributes consumed. Reading consumes the pending copy, so a plain
-   * declaration that follows cannot inherit it.
+   * The documentation comment a declaration carries: the one its attributes
+   * consumed, or the keyword's own. The pending copy wins, because the
+   * reference reads the comment where the `@` is and never replaces it -- a
+   * later comment between the attribute and the keyword documents nothing.
+   * Reading consumes the pending copy, so the declaration that follows cannot
+   * inherit it.
    */
   fn declDoc(keyword: tok.Token): map {
-    if (keyword.doc != "") {
-      return {"text": keyword.doc, "line": keyword.docLine, "col": keyword.docCol};
-    }
     let doc = {"text": self.pendingDoc, "line": self.pendingDocLine,
       "col": self.pendingDocCol};
     self.pendingDoc = "";
-    return doc;
+    if (doc["text"] != "") {
+      return doc;
+    }
+    return {"text": keyword.doc, "line": keyword.docLine, "col": keyword.docCol};
   }
 
   fn previous(): tok.Token {
@@ -839,6 +842,9 @@ class Parser {
       if (self.skipEmptyStatement()) {
         continue;
       }
+      // A member's doc comment hangs off the `@` when it is attributed and off
+      // `fn`/the field name otherwise, so it is read before either is consumed.
+      let memberDoc = self.declDoc(self.ahead());
       var isOverride = false;
       while (self.check("At")) {
         let at = self.advance();
@@ -906,7 +912,7 @@ class Parser {
         self.superInitUsed = savedSuperInit;
         self.classParent = savedParent;
         let method = ast.classMethodInfo(self.pos(methodName), methodName.lexeme, ret,
-        name.lexeme, isAsync, isOverride, callsSuperInit, params, body);
+        name.lexeme, isAsync, isOverride, callsSuperInit, params, body, memberDoc);
         info.methods.push(method);
         continue;
       }
@@ -923,7 +929,7 @@ class Parser {
       }
       seenFields[fieldName.lexeme] = true;
       let fieldType = self.parseTypeAnnotation(false);
-      let field = ast.structField(self.pos(fieldName), fieldName.lexeme, fieldType);
+      let field = ast.structField(self.pos(fieldName), fieldName.lexeme, fieldType, memberDoc);
       if (self.accept("Eq")) {
         ast.child(field, "init", self.parseExpression());
       }

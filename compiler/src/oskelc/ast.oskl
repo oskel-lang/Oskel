@@ -521,11 +521,12 @@ fn arrayExpr(position: Pos, elements: array): Node {
 // ---------------------------------------------------------------- classes
 
 /** One declared class field: its name, its annotation and its own position. */
-fn structField(position: Pos, name: string, type: TypeRef): Node {
+fn structField(position: Pos, name: string, type: TypeRef, doc: map): Node {
   let created = node("StructField");
   field(created, "name", name);
   field(created, "type", type);
-  return field(created, "at", position);
+  field(created, "at", position);
+  return docFields(created, doc);
 }
 
 /** A method signature, as the constructor's metadata records it. */
@@ -544,7 +545,7 @@ fn classMethodSig(name: string, ret: TypeRef, isAsync: bool, params: array): Nod
 
 /** A declared method: its body and the two facts `init` is checked against. */
 fn classMethodInfo(position: Pos, name: string, ret: TypeRef, owner: string, isAsync: bool,
-isOverride: bool, callsSuperInit: bool, params: array, body: Node): Node {
+isOverride: bool, callsSuperInit: bool, params: array, body: Node, doc: map): Node {
   let created = node("ClassMethodInfo");
   field(created, "name", name);
   field(created, "ret", ret);
@@ -553,12 +554,22 @@ isOverride: bool, callsSuperInit: bool, params: array, body: Node): Node {
   field(created, "override", isOverride);
   field(created, "callsSuperInit", callsSuperInit);
   field(created, "at", position);
+  docFields(created, doc);
   var index = 0;
   while (index < len(params)) {
     listChild(created, "param", index, params[index]);
     index = index + 1;
   }
   return child(created, "body", body);
+}
+
+/** `doc`/`docAt` on a node that carries a documentation comment, when it has one. */
+fn docFields(created: Node, doc: map): Node {
+  if (doc["text"] != "") {
+    field(created, "doc", doc["text"]);
+    field(created, "docAt", Pos(doc["line"], doc["col"]));
+  }
+  return created;
 }
 
 /** The resolved shape of a class: what the constructor's metadata carries. */
