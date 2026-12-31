@@ -2567,7 +2567,26 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   touch the receiver: `slice` (a negative bound counts from the end, then
   clamps, and `end` never lands before `start`), `concat` (an argument that is
   not an array is the VM's `concat() expects an array`), `reversed` and
-  `clone`. A range answers `contains` (the membership helper with the range as
+  `clone`. `join` takes its separator as a *value* (`x1` the tag, `x2` the
+  payload) and renders a non-string one through `str()`, because
+  `[1, 2].join(1)` is `"112"` in the VM, not a type error.
+  The four families answer a **bound method read as a value** the same way the
+  VM does: `var f = xs.push` binds a closure over the receiver, and the body
+  runs the *same* `emitStringMethodArm`/`emitArrayMethodArm` the fused call site
+  runs (`MethodArmCtx` carries the argument window, the destination and where
+  the count lives), so the two cannot drift. Three rules, each a segfault
+  first. A body keeps the count in a frame slot (`kMethodValueArgcSlot`), never
+  in a register, because the arm calls runtime helpers in between; the fused
+  site's receiver is the **GETTABLE's** `b` (`recvReg`), while the CALL's
+  `ins.b` is the count. `emitTypeFail` reads its prefix as an `AotString` and
+  appends the type name and the closing quote, so a prefix built with
+  `addMessage` (raw text) crashes and loses `, got '` -- use
+  `addStringMessage(..., "... expects X, got '")` -- and a `Message` interned in
+  the *prelude* is not emitted at all, so a guard that fails through one
+  (`rt.mapCallbackPrefix` was) crashes instead of reporting. The callback
+  methods guard where they call, so an empty receiver never looks at the
+  argument: `[].map(1)` is `[]` and `[].reduce(1)` is the "needs an initial
+  value" error. A range answers `contains` (the membership helper with the range as
   the haystack) and `toArray` (the integers in the range's own direction,
   refused above ten million with the VM's sentence). A map answers its entries
   as the callee first -- a field, or a plain map's own key, which is the VM's
