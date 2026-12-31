@@ -249,6 +249,11 @@ file(GLOB_RECURSE OSKEL_RUNTIME_SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM OSKEL_FRONTEND_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
 
+# The runtime's C ABI is a separate library over the VM for the same reason:
+# `oskel` and `oskelc` never carry a symbol nothing calls.
+list(REMOVE_ITEM OSKEL_RUNTIME_SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/run_c.cpp")
+
 # The entry points are not part of any library.
 set(OSKEL_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 set(OSKEL_COMPILER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelc.cpp")
@@ -385,6 +390,33 @@ endif()
 add_library(oskel_lib STATIC ${OSKEL_RUNTIME_SOURCES})
 target_link_libraries(oskel_lib PUBLIC oskel_frontend Threads::Threads)
 target_compile_options(oskel_lib PRIVATE ${OSKEL_WARNINGS})
+# The runtime's C ABI below is a shared library over this archive, so its
+# objects must be PIC; `oskel_frontend` is already, for the same reason.
+set_target_properties(oskel_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The runtime behind a C ABI (`include/oskel_runtime_c.h`): a host that is not
+# the command line -- an app, a test harness, a service -- compiles a program
+# and runs it on the VM without a `main` of its own. The front end's C ABI is
+# `oskel_frontend_c`; this is the half that carries the interpreter, which is
+# why it links `oskel_lib` and `oskelc` does not.
+add_library(oskel_runtime_c SHARED
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/run_c.cpp")
+target_link_libraries(oskel_runtime_c PRIVATE oskel_lib)
+target_include_directories(oskel_runtime_c PUBLIC include)
+target_compile_options(oskel_runtime_c PRIVATE ${OSKEL_WARNINGS})
+set_target_properties(oskel_runtime_c PROPERTIES
+  OUTPUT_NAME "oskel-runtime"
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+  POSITION_INDEPENDENT_CODE ON)
+if(WIN32)
+  # Windows has no `lib` prefix; keep the DLL name identical under MSVC and
+  # MinGW so a host's loader finds the same file either way.
+  set_target_properties(oskel_runtime_c PROPERTIES PREFIX "")
+endif()
+if(APPLE)
+  # The image carries `@loader_path`; an absolute install name would ignore it.
+  set_target_properties(oskel_runtime_c PROPERTIES INSTALL_NAME_DIR "@rpath")
+endif()
 
 # Struct-by-value FFI is lowered for both x86-64 ABIs: System V passes up to two
 # eightbytes in registers, Microsoft x64 passes a 1/2/4/8-byte aggregate in one
@@ -1543,6 +1575,16 @@ if(BUILD_TESTING)
     add_test(NAME ${name} COMMAND ${name}
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endfunction()
+
+  # The runtime's C ABI is driven from C: the header has to compile as C and
+  # the shared library has to link from a consumer that never sees a C++ type.
+  # The project enables CXX only, so the language is turned on here, the way
+  # the webview bridge does it.
+  enable_language(C)
+  add_executable(run_c_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_c_test.c")
+  target_link_libraries(run_c_test PRIVATE oskel_runtime_c)
+  add_test(NAME run_c_test COMMAND run_c_test
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
   # --- GoogleTest unit suite (tests/unit/*.cpp) ---
   # New C++ unit tests use GoogleTest: a failed check prints the file, the

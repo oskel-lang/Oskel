@@ -223,12 +223,19 @@ std::string packagesDir() {
 // `src/`, so `import pkg.mod` resolves to `<project>/src/pkg/mod.oskl` even
 // though the entry point lives in `src/pkg/`. Both engines go through this
 // function, so the VM and the AOT backend resolve imports identically.
+ModuleResolver resolverWithRoots(const std::string& name, const std::string& moduleRoot,
+                                 const std::string& stdlibDir, const std::string& packagesRoot,
+                                 const std::string& argv0, const std::string& platform) {
+  bool isFile = !name.empty() && name[0] != '<';
+  const std::string projectDir =
+      !moduleRoot.empty() ? moduleRoot : (isFile ? directoryOf(name) : std::string("."));
+  return ModuleResolver(projectDir, !stdlibDir.empty() ? stdlibDir : standardLibraryDir(argv0),
+                        !packagesRoot.empty() ? packagesRoot : packagesDir(), platform);
+}
+
 ModuleResolver resolverFor(const std::string& name, const std::string& argv0,
                            const std::string& platform) {
-  bool isFile = !name.empty() && name[0] != '<';
   const char* moduleRoot = std::getenv("OSKEL_MODULE_ROOT");
-  std::string projectDir = (moduleRoot != nullptr && *moduleRoot != '\0')
-                               ? std::string(moduleRoot)
-                               : (isFile ? directoryOf(name) : std::string("."));
-  return ModuleResolver(projectDir, standardLibraryDir(argv0), packagesDir(), platform);
+  return resolverWithRoots(name, moduleRoot != nullptr ? moduleRoot : std::string(), std::string(),
+                           std::string(), argv0, platform);
 }

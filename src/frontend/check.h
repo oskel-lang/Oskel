@@ -6,6 +6,7 @@
 #include "bytecode.h"
 #include "core/errors.h"
 #include "frontend/cli_internal.h"
+#include "frontend/module_resolver.h"
 
 // The compile half of `oskel --check`, shared by the VM entry point and by the
 // language server. It lexes, parses with the module probes installed, compiles
@@ -23,3 +24,9 @@ struct CompileCheck {
 
 CompileCheck checkProgram(const std::string& source, const std::string& name,
                           const std::string& argv0);
+
+// The same compile with the resolver given. A host that embeds the engine has
+// no `argv[0]` and no environment to discover the roots from, so it builds the
+// resolver itself; the command line keeps `checkProgram` above.
+CompileCheck checkProgramWithResolver(const std::string& source, const std::string& name,
+                                      const ModuleResolver& resolver);

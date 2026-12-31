@@ -74,3 +74,12 @@ std::string packagesDir();
 // variant probe.
 ModuleResolver resolverFor(const std::string& name, const std::string& argv0,
                            const std::string& platform);
+
+// Resolver for a host with no environment to read: every root is given, and an
+// empty one falls back the way `resolverFor` does (`moduleRoot` to the file's
+// directory, `stdlibDir` to `standardLibraryDir(argv0)`, `packagesRoot` to the
+// install root). The command line is `resolverFor` on top of this, so the two
+// cannot drift.
+ModuleResolver resolverWithRoots(const std::string& name, const std::string& moduleRoot,
+                                 const std::string& stdlibDir, const std::string& packagesRoot,
+                                 const std::string& argv0, const std::string& platform);
