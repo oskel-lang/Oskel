@@ -6403,6 +6403,7 @@ if(BUILD_TESTING)
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_jwt native_build_security
       native_build_dead_builtin_calls native_build_loop_carried native_build_array_growth
+      native_build_int_array
       native_build_arena_chunk_unmap
       183_std_bisect 184_std_heapq 185_std_operator 186_std_copy 187_std_functools
       188_std_itertools 189_std_textwrap 190_std_shlex 191_std_difflib
