@@ -740,4 +740,27 @@ run(SUITE, () => {
     assertEqual("'init' cannot be async: the constructor calls it without awaiting",
     failure("class P {\n  async fn init() {}\n}\n").message);
   });
+
+  test("super reads the parent table and stamps the init that calls it", () => {
+    let lines = dumpLines("class A {\n  fn f(): int { return 1; }\n}\n" +
+    "class B extends A {\n  fn init() { super(); }\n  fn f(): int { return super.f(); }\n}\n");
+    // `super()` is the parent's init, and reaching it stamps the init it is in.
+    assertTrue(hasLine(lines, "at=5:15\tname=$super$A"));
+    assertTrue(hasLine(lines, "callsSuperInit=1"));
+    // `super.f()` is a member of the parent's table, at the keyword's position.
+    assertTrue(hasLine(lines, "at=6:24\tname=$super$A"));
+  });
+
+  test("super outside a class that extends is refused by name", () => {
+    assertEqual("'super' is only valid inside a class that extends another class",
+    failure("print(super.x);\n").message);
+  });
+
+  test("a child's init may change the parent's arity, a method may not", () => {
+    assertTrue(parse("class A {\n  fn init() {}\n}\n" +
+    "class B extends A {\n  fn init(v: int) { super(); }\n}\n").ok);
+    assertEqual("method 'f' of class 'B' must have the same arity as the method it overrides " +
+    "in 'A'", failure("class A {\n  fn f(x: int): int { return x; }\n}\n" +
+    "class B extends A {\n  fn f(): int { return 1; }\n}\n").message);
+  });
 });

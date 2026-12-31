@@ -2281,23 +2281,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     describes, not a channel.
 
 77. **[P3] Three `class` diagnostics are not ported yet.** The `class`
-    desugaring itself is (`compiler/src/oskelc/parser.oskl`, PHASE 17.3), so
-    every program the reference accepts produces the same tree, byte for byte.
-    What is missing is the checks that *reject* one, and each is a walk the
-    slice does not carry: a `super(...)` call is not parsed at all (`super` is a
-    keyword the expression grammar has no form for), so a child whose `init`
-    calls one is refused as `expected an expression, found 'super'`; the
-    `@Override` assertion is recorded on the method (`override=1`, which the
-    dump shows) but never verified against the parent or an implemented
-    interface; and `implements` is parsed and merged into the class shape
-    without checking that the class provides what the interface requires. A
-    fourth, `init` must assign every non-nullable field without a default, is a
-    syntactic walk over `init`'s body (`collectSelfWrites` in the reference) and
-    is skipped for the same reason. What unblocks them is the diagnostic slice:
-    the checker's work is `tests/errors/` compared one file at a time, and that
-    is where these four belong, with `super`'s expression form as its own small
-    piece of the grammar. Until then a fixture the reference rejects is reported
-    as a parse error or not at all -- never as a wrong tree.
+    desugaring itself is (`compiler/src/oskelc/parser.oskl`, PHASE 17.3), `super`
+    included, so every program the reference accepts produces the same tree, byte
+    for byte. What is missing is the checks that *reject* one, and each is a walk
+    the slice does not carry: the `@Override` assertion is recorded on the method
+    (`override=1`, which the dump shows) but never verified against the parent or
+    an implemented interface; `implements` is parsed and merged into the class
+    shape without checking that the class provides what the interface requires;
+    and `init` must assign every non-nullable field without a default, which is a
+    syntactic walk over `init`'s body (`collectSelfWrites` in the reference).
+    What unblocks them is the diagnostic slice: the checker's work is
+    `tests/errors/` compared one file at a time, and that is where these three
+    belong. Until then a fixture the reference rejects is reported later or not at
+    all -- never as a wrong tree.
 
 76. **[P2] The self-hosted front end reads its source through a decoded
     string, so it cannot report an invalid UTF-8 byte.** PHASE 17.1 replaced the
