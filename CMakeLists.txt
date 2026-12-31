@@ -3115,6 +3115,28 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `join` and the container render (`str`/`repr`/`print` of an array or a
+    # map) append into one `AotStringBuilder`, so both are linear. The sizes are
+    # the ones a per-item `oskel_concat` cannot survive -- it re-copies the whole
+    # accumulator each time, which is quadratic in the rendered length.
+    add_test(NAME oskel.build_arm64_linux_join_large
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_join_large"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_join_large.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_linux_str_repr_large
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_str_repr_large"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_str_repr_large.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     add_test(NAME oskel.build_arm64_linux_clib
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_clib"

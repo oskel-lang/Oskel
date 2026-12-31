@@ -12654,14 +12654,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
                 e, rt, argc,
                 addMessage(e, *plan.blobs, std::string(method) + "() expects " + expected));
           };
-          const auto failType = [&](const char* method, const char* expected, int tagReg,
-                                    int payloadReg) {
-            const Message prefix = addStringMessage(
-                e, *plan.blobs, std::string(method) + "() expects " + expected + ", got '");
-            // The program body keeps the base in x22; `[x29-24]` is frame space
-            // there, not the saved copy a helper's prologue leaves.
-            emitTypeFail(e, rt, tagReg, payloadReg, prefix, kGlobalsBase);
-          };
           Encoder::Label done = e.newLabel();
           if (name == "clone") {
             // `clone` copies the entries and nothing else, so it answers the
@@ -14193,6 +14185,9 @@ struct ReprTexts {
   Encoder::Label close;       // "]"
   Encoder::Label mapOpen;     // "{"
   Encoder::Label mapClose;    // "}"
+  Encoder::Label mapNamedOpen;   // " { "
+  Encoder::Label mapNamedEmpty;  // " {}"
+  Encoder::Label mapNamedClose;  // " }"
   Encoder::Label separator;   // ", "
   Encoder::Label colon;       // ": "
   Encoder::Label ellipsis;    // "..."
@@ -14580,6 +14575,12 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   Encoder::Label mapLoop = e.newLabel();
   Encoder::Label mapFirst = e.newLabel();
   Encoder::Label mapJoin = e.newLabel();
+  Encoder::Label mapPlainOpen = e.newLabel();
+  Encoder::Label mapEmptyInstance = e.newLabel();
+  Encoder::Label mapLoopInit = e.newLabel();
+  Encoder::Label mapPlainClose = e.newLabel();
+  Encoder::Label mapCloseIt = e.newLabel();
+  Encoder::Label mapFinish = e.newLabel();
   Encoder::Label done = e.newLabel();
   Encoder::Label bad = e.newLabel();
 
@@ -14766,18 +14767,36 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   e.b(done);
 
   // A map renders `{k: v}` over the entries in insertion order, with the key the
-  // program wrote rather than the canonical form a lookup uses. The builder makes
-  // a large map linear; the entry is recomputed from the index after each render
-  // because the recursive `repr` may itself be a map and clobber a scratch
-  // register it does not save.
+  // program wrote rather than the canonical form a lookup uses. A class instance
+  // puts its name in front -- `Point { "x": 1 }`, and `Point {}` when it has no
+  // field -- which is the VM's own wording. The builder makes a large map
+  // linear; the entry is recomputed from the index after each render because
+  // the recursive `repr` may itself be a map and clobber a scratch register it
+  // does not save.
   e.bind(isMap);
   e.bl(rt.sbNew);
   e.movReg(22, 0);  // builder
+  e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotMapEntriesOffset));
+  e.ldrUoff(24, 20, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.ldrUoff(9, 20, static_cast<std::uint32_t>(kAotMapClassNameOffset));
+  e.cbz(9, mapPlainOpen);
+  e.movReg(0, 22);
+  e.movReg(1, 9);
+  e.bl(rt.sbAppend);
+  e.movReg(0, 22);
+  e.cbz(24, mapEmptyInstance);
+  e.adrLong(1, texts.mapNamedOpen);
+  e.bl(rt.sbAppend);
+  e.b(mapLoopInit);
+  e.bind(mapEmptyInstance);
+  e.adrLong(1, texts.mapNamedEmpty);
+  e.bl(rt.sbAppend);
+  e.b(mapFinish);
+  e.bind(mapPlainOpen);
   e.movReg(0, 22);
   e.adrLong(1, texts.mapOpen);
   e.bl(rt.sbAppend);
-  e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotMapEntriesOffset));
-  e.ldrUoff(24, 20, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.bind(mapLoopInit);
   e.movImm64(26, kAotMapEntrySize);
   e.movz(25, 0);
   e.bind(mapLoop);
@@ -14794,7 +14813,7 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   // it: a string key quoted, every other key in its display form.
   e.ldrUoff(0, 9, static_cast<std::uint32_t>(kAotMapEntryKeyTagOffset));
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotMapEntryKeyPayloadOffset));
-  e.movz(2, 0);
+  e.addImm(2, 21, 1);  // the key recurses like the value, so the depth cap holds
   e.bl(rt.repr);
   e.movReg(1, 0);
   e.movReg(0, 22);
@@ -14815,8 +14834,16 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   e.b(mapLoop);
   e.bind(mapJoin);
   e.movReg(0, 22);
+  e.ldrUoff(9, 20, static_cast<std::uint32_t>(kAotMapClassNameOffset));
+  e.cbz(9, mapPlainClose);
+  e.cbz(24, mapFinish);  // a named instance with no field is already closed
+  e.adrLong(1, texts.mapNamedClose);
+  e.b(mapCloseIt);
+  e.bind(mapPlainClose);
   e.adrLong(1, texts.mapClose);
+  e.bind(mapCloseIt);
   e.bl(rt.sbAppend);
+  e.bind(mapFinish);
   e.movReg(0, 22);
   e.bl(rt.sbFinish);
 
@@ -17362,6 +17389,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   reprTexts.close = addString(e, blobs, "]");
   reprTexts.mapOpen = addString(e, blobs, "{");
   reprTexts.mapClose = addString(e, blobs, "}");
+  reprTexts.mapNamedOpen = addString(e, blobs, " { ");
+  reprTexts.mapNamedEmpty = addString(e, blobs, " {}");
+  reprTexts.mapNamedClose = addString(e, blobs, " }");
   reprTexts.separator = addString(e, blobs, ", ");
   reprTexts.colon = addString(e, blobs, ": ");
   reprTexts.ellipsis = addString(e, blobs, "...");
