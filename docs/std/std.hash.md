@@ -77,9 +77,23 @@ Returns the HMAC-SHA-512 of `message` under `key`.
 
 Returns the HMAC-SHA-512 as lower-case hexadecimal.
 
-### `hmacSha256(key: any, message: any): array`
+### `hmacSha384(key: any, message: any): array`
 
-Returns the HMAC-SHA-256 of `message` under `key`.
+Returns the HMAC-SHA-384 of `message` under `key`.
+
+### `hmacSha384Hex(key: any, message: any): string`
+
+Returns the HMAC-SHA-384 as lower-case hexadecimal.
+
+### `hmacSha1(key: any, message: any): array`
+
+Returns the HMAC-SHA-1 tag of `message` under `key`, as 20 bytes.
+
+### `hmacSha1Hex(key: any, message: any): string`
+
+Returns the HMAC-SHA-1 tag as lower-case hexadecimal.
+
+### `hmacSha256(key: any, message: any): array`
 
 ### `hmacSha256Hex(key: any, message: any): string`
 

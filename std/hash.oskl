@@ -515,14 +515,35 @@ fn _hmacSha256(key: any, message: any): array {
   return _sha256(_concat(opad, _sha256(_concat(ipad, _inputBytes(message, "hmacSha256")))));
 }
 
-// HMAC-SHA512 (RFC 2104) over the 128-byte SHA-512 block. A longer key is
-// hashed first and a shorter one is padded with zeros, exactly as the SHA-256
-// form does with its 64-byte block.
+// HMAC (RFC 2104) over the 64-byte SHA-1 block, which is the key size SHA-1
+// and SHA-256 share: only the digest the padded key feeds differs.
 @MustUse
-fn _hmacSha512(key: any, message: any): array {
-  var k = _inputBytes(key, "hmacSha512");
+fn _hmacSha1(key: any, message: any): array {
+  var k = _inputBytes(key, "hmacSha1");
+  if (len(k) > 64) {
+    k = _sha1(k);
+  }
+  while (len(k) < 64) {
+    k[len(k)] = 0;
+  }
+  let ipad = [];
+  let opad = [];
+  for b in k {
+    ipad[len(ipad)] = b ^ 0x36;
+    opad[len(opad)] = b ^ 0x5C;
+  }
+  return _sha1(_concat(opad, _sha1(_concat(ipad, _inputBytes(message, "hmacSha1")))));
+}
+
+// HMAC (RFC 2104) over the 128-byte SHA-512 block, shared by the 512-bit and
+// 384-bit forms: they differ only in the hash the padded key feeds. A key
+// longer than the block is hashed first and a shorter one is padded with
+// zeros, exactly as the SHA-256 form does with its 64-byte block.
+@MustUse
+fn _hmacBlock128(key: any, message: any, name: string, digest: fn (array): array): array {
+  var k = _inputBytes(key, name);
   if (len(k) > 128) {
-    k = _sha512(k);
+    k = digest(k);
   }
   while (len(k) < 128) {
     k[len(k)] = 0;
@@ -533,7 +554,17 @@ fn _hmacSha512(key: any, message: any): array {
     ipad[len(ipad)] = b ^ 0x36;
     opad[len(opad)] = b ^ 0x5C;
   }
-  return _sha512(_concat(opad, _sha512(_concat(ipad, _inputBytes(message, "hmacSha512")))));
+  return digest(_concat(opad, digest(_concat(ipad, _inputBytes(message, name)))));
+}
+
+@MustUse
+fn _hmacSha512(key: any, message: any): array {
+  return _hmacBlock128(key, message, "hmacSha512", _sha512);
+}
+
+@MustUse
+fn _hmacSha384(key: any, message: any): array {
+  return _hmacBlock128(key, message, "hmacSha384", (block) => sha384(block));
 }
 
 // --- public surface ---------------------------------------------------------
@@ -610,9 +641,40 @@ fn hmacSha512Hex(key: any, message: any): string {
   return _bytes.hexEncode(hmacSha512(key, message));
 }
 
+// The HMAC-SHA384 tag of `message` under `key`, as 48 bytes -- the tag HS384
+// asks for. Both arguments accept a string (UTF-8) or a byte array.
+/** Returns the HMAC-SHA-384 of `message` under `key`. */
+@MustUse
+fn hmacSha384(key: any, message: any): array {
+  return _hmacSha384(key, message);
+}
+
+// The HMAC-SHA384 tag as 96 lowercase hexadecimal characters.
+/** Returns the HMAC-SHA-384 as lower-case hexadecimal. */
+@MustUse
+fn hmacSha384Hex(key: any, message: any): string {
+  return _bytes.hexEncode(hmacSha384(key, message));
+}
+
 // The HMAC-SHA256 tag of `message` under `key`, as 32 bytes. Both arguments
 // accept a string (UTF-8) or a byte array.
 /** Returns the HMAC-SHA-256 of `message` under `key`. */
+// The HMAC-SHA-1 tag of a message, as 20 bytes. SHA-1 is not collision
+// resistant, so it is here for the protocols that still require it -- TOTP and
+// HOTP among them -- and not for a new signature.
+/** Returns the HMAC-SHA-1 tag of `message` under `key`, as 20 bytes. */
+@MustUse
+fn hmacSha1(key: any, message: any): array {
+  return _hmacSha1(key, message);
+}
+
+// The HMAC-SHA-1 tag as 40 lowercase hexadecimal characters.
+/** Returns the HMAC-SHA-1 tag as lower-case hexadecimal. */
+@MustUse
+fn hmacSha1Hex(key: any, message: any): string {
+  return _bytes.hexEncode(hmacSha1(key, message));
+}
+
 @MustUse
 fn hmacSha256(key: any, message: any): array {
   return _hmacSha256(key, message);

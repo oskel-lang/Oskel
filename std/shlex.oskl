@@ -28,8 +28,8 @@ fn _isWordChar(c: string): bool {
   }
   let b = ord(c);
   return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
-    c == "_" || c == "@" || c == "%" || c == "+" || c == "=" || c == ":" ||
-    c == "," || c == "." || c == "/" || c == "-";
+  c == "_" || c == "@" || c == "%" || c == "+" || c == "=" || c == ":" ||
+  c == "," || c == "." || c == "/" || c == "-";
 }
 
 fn _isSpace(c: string): bool {
@@ -46,7 +46,7 @@ fn split(text: string, rest: any...): array {
   if (len(rest) > 0) {
     comments = bool(rest[0]);
   }
-  var out = [];
+  let out = [];
   var current = "";
   var inWord = false;
   var quote: string = "";
@@ -127,7 +127,7 @@ fn quoteIfNeeded(s: string): string {
 
 /** Quote every word with `quoteIfNeeded` and join them with a space. */
 fn join(words: array): string {
-  var out = [];
+  let out = [];
   for word in words {
     out.push(quoteIfNeeded(str(word)));
   }
