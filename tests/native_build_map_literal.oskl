@@ -1,0 +1,55 @@
+// A map literal whose entries are constants is written in place (PHASE 14.26):
+// one allocation and the entries, instead of one `map.set` call per entry. The
+// fill inserts exactly what the helper would -- canonical key, value, original
+// key, in declaration order -- so the map is indistinguishable, and every shape
+// the analysis refuses keeps the calls. This fixture pins both halves against
+// the VM, which fills nothing.
+var mixed = {i: 1, s: "two", b: true, n: nil, f: 1.5};
+print("len ${len(mixed)}");
+print(mixed.i);
+print(mixed.s);
+print(mixed.b);
+print(mixed.n);
+print(mixed.f);
+print(mixed);
+print(str(mixed));
+
+// An empty literal has no entries to fill.
+var empty = {};
+print("empty ${len(empty)} ${str(empty)}");
+
+// A duplicated key is one entry, the last value (the helper's rule), so the
+// shape is refused: a fill would write both.
+var dup = {x: 1, x: 2};
+print("dup ${len(dup)} ${dup.x}");
+
+// A value that is not a constant keeps the calls.
+var n = 5;
+var live = {only: n};
+print("live ${len(live)} ${live.only}");
+n = 6;
+print("live ${live.only}");
+
+// A container value keeps the calls too.
+var inner = {n: 1};
+var nested = {p: inner, q: [1, 2]};
+print("nested ${nested.p.n} ${len(nested.q)}");
+
+// A literal as a call argument, in a loop and inside a function.
+fn pick(m: any, key: string): any { return m[key]; }
+print("pick ${pick({k: 9, j: 8}, "j")}");
+var sum = 0;
+var i = 0;
+while (i < 3) {
+    var point = {a: i, b: i * 2};
+    sum = sum + point.a + point.b;
+    i = i + 1;
+}
+print("sum ${sum}");
+
+// Iteration order is the declaration order, and the keys are stable.
+var ordered = {c: 3, a: 1, b: 2};
+for k, v in ordered {
+    print("${k}=${v}");
+}
+print("keys ${ordered.keys().join(",")}");
