@@ -221,11 +221,18 @@ writes the canonical text, and `tests/check_ast_parity.cmake` compares it with
 The gate's corpus is **curated**, in `compiler/tests/ast_corpus.txt`: the files
 the ported grammar covers today. A harness that collected the files the two
 sides happen to agree on would be a tautology, so the list is written down,
-checked to exist, and compared as a whole; it grows with the grammar and never
-shrinks. Six hundred and fifty-two files match today (trees up to 153 lines,
-doubles by bit pattern, Unicode literals by byte; `examples/mandelbrot.oskl`,
-`benchmarks/arith.oskl` and `std/collections/key.oskl` among them) and nothing
-else is claimed.
+checked to exist and compared in full; it grows with the grammar and never
+shrinks. Eight hundred and thirty-seven files match today (trees up to 153
+lines, doubles by bit pattern, Unicode literals by byte;
+`examples/mandelbrot.oskl`, `benchmarks/arith.oskl` and
+`std/collections/key.oskl` among them) and nothing else is claimed.
+
+The whole list is compared, but not in one command line: a dump is per file, so
+the harness runs both sides over batches of 150 files in list order and compares
+each batch before starting the next. Windows refuses a command line past 32 KiB
+and the list is 27 000 characters of paths before the repository prefix is added
+-- naming it in one process is what turned the gate red on `windows-latest`
+alone -- and a batched comparison reports the range a divergence starts in.
 
 A construct the port has not reached is **refused by name**:
 

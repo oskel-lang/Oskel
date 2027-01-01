@@ -153,6 +153,14 @@ may change between minor versions.
   regenerating one does not reintroduce the old indentation.
 
 ### Fixed
+- **`selfhost_ast_parity` names the corpus in batches.** The gate handed all
+  837 files of `compiler/tests/ast_corpus.txt` to one command line, which is
+  27 000 characters of paths before the repository prefix is added and past
+  what Windows accepts (`ERROR_FILENAME_EXCED_RANGE`, reported as "the
+  reference exited name too long"), so the job was red on `windows-latest`
+  alone. Both sides now run over batches of 150 files, in list order, and each
+  batch is compared before the next one starts, so a divergence names the
+  range it begins in instead of printing a nineteen-megabyte diff.
 - **A block comment's `*` gutter follows the indentation.** A multi-line
   `/* ... */` or `/** ... */` that starts its own line had its continuation
   lines re-emitted from the raw source, so moving the block (which is what a

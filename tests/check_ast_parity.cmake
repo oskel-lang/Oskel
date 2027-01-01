@@ -56,46 +56,71 @@ endif()
 
 file(MAKE_DIRECTORY "${WORK_DIR}/${OSKEL_MAIN}")
 
-execute_process(
-  COMMAND "${OSKELC_EXE}" --dump-ast ${files}
-  OUTPUT_FILE "${WORK_DIR}/reference.dump"
-  ERROR_VARIABLE reference_errors
-  RESULT_VARIABLE reference_status)
-if(NOT reference_status EQUAL 0 AND NOT reference_status EQUAL 65)
-  message(FATAL_ERROR "check_ast_parity: the reference exited ${reference_status}\n${reference_errors}")
-endif()
+# The list is 27 000 characters of relative paths before the repository prefix
+# is added to each one, and Windows refuses a command line past 32 KiB with
+# ERROR_FILENAME_EXCED_RANGE ("the reference exited name too long"). Both sides
+# therefore run over batches, in list order. A dump is per file, so the
+# concatenation of the batches is the dump of the whole list -- and comparing
+# batch by batch names the range a divergence starts in instead of printing a
+# two-megabyte diff.
+set(batch_size 150)
+set(offset 0)
+set(batches 0)
+while(offset LESS file_count)
+  list(SUBLIST files ${offset} ${batch_size} batch)
+  list(LENGTH batch batch_count)
+  math(EXPR first "${offset} + 1")
+  math(EXPR last "${offset} + ${batch_count}")
 
-execute_process(
-  COMMAND ${CMAKE_COMMAND} -E env
-    "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
-    "${OSKEL_EXE}" "${entry}" --dump-ast ${files}
-  OUTPUT_FILE "${WORK_DIR}/selfhost.dump"
-  ERROR_VARIABLE selfhost_errors
-  RESULT_VARIABLE selfhost_status)
-if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
-  message(FATAL_ERROR
-    "check_ast_parity: the self-hosted parser exited ${selfhost_status}\n${selfhost_errors}")
-endif()
-
-execute_process(
-  COMMAND ${CMAKE_COMMAND} -E compare_files
-    "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
-  RESULT_VARIABLE compare_status)
-if(NOT compare_status EQUAL 0)
   execute_process(
-    COMMAND diff -u "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
-    OUTPUT_VARIABLE difference
-    ERROR_QUIET)
-  if(difference STREQUAL "")
-    set(difference "(the two files differ; run the two dump commands by hand)")
+    COMMAND "${OSKELC_EXE}" --dump-ast ${batch}
+    OUTPUT_FILE "${WORK_DIR}/reference.dump"
+    ERROR_VARIABLE reference_errors
+    RESULT_VARIABLE reference_status)
+  if(NOT reference_status EQUAL 0 AND NOT reference_status EQUAL 65)
+    message(FATAL_ERROR
+      "check_ast_parity: the reference exited ${reference_status} "
+      "on files ${first}..${last}\n${reference_errors}")
   endif()
-  message(FATAL_ERROR "check_ast_parity: the dumps differ:\n${difference}")
-endif()
 
-if(NOT reference_status EQUAL selfhost_status)
-  message(FATAL_ERROR
-    "check_ast_parity: the dumps agree but the exit status does not "
-    "(${reference_status} against ${selfhost_status})")
-endif()
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
+      "${OSKEL_EXE}" "${entry}" --dump-ast ${batch}
+    OUTPUT_FILE "${WORK_DIR}/selfhost.dump"
+    ERROR_VARIABLE selfhost_errors
+    RESULT_VARIABLE selfhost_status)
+  if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
+    message(FATAL_ERROR
+      "check_ast_parity: the self-hosted parser exited ${selfhost_status} "
+      "on files ${first}..${last}\n${selfhost_errors}")
+  endif()
 
-message(STATUS "check_ast_parity: ${file_count} files identical")
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E compare_files
+      "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
+    RESULT_VARIABLE compare_status)
+  if(NOT compare_status EQUAL 0)
+    execute_process(
+      COMMAND diff -u "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
+      OUTPUT_VARIABLE difference
+      ERROR_QUIET)
+    if(difference STREQUAL "")
+      set(difference "(the two files differ; run the two dump commands by hand)")
+    endif()
+    message(FATAL_ERROR
+      "check_ast_parity: the dumps differ on files ${first}..${last}:\n${difference}")
+  endif()
+
+  if(NOT reference_status EQUAL selfhost_status)
+    message(FATAL_ERROR
+      "check_ast_parity: the dumps agree but the exit status does not "
+      "on files ${first}..${last} "
+      "(${reference_status} against ${selfhost_status})")
+  endif()
+
+  math(EXPR offset "${offset} + ${batch_count}")
+  math(EXPR batches "${batches} + 1")
+endwhile()
+
+message(STATUS "check_ast_parity: ${file_count} files identical in ${batches} batches")
