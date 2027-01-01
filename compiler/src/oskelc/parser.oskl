@@ -612,7 +612,7 @@ fn _declarationRefusal(token: tok.Token): string {
   ["Trait", "a 'trait' declaration"], ["Import", "an 'import' declaration"],
   ["Defer", "a 'defer' statement"], ["Switch", "a 'switch' statement"],
   ["Match", "a 'match' statement"], ["Export", "an 'export' declaration"],
-  ["Native", "a 'native' declaration"], ["Extern", "an 'extern' declaration"],
+  ["Native", "a 'native' declaration"],
   ["Asm", "an 'asm' declaration"], ["At", "an attributed declaration"]] {
     if (token.kind == entry[0]) {
       return entry[1];
@@ -628,6 +628,16 @@ fn _contains(names: array, wanted: string): bool {
     }
   }
   return false;
+}
+
+/** A node's field `name`, or `nil` when it has none. */
+fn _fieldOf(node: ast.Node, name: string): any {
+  for entry in node.fields {
+    if (entry[0] == name) {
+      return entry[1];
+    }
+  }
+  return nil;
 }
 
 /** An assignment target is a name, an index, or a member that is not `?.`. */
@@ -672,6 +682,13 @@ class Parser {
   pendingDoc: string;
   pendingDocLine: int;
   pendingDocCol: int;
+  /**
+   * Whether the parameter list being parsed accepts a bare `...`: only an
+   * `extern` declaration's does, and it records the result in `cVariadic`.
+   */
+  allowCVariadic: bool;
+  /** Whether the last parameter list parsed ended in a bare `...`. */
+  cVariadic: bool;
 
   fn init(tokens: array) {
     self.tokens = tokens;
@@ -686,6 +703,8 @@ class Parser {
     self.pendingDoc = "";
     self.pendingDocLine = 0;
     self.pendingDocCol = 0;
+    self.allowCVariadic = false;
+    self.cVariadic = false;
   }
 
   fn peek(offset: int): tok.Token {
@@ -1272,6 +1291,9 @@ class Parser {
     }
     if (token.kind == "Import") {
       return self.parseImport();
+    }
+    if (token.kind == "Extern") {
+      return self.parseExternDecl();
     }
     if (token.kind == "If") {
       self.advance();
@@ -2064,6 +2086,101 @@ class Parser {
     return decl;
   }
 
+  /**
+   * `extern "C" { fn name(params): ret; ... }` or `extern fn name(...): ret;`
+   * (PHASE 6.6): a declaration of C functions. Like `import` it is module-level
+   * metadata -- no body and no bytecode -- and the three spellings all produce
+   * one `ExternBlockStmt` whose entries are ordinary `native` declarations, so
+   * hoisting and signature checking read a single shape.
+   */
+  fn parseExternDecl(): ast.Node {
+    let keyword = self.advance();
+    let doc = self.declDoc(keyword);
+    if (self.nesting > 0) {
+      panic(_failure(keyword, "'extern' is only allowed at the top level of a module"));
+    }
+    let at = self.pos(keyword);
+    let docAt = ast.Pos(doc["line"], doc["col"]);
+    // `extern fn ...;`: the ABI is implicit, and `fn` cannot start a string, so
+    // the two forms never collide.
+    if (self.accept("Fn")) {
+      let block = ast.externBlockStmt(at, "C", doc["text"], docAt);
+      ast.listChild(block, "decl", 0, self.parseExternFnDecl(at, doc));
+      return block;
+    }
+    let abiToken = self.consume("Str", "expected an ABI string or 'fn' after 'extern'");
+    // A plain string literal has exactly one text part; an interpolated one has
+    // an expression part and is meaningless as an ABI name.
+    if (len(abiToken.parts) != 1 || abiToken.parts[0].isExpr) {
+      panic(_failure(abiToken, "the 'extern' ABI must be a plain string literal"));
+    }
+    let abi = _bytes.toString(abiToken.parts[0].bytes);
+    if (abi != "C") {
+      panic(_failure(abiToken, "unknown ABI '${abi}'; only \"C\" is supported"));
+    }
+    let block = ast.externBlockStmt(at, abi, doc["text"], docAt);
+    // `extern "C" fn foo();` is the explicit ABI with one declaration, sugar for
+    // a one-entry block. Deprecated in favour of the two spellings above.
+    if (self.accept("Fn")) {
+      ast.listChild(block, "decl", 0, self.parseExternFnDecl(at, doc));
+      return block;
+    }
+    self.consume("LBrace", "expected '{' after the 'extern' ABI");
+    while (!self.check("RBrace")) {
+      if (self.check("Eof")) {
+        return self.failFound(self.ahead(), "expected '}' to close the 'extern' block");
+      }
+      if (self.accept("Semicolon")) {
+        continue;
+      }
+      let itemDoc = self.declDoc(self.ahead());
+      if (!self.accept("Fn")) {
+        return self.failFound(self.ahead(),
+        "only 'fn' declarations are allowed inside an 'extern' block");
+      }
+      ast.listChild(block, "decl", len(block.children), self.parseExternFnDecl(at, itemDoc));
+    }
+    self.consume("RBrace", "expected '}' to close the 'extern' block");
+    return block;
+  }
+
+  /**
+   * One bodyless `fn name(params): ret;` of an `extern` declaration (the caller
+   * has consumed the `fn`). Both spellings share it, so they accept exactly the
+   * same grammar and produce the same declaration -- printed at the block's
+   * position, which is the position the reference stamps it with.
+   */
+  fn parseExternFnDecl(at: ast.Pos, doc: map): ast.Node {
+    let name = self.consume("Ident", "expected a function name");
+    self.allowCVariadic = true;
+    self.cVariadic = false;
+    let params = self.parseParams();
+    self.allowCVariadic = false;
+    let ret = self.parseTypeAnnotation(true);
+    if (self.check("Arrow") || self.check("LBrace")) {
+      return self.fail(self.ahead(),
+      "an 'extern' declaration has no body; it declares a C function");
+    }
+    self.consume("Semicolon", "expected ';' after the 'extern' declaration");
+    // A Oskel `rest...` collects the arguments into an array, which a C call has
+    // no way to pass; the C spelling is the bare `...` recorded in `cVariadic`.
+    for entry in params {
+      if (_fieldOf(entry, "variadic") == true) {
+        panic(_failure(name, "'${_fieldOf(entry, "name")}...' collects arguments into an array; a " +
+        "C variadic is written as a trailing '...'"));
+      }
+    }
+    let attributes = ast.noAttributes();
+    attributes["native"] = true;
+    attributes["cVariadic"] = self.cVariadic;
+    let decl = ast.fnDecl(at, name.lexeme, ret, [], doc["text"],
+    ast.Pos(doc["line"], doc["col"]), attributes);
+    for entry in params {
+      ast.listChild(decl, "param", len(decl.children), entry);
+    }
+    return decl;
+  }
+
   /** An expression body is a block of one `return` at the arrow's position. */
   fn parseFunctionBody(arrow: tok.Token): ast.Node {
     if (self.check("LBrace")) {
@@ -2086,6 +2203,20 @@ class Parser {
     if (!self.check("RParen")) {
       while (true) {
         if (self.check("RParen")) {
+          break;
+        }
+        // A bare `...` is the C variadic tail of an `extern` declaration
+        // (`fn printf(fmt: cstring, ...): int`), accepted only where the caller
+        // allows it and only as the last parameter. A `rest...` names the array
+        // it collects, so the two spellings never collide.
+        if (self.allowCVariadic && self.check("Ellipsis")) {
+          self.advance();
+          self.cVariadic = true;
+          self.accept("Comma");
+          if (!self.check("RParen")) {
+            return self.failFound(self.ahead(),
+            "'...' must be the last parameter of an 'extern' declaration");
+          }
           break;
         }
         let param = self.consume("Ident", "expected a parameter name");
