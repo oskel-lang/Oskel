@@ -4349,6 +4349,29 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   value one past each end widening the block, a wide first value starting at
   8 bytes, an in-range store widening, and `clear()` then reuse in both kinds.
 
+- **14.25 (done) — the IR emitter writes `push` inline too.** `xs.push(v)` on an
+  array with spare capacity is the same store as `xs[len] = v`, and the bytecode
+  emitter has written it inline since PHASE 14.8 -- but the IR's `Call` row
+  sent every fused member call through `oskel_bound_call`, which is the name
+  dispatch over the receiver's 25 selectors. The IR is the *default* emitter, so
+  the fast path was being paid for and not used: `arrays` cost 8.0 ms under the
+  IR against 6.3 under the bytecode emitter on the same source.
+  The store is now one free function, `emitInlinePush` in `lower.cpp`, called by
+  both rows -- which is also what keeps the two from drifting, and what the
+  int32 refinement of 14.24 needed: the old bytecode copy wrote a 16-byte
+  `AotValue` unconditionally, and only escaped corrupting a specialized block
+  because the kind bits make the capacity word negative, so the signed room
+  test sent every `int` array to the helper. It now tests the kind and writes
+  4, 8 or 16 bytes, and an `int32` block takes only a value that fits one (the
+  same sign-extend-and-compare test the helper uses); anything else falls to the
+  helper, which widens or converts and keeps the method's return value and
+  errors. A full block and every other receiver take the same path.
+  Measured on `arrays` (Release, best of nine, whole process): the IR 8.00 ->
+  5.39 ms, the bytecode emitter 6.33 -> 4.12, checksum unchanged. `lower_test`
+  asks `LoweredChunk::inlinePushes` in both emitters -- one site for a
+  one-argument `push`, none for a two-argument one or for a method read as a
+  value.
+
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
 `async fn` stays the cooperative layer: one interpreter thread, tasks that

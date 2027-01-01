@@ -932,6 +932,29 @@ the ones that only ever had a one-line record.
     rejected; what closes the rest of the gap is the specialized `int` array
     (`docs/BACKLOG.md` §9 item 11).
 
+### 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
+
+80. **[P2]** The IR emitter did not write `push` inline. `xs.push(v)` into spare
+    capacity is the store `xs[len] = v` already is, and the bytecode emitter has
+    written it inline since PHASE 14.8 -- but the IR's `Call` row sent every
+    fused member call to `oskel_bound_call`, the name dispatch over the
+    receiver's 25 selectors. The IR is the default emitter, so the fast path was
+    paid for and never used: `arrays` cost 8.00 ms under the IR against 6.33
+    under the bytecode emitter on the same source.
+
+    The store is now one free function, `emitInlinePush`, called by both rows.
+    That is also what the int32 refinement needed: the old bytecode copy wrote a
+    16-byte `AotValue` unconditionally and only escaped corrupting a specialized
+    block because the kind bits make the capacity word negative, so the signed
+    room test sent every `int` array to the helper. It tests the kind now and
+    writes 4, 8 or 16 bytes, with the fit test the helper uses for `int32`;
+    anything else takes the helper, which widens or converts and keeps the
+    method's return value and errors (PHASE 14.25).
+
+    Measured on `arrays` (Release, best of nine, whole process): the IR 8.00 ->
+    5.39 ms, the bytecode emitter 6.33 -> 4.12, checksum unchanged.
+    `LoweredChunk::inlinePushes` is what `lower_test` asserts, in both emitters.
+
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 14. **[P3]** A narrow `int` array: the 8-byte slots of item 11 were still twice

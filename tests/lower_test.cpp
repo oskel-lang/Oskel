@@ -450,6 +450,17 @@ static void testConstructorWritesOutTrivialInit() {
                     "var p = P(1);\n")
                 .initInlines == 0,
         "a refused shape is still a call");
+
+  // `xs.push(v)` on an array with spare capacity is a store, written inline by
+  // both emitters (PHASE 14.8, shared since 14.25). The fast path is invisible
+  // in behaviour -- the full block and every other receiver take the helper --
+  // so the counter is the observable.
+  check(lowerSource("var xs = [];\nxs.push(1);\nprint(xs);\n").inlinePushes == 1,
+        "push on an array is written as a store");
+  check(lowerSource("var xs = [];\nxs.push(1, 2);\nprint(xs);\n").inlinePushes == 0,
+        "a two-argument push keeps the helper");
+  check(lowerSource("var xs = [];\nvar m = xs.pop;\nprint(m);\n").inlinePushes == 0,
+        "a method read as a value keeps the helper");
 }
 
 static void testImageIsSelfContained() {
