@@ -2152,6 +2152,27 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     can pin the hang, and why this item's assertion has to be a red test with a
     fixed shape once the reuse lands.
 
+    **The collector can now be read from outside** (`tools/gc_probe.py`, design
+    note §5.5 of `docs/phase14-arena-design.md`, CTest `oskel.gc_probe`): it
+    follows the chunk footer through `ptrace`, so a live image's chunks and the
+    state block are visible without a symbol table. What it shows on the
+    reproducer, and what the three attempts did not know:
+
+    - `collecting` is 1 in **every** sample, `freed` stays 0 and `live` is a few
+      kilobytes: the process is inside a single pass, not looping through
+      collections;
+    - the first chunk holds 7254 blocks and **none** is marked, so the pass is
+      not short of free space;
+    - the grown 2 MiB chunk reports a high-water **past its own limit**
+      (`used` 2093000 against `limit` 2092984), i.e. the block region has been
+      written over the page table, which the sweep then walks as blocks.
+
+    That last number is the first concrete lead the item has had: the bump path
+    *does* compare against `limit` (`emitAlloc`, footer+24), so a cursor past it
+    means something else wrote the footer's high-water from a value past the
+    limit -- the sweep, from a block end, or the grow path. The next step is to
+    find which, with the probe in hand.
+
     What unblocks it: observability inside the emitted collector, which has
     none today -- that is why this had to be found with `ptrace` and
     `objdump`. A debug switch that prints a chunk's footer (`base`, `length`,

@@ -4987,6 +4987,13 @@ if(BUILD_TESTING)
           "-DOSKEL_RUN_LIMIT_KB=49152"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endif()
+    # The collector's outside view (BACKLOG §6 item 82): `tools/gc_probe.py`
+    # reads a live image's chunk footers through `ptrace`, which is the only way
+    # to see the collector's own numbers -- the image has no symbol table. The
+    # case builds the sample and fails when the tool cannot describe the arena,
+    # so a footer layout change it did not follow is a red test instead of a
+    # silent "no chunks found" in the middle of a debugging session. Linux only:
+    # the tool needs `/proc` and `ptrace`.
     # The reclamation half (BACKLOG §9 item 12): a chunk the sweep finds empty
     # goes back to the OS, so growing one array through four doublings keeps
     # only the chunks that still hold something. The output cannot show that --
@@ -5008,6 +5015,19 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_chunk_unmap.oskl"
           "-DOSKEL_RUN_LIMIT_KB=15360"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      find_package(Python3 COMPONENTS Interpreter QUIET)
+      if(Python3_Interpreter_FOUND)
+        add_test(NAME oskel.gc_probe
+          COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_gc_probe_case.py"
+            --oskel "$<TARGET_FILE:oskel>"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/gc_probe_sample.oskl"
+            --probe "${CMAKE_CURRENT_SOURCE_DIR}/tools/gc_probe.py")
+        set_tests_properties(oskel.gc_probe PROPERTIES TIMEOUT 300)
+      endif()
     endif()
 
     # The explicit arena scope (BACKLOG §6 item 49): `arenaMark`/`arenaRelease`
@@ -6428,7 +6448,7 @@ if(BUILD_TESTING)
     # named in `docs/BACKLOG.md` §19 #1 with the reason (host-only modules, the
     # freestanding `extern "C"` refusals and one compile-error fixture).
     set(oskel_aot_parity_fixtures
-      01_basics 02_strings 03_control 04_functions 05_collections 07_scope
+      gc_probe_sample 01_basics 02_strings 03_control 04_functions 05_collections 07_scope
       08_constants 09_lambdas 10_closure_scopes 11_cycles 12_float_map_keys 13_modules
       14_switch 15_defer 16_types 17_nullability 18_structs 19_native_fn
       20_variadic 22_slicing 24_error_type 25_try_catch 27_void 28_ffi_types
