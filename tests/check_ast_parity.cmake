@@ -56,26 +56,62 @@ endif()
 
 file(MAKE_DIRECTORY "${WORK_DIR}/${OSKEL_MAIN}")
 
-execute_process(
-  COMMAND "${OSKELC_EXE}" --dump-ast ${files}
-  OUTPUT_FILE "${WORK_DIR}/reference.dump"
-  ERROR_VARIABLE reference_errors
-  RESULT_VARIABLE reference_status)
-if(NOT reference_status EQUAL 0 AND NOT reference_status EQUAL 65)
-  message(FATAL_ERROR "check_ast_parity: the reference exited ${reference_status}\n${reference_errors}")
-endif()
+# Windows caps a command line at 32 767 characters, and 652 absolute paths are
+# more than that, so the corpus travels in chunks: each chunk writes its dump to
+# a scratch file that is appended to the one the comparison reads. The dump
+# carries a `<<< FILE:` header per file and nothing around them, so the
+# concatenation is byte-identical to one run over the whole list. The exit
+# statuses are compared per chunk, which is stricter than comparing the two
+# whole runs.
+set(chunk_size 64)
+file(REMOVE "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump")
+set(index 0)
+while(index LESS file_count)
+  math(EXPR last "${index} + ${chunk_size} - 1")
+  if(last GREATER_EQUAL file_count)
+    math(EXPR last "${file_count} - 1")
+  endif()
+  set(chunk)
+  foreach(position RANGE ${index} ${last})
+    list(GET files ${position} one)
+    list(APPEND chunk "${one}")
+  endforeach()
 
-execute_process(
-  COMMAND ${CMAKE_COMMAND} -E env
-    "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
-    "${OSKEL_EXE}" "${entry}" --dump-ast ${files}
-  OUTPUT_FILE "${WORK_DIR}/selfhost.dump"
-  ERROR_VARIABLE selfhost_errors
-  RESULT_VARIABLE selfhost_status)
-if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
-  message(FATAL_ERROR
-    "check_ast_parity: the self-hosted parser exited ${selfhost_status}\n${selfhost_errors}")
-endif()
+  execute_process(
+    COMMAND "${OSKELC_EXE}" --dump-ast ${chunk}
+    OUTPUT_FILE "${WORK_DIR}/reference.chunk"
+    ERROR_VARIABLE reference_errors
+    RESULT_VARIABLE reference_status)
+  if(NOT reference_status EQUAL 0 AND NOT reference_status EQUAL 65)
+    message(FATAL_ERROR
+      "check_ast_parity: the reference exited ${reference_status}\n${reference_errors}")
+  endif()
+
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
+      "${OSKEL_EXE}" "${entry}" --dump-ast ${chunk}
+    OUTPUT_FILE "${WORK_DIR}/selfhost.chunk"
+    ERROR_VARIABLE selfhost_errors
+    RESULT_VARIABLE selfhost_status)
+  if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
+    message(FATAL_ERROR
+      "check_ast_parity: the self-hosted parser exited ${selfhost_status}\n${selfhost_errors}")
+  endif()
+  if(NOT reference_status EQUAL selfhost_status)
+    message(FATAL_ERROR
+      "check_ast_parity: the exit status disagrees on the chunk starting at "
+      "${one} (${reference_status} against ${selfhost_status})")
+  endif()
+
+  file(READ "${WORK_DIR}/reference.chunk" reference_text)
+  file(APPEND "${WORK_DIR}/reference.dump" "${reference_text}")
+  file(READ "${WORK_DIR}/selfhost.chunk" selfhost_text)
+  file(APPEND "${WORK_DIR}/selfhost.dump" "${selfhost_text}")
+  file(REMOVE "${WORK_DIR}/reference.chunk" "${WORK_DIR}/selfhost.chunk")
+
+  math(EXPR index "${last} + 1")
+endwhile()
 
 execute_process(
   COMMAND ${CMAKE_COMMAND} -E compare_files
@@ -90,12 +126,6 @@ if(NOT compare_status EQUAL 0)
     set(difference "(the two files differ; run the two dump commands by hand)")
   endif()
   message(FATAL_ERROR "check_ast_parity: the dumps differ:\n${difference}")
-endif()
-
-if(NOT reference_status EQUAL selfhost_status)
-  message(FATAL_ERROR
-    "check_ast_parity: the dumps agree but the exit status does not "
-    "(${reference_status} against ${selfhost_status})")
 endif()
 
 message(STATUS "check_ast_parity: ${file_count} files identical")
