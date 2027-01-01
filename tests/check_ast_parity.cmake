@@ -113,17 +113,50 @@ while(index LESS file_count)
   math(EXPR index "${last} + 1")
 endwhile()
 
-  execute_process(
-    COMMAND ${CMAKE_COMMAND} -E env
-      "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
-      "${OSKEL_EXE}" "${entry}" --dump-ast ${batch}
-    OUTPUT_FILE "${WORK_DIR}/selfhost.dump"
-    ERROR_VARIABLE selfhost_errors
-    RESULT_VARIABLE selfhost_status)
-  if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
-    message(FATAL_ERROR
-      "check_ast_parity: the self-hosted parser exited ${selfhost_status} "
-      "on files ${first}..${last}\n${selfhost_errors}")
+# The chunks were appended to one dump each, so this is the comparison the
+# chunk loop's per-chunk status check does not make: the two dumps are the whole
+# corpus, byte for byte.
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E compare_files
+    "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
+  RESULT_VARIABLE differ)
+if(NOT differ EQUAL 0)
+  # Name the file and the line, the way the lexer's check does: a bare
+  # "different" over 652 files is not a diagnostic.
+  file(STRINGS "${WORK_DIR}/reference.dump" reference_lines)
+  file(STRINGS "${WORK_DIR}/selfhost.dump" selfhost_lines)
+  list(LENGTH reference_lines reference_count)
+  list(LENGTH selfhost_lines selfhost_count)
+  set(culprit "<the first file>")
+  set(at 0)
+  set(expected "<end of file>")
+  set(actual "<end of file>")
+  foreach(line IN LISTS reference_lines)
+    list(GET selfhost_lines ${at} selfhost_line)
+    if(line MATCHES "^<<< FILE: ")
+      string(SUBSTRING "${line}" 9 -1 culprit)
+    endif()
+    if(NOT line STREQUAL selfhost_line)
+      set(expected "${line}")
+      set(actual "${selfhost_line}")
+      break()
+    endif()
+    math(EXPR at "${at} + 1")
+    if(at GREATER_EQUAL selfhost_count)
+      break()
+    endif()
+  endforeach()
+  if(at GREATER_EQUAL reference_count)
+    set(expected "<end of file>")
+  elseif(at LESS reference_count)
+    list(GET reference_lines ${at} expected)
   endif()
+  message(FATAL_ERROR
+    "check_ast_parity: the AST dumps differ\n"
+    "file:     ${culprit}\n"
+    "line:     ${at}\n"
+    "C++:      ${expected}\n"
+    "Oskel:    ${actual}")
+endif()
 
 message(STATUS "check_ast_parity: ${file_count} files identical")
