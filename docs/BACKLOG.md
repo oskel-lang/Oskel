@@ -2039,6 +2039,68 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     already walks every selector of the four families and is on the x86-64 and
     WebAssembly lists, so it becomes the arm64 gate the day the binder lands.
 
+82. **[P1] A collection that runs inside a marked loop can spin forever.**
+    The shape is ordinary: a loop that builds *throwaway* class instances, then
+    a loop that allocates. It hangs -- no output, no exit, no syscall -- on
+    `main` (verified with a worktree build of `abeb5c0`), in both emitters, so
+    it is the emitted runtime and not the IR plan.
+
+        class P { x: int; y: int; }
+        var n = 10000;
+        var i = 0;
+        var acc = 0;
+        while (i < n) { var r = P(); acc = acc + 1; i = i + 1; }
+        i = 0;
+        while (i < n) { var z = []; acc = acc + len(z); i = i + 1; }
+        print(acc);
+
+    Every ingredient is necessary, and each was tested on its own:
+
+    - **A sweep has to have freed something.** Keeping the instances
+      (`out.push(P())`, same 1.28 MB of allocation) runs in 318 us, and so does
+      the same shape over a plain map (`out.push({x: i, y: i})`). The instance
+      loop is the one body `arenaLoopIsEligible` refuses (construction is not a
+      scalar), so its 10 000 instances are garbage, they outgrow the first
+      1 MiB chunk, and `oskel_alloc`'s failure path collects them. Below
+      ~7 000 iterations (no grow, no sweep) the program is instant.
+    - **The second loop has to carry a loop mark.** `keep.push([])` there (a
+      container write, so the body is ineligible) runs in 676 us; `var z = []`
+      hangs. A single allocation after the instance loop is fine (176 us), and
+      that is the one collection in this state that *does* finish -- which is
+      why the frames are the first thing to compare: the marked loop's frame
+      holds the `ARENA_MARK` value, a raw arena address, and the collector's
+      conservative stack scan reads it as a root.
+    - **100 iterations are enough to hang**, so this is not "one collection per
+      turn" being slow: the collection the first turn triggers never returns.
+
+    Evidence from the spinning process: `state=R`, no syscall, a flat 4.8 MB
+    image (nothing is being mapped), and a `ptrace` sample profile that puts
+    69% of the samples on one instruction of the collector's page-map block
+    walk -- `mov (%rsi),%r11`, the block-header read -- with the rest spread
+    over its page fill. `oskel_arena_rewind` is branch-free, and the allocator's
+    free-list pop is not in the profile, so both of those are out.
+
+    What unblocks it: observability inside the emitted collector, which has
+    none today -- that is why this had to be found with `ptrace` and
+    `objdump`. A debug switch that prints a chunk's footer (`base`, `length`,
+    `limit`, `freeTop`, `top`, `prev`) and the first block the walk sees, once
+    per collection, is the same dump the poisoning checker in §6 #72 wants.
+    The second half is a decision this item leaves open on purpose: a rewind
+    clamps its mark *up* to `freeTop`, and once a sweep has freed a block
+    `freeTop` sits near the chunk's top, so a marked loop can never reuse the
+    space it frees. Dropping the free list on such a rewind is memory-safe by
+    construction (every block on it is dead and already handed to whoever asks
+    first) and would give the loop its reuse back, but it is the collector's
+    design and not a patch: `emitArenaRewindBody` is a leaf that would have to
+    clear `kGcFree`/`kGcLarge` through the footer's state pointer, and the
+    exposure to a pointer the conservative mark missed (§6 #72) is the thing to
+    reason about before, not after.
+
+    Do not "fix" it by making the instance loop eligible for the loop mark, by
+    disabling the collector, or by leaving the second loop unmarked: each one
+    hides the class of program the arena exists for -- build and drop objects in
+    a loop, then allocate again.
+
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 3. **[P2]** `Range::length` saturates to `INT64_MAX`; `toArray` then fails for
