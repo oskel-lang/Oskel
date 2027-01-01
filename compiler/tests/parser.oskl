@@ -22,819 +22,819 @@ let SUITE = "oskelc.parser";
 
 /** The dump lines of `text`, or the failure the parser reported. */
 fn dumped(text: string): array {
-  let lexed = lexer.lex(text);
-  assertTrue(lexed.ok);
-  let parsed = parser.parse(lexed.tokens);
-  assertTrue(parsed.ok);
-  return dump.astLines(parsed.program);
+    let lexed = lexer.lex(text);
+    assertTrue(lexed.ok);
+    let parsed = parser.parse(lexed.tokens);
+    assertTrue(parsed.ok);
+    return dump.astLines(parsed.program);
 }
 
 /** The first line of the tree -- the program block. */
 fn rootLine(text: string): string {
-  return dumped(text)[0];
+    return dumped(text)[0];
 }
 
 /** The line whose path is `path`. */
 fn lineAt(text: string, path: string): string {
-  for line in dumped(text) {
-    if (line.split("\t")[0] == path) {
-      return line;
+    for line in dumped(text) {
+        if (line.split("\t")[0] == path) {
+            return line;
+        }
     }
-  }
-  return "";
+    return "";
 }
 
 /** The dump lines of `text`, which is how the expectations below are written. */
 fn dumpLines(text: string): array {
-  let parsed = parse(text);
-  assertTrue(parsed.ok);
-  return dump.astLines(parsed.program);
+    let parsed = parse(text);
+    assertTrue(parsed.ok);
+    return dump.astLines(parsed.program);
 }
 
 /** Whether any line carries `needle`: a whole-line compare would pin every field. */
 fn hasLine(lines: array, needle: string): bool {
-  for line in lines {
-    if (line.contains(needle)) {
-      return true;
+    for line in lines {
+        if (line.contains(needle)) {
+            return true;
+        }
     }
-  }
-  return false;
+    return false;
 }
 
 fn parse(text: string): parser.ParseResult {
-  let lexed = lexer.lex(text);
-  assertTrue(lexed.ok);
-  return parser.parse(lexed.tokens);
+    let lexed = lexer.lex(text);
+    assertTrue(lexed.ok);
+    return parser.parse(lexed.tokens);
 }
 
 fn failure(text: string): parser.ParseResult {
-  let lexed = lexer.lex(text);
-  assertTrue(lexed.ok);
-  return parser.parse(lexed.tokens);
+    let lexed = lexer.lex(text);
+    assertTrue(lexed.ok);
+    return parser.parse(lexed.tokens);
 }
 
 run(SUITE, () => {
-  test("an empty program is one block at the first position", () => {
-    assertEqual("-\tBlockStmt\tat=1:1", rootLine(""));
-  });
-
-  test("the block starts where the first token does", () => {
-    assertEqual("-\tBlockStmt\tat=3:1", rootLine("// comment\n\nprint(1);\n"));
-  });
-
-  test("a stray semicolon is an empty statement, not a node", () => {
-    assertEqual("-\tBlockStmt\tat=1:1", rootLine(";print(1);\n"));
-    assertEqual("-.stmt.0\tExprStmt\tat=2:1", lineAt(";\nprint(1);\n", "-.stmt.0"));
-  });
-
-  test("a call carries the '(' position and its argument count", () => {
-    assertEqual("-.stmt.0.expr\tCallExpr\tat=1:6\targs=1\ttypeArgs=",
-    lineAt("print(1);\n", "-.stmt.0.expr"));
-  });
-
-  test("a literal prints its type and its payload", () => {
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=1",
-    lineAt("print(1);\n", "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=nil",
-    lineAt("print(nil);\n", "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=bool\tb=1",
-    lineAt("print(true);\n", "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=bool\tb=0",
-    lineAt("print(false);\n", "-.stmt.0.expr.arg.0"));
-  });
-
-  // A `double`/`float` literal travels as its bit pattern, never as the text it
-  // was written as: the spelling is the lexer's business and two spellings of
-  // one value must not produce two trees.
-  test("a floating literal prints its bit pattern", () => {
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=double\tbits=4609434218613702656",
-    lineAt("print(1.5);\n", "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=float\tbits=1069547520",
-    lineAt("print(1.5f);\n", "-.stmt.0.expr.arg.0"));
-  });
-
-  test("a negative floating literal keeps the sign in the operator", () => {
-    assertEqual("-.stmt.0.expr.arg.0\tUnaryExpr\tat=1:7\top=Minus\topAt=1:7",
-    lineAt("print(-1.5);\n", "-.stmt.0.expr.arg.0"));
-  });
-
-  test("a string literal prints its decoded bytes, escaped per byte", () => {
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=string\ts=hi",
-    lineAt("print(\"hi\");\n", "-.stmt.0.expr.arg.0"));
-  });
-
-  test("an integer literal carries its value, not its spelling", () => {
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=15",
-    lineAt("print(0o17);\n", "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=1000000",
-    lineAt("print(1_000_000);\n", "-.stmt.0.expr.arg.0"));
-  });
-
-  // The precedence chain is the C++ one: `1 + 2 * 3` groups the product first,
-  // and a binary node prints the operator's own position.
-  test("the binary chain groups by precedence", () => {
-    let text = "print(1 + 2 * 3);\n";
-    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:9\top=Plus\topAt=1:9",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.rhs\tBinaryExpr\tat=1:13\top=Star\topAt=1:13",
-    lineAt(text, "-.stmt.0.expr.arg.0.rhs"));
-  });
-
-  test("a comparison binds tighter than a logical operator", () => {
-    let text = "print(1 < 2 && 3 > 4);\n";
-    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:13\top=AmpAmp\topAt=1:13",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.lhs\tBinaryExpr\tat=1:9\top=Lt\topAt=1:9",
-    lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
-  });
-
-  test("power is right-associative and binds tighter than a product", () => {
-    let text = "print(2 * 3 ** 2);\n";
-    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:9\top=Star\topAt=1:9",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.rhs\tBinaryExpr\tat=1:13\top=StarStar\topAt=1:13",
-    lineAt(text, "-.stmt.0.expr.arg.0.rhs"));
-  });
-
-  test("a prefix operator binds tighter than a product", () => {
-    let text = "print(-a * b);\n";
-    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:10\top=Star\topAt=1:10",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.lhs\tUnaryExpr\tat=1:7\top=Minus\topAt=1:7",
-    lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
-  });
-
-  test("grouping leaves no node of its own", () => {
-    let text = "print((1 + 2) * 3);\n";
-    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:15\top=Star\topAt=1:15",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.lhs\tBinaryExpr\tat=1:10\top=Plus\topAt=1:10",
-    lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
-  });
-
-  test("the ternary prints its three children in order", () => {
-    let text = "print(1 == 2 ? 3 : 4);\n";
-    assertEqual("-.stmt.0.expr.arg.0\tTernaryExpr\tat=1:7", lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.cond\tBinaryExpr\tat=1:9\top=EqEq\topAt=1:9",
-    lineAt(text, "-.stmt.0.expr.arg.0.cond"));
-    assertEqual("-.stmt.0.expr.arg.0.then\tLiteralExpr\tat=1:16\tlit=int\ti=3",
-    lineAt(text, "-.stmt.0.expr.arg.0.then"));
-    assertEqual("-.stmt.0.expr.arg.0.else\tLiteralExpr\tat=1:20\tlit=int\ti=4",
-    lineAt(text, "-.stmt.0.expr.arg.0.else"));
-  });
-
-  test("a member and an index print the operator's position", () => {
-    assertEqual("-.stmt.0.expr.arg.0\tMemberExpr\tat=1:8\tname=b\tsafe=0",
-    lineAt("print(a.b);\n", "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0\tIndexExpr\tat=1:9",
-    lineAt("print(xs[0]);\n", "-.stmt.0.expr.arg.0"));
-  });
-
-  test("a call as the callee of a call nests by path", () => {
-    let text = "print(f(1, 2));\n";
-    assertEqual("-.stmt.0.expr.arg.0\tCallExpr\tat=1:8\targs=2\ttypeArgs=",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.arg.1\tLiteralExpr\tat=1:12\tlit=int\ti=2",
-    lineAt(text, "-.stmt.0.expr.arg.0.arg.1"));
-  });
-
-  test("a method call prints the member as the callee", () => {
-    let text = "xs.push(1);\n";
-    assertEqual("-.stmt.0.expr\tCallExpr\tat=1:8\targs=1\ttypeArgs=",
-    lineAt(text, "-.stmt.0.expr"));
-    assertEqual("-.stmt.0.expr.callee\tMemberExpr\tat=1:3\tname=push\tsafe=0",
-    lineAt(text, "-.stmt.0.expr.callee"));
-  });
-
-  // --- the shapes this slice refuses, by name -------------------------------
-  //
-  // A refusal is part of the contract: the gate would otherwise be comparing a
-  // guess against the reference, and a refusal names the construct that is
-  // next instead of a diff nobody can read.
-
-  test("a range carries its operator's inclusivity and both operands", () => {
-    let text = "print(0..5);\n";
-    assertEqual("-.stmt.0.expr.arg.0\tRangeExpr\tat=1:7\tinclusive=0",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.start\tLiteralExpr\tat=1:7\tlit=int\ti=0",
-    lineAt(text, "-.stmt.0.expr.arg.0.start"));
-    assertEqual("-.stmt.0.expr.arg.0.end\tLiteralExpr\tat=1:10\tlit=int\ti=5",
-    lineAt(text, "-.stmt.0.expr.arg.0.end"));
-    assertEqual("-.stmt.0.expr.arg.0\tRangeExpr\tat=1:7\tinclusive=1",
-    lineAt("print(0..=5);\n", "-.stmt.0.expr.arg.0"));
-  });
-
-  test("a range nests as an argument and binds looser than a sum", () => {
-    let text = "print(f(0..n + 1).count);\n";
-    assertEqual("-.stmt.0.expr.arg.0.object.arg.0\tRangeExpr\tat=1:9\tinclusive=0",
-    lineAt(text, "-.stmt.0.expr.arg.0.object.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.object.arg.0.end\tBinaryExpr\tat=1:14\top=Plus\topAt=1:14",
-    lineAt(text, "-.stmt.0.expr.arg.0.object.arg.0.end"));
-  });
-
-  test("a chained range is refused where the second operator sits", () => {
-    let parsed = failure("print(0..1..2);\n");
-    assertFalse(parsed.ok);
-    assertEqual("range bounds cannot be ranges (use a variable for a chained range), found '..'",
-    parsed.message);
-    assertEqual(1, parsed.line);
-    assertEqual(11, parsed.col);
-  });
-
-  test("an interpolated string keeps one part per piece, text and expression", () => {
-    let text = "print(\"a\${x}b\");\n";
-    assertEqual("-.stmt.0.expr.arg.0\tInterpExpr\tat=1:7\tparts=3",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.part.0\tInterpPart\tkind=lit\tat=1:8\ttext=a",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.0"));
-    assertEqual("-.stmt.0.expr.arg.0.part.1\tInterpPart\tkind=expr\tat=1:11",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.1"));
-    assertEqual("-.stmt.0.expr.arg.0.part.1.expr\tVariableExpr\tat=1:11\tname=x",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.1.expr"));
-    assertEqual("-.stmt.0.expr.arg.0.part.2\tInterpPart\tkind=lit\tat=1:13\ttext=b",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.2"));
-  });
-
-  test("an interpolation starting or ending with an expression keeps the empty text part", () => {
-    let text = "print(\"\${f(1)}\") ;\n";
-    assertEqual("-.stmt.0.expr.arg.0\tInterpExpr\tat=1:7\tparts=2",
-    lineAt(text, "-.stmt.0.expr.arg.0"));
-    assertEqual("-.stmt.0.expr.arg.0.part.0\tInterpPart\tkind=expr\tat=1:10",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.0"));
-    assertEqual("-.stmt.0.expr.arg.0.part.0.expr\tCallExpr\tat=1:11\targs=1\ttypeArgs=",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.0.expr"));
-    assertEqual("-.stmt.0.expr.arg.0.part.1\tInterpPart\tkind=lit\tat=1:15\ttext=",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.1"));
-  });
-
-  test("an expression piece is lexed from the position it starts at", () => {
-    let text = "print(\"x\${\n  a\n}y\");\n";
-    assertEqual("-.stmt.0.expr.arg.0.part.1.expr\tVariableExpr\tat=2:3\tname=a",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.1.expr"));
-    assertEqual("-.stmt.0.expr.arg.0.part.2\tInterpPart\tkind=lit\tat=3:2\ttext=y",
-    lineAt(text, "-.stmt.0.expr.arg.0.part.2"));
-  });
-
-  test("a broken expression inside an interpolation says where it came from", () => {
-    let parsed = failure("print(\"a\${1 +}b\");\n");
-    assertFalse(parsed.ok);
-    assertEqual("in string interpolation: expected an expression, found end of input",
-    parsed.message);
-    assertEqual(1, parsed.line);
-    assertEqual(14, parsed.col);
-  });
-
-  test("a binding prints its name, kind, type and whether it is public", () => {
-    assertEqual("-.stmt.0\tLetStmt\tat=1:1\tname=a\tkind=Let\ttype=\tpublic=0",
-    lineAt("let a = 1;\n", "-.stmt.0"));
-    assertEqual("-.stmt.0\tLetStmt\tat=1:1\tname=b\tkind=Var\ttype=int?\tpublic=0",
-    lineAt("var b: int? = 2;\n", "-.stmt.0"));
-    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:9\tlit=int\ti=1",
-    lineAt("let a = 1;\n", "-.stmt.0.init"));
-  });
-
-  test("a var may omit its value and a let may not", () => {
-    assertEqual(2, len(dumped("var a;\n")));
-    let parsed = failure("let a;\n");
-    assertFalse(parsed.ok);
-    assertEqual("'let' declaration requires a value (use 'var' for a mutable binding), found ';'",
-    parsed.message);
-  });
-
-  test("a doc comment directly above a declaration documents it", () => {
-    assertEqual("-.stmt.0\tLetStmt\tat=2:1\tname=a\tkind=Let\ttype=\tpublic=0\tdoc=Docs.\tdocAt=1:1",
-    lineAt("/// Docs.\nlet a = 1;\n", "-.stmt.0"));
-    let lexed = lexer.lex("/** Module. */\n\nlet a = 1;\n");
-    let parsed = parser.parse(lexed.tokens);
-    assertTrue(parsed.ok);
-    assertEqual("Module.", parsed.moduleDoc);
-    assertEqual("-.stmt.0\tLetStmt\tat=3:1\tname=a\tkind=Let\ttype=\tpublic=0",
-    dump.astLines(parsed.program)[1]);
-  });
-
-  test("an assignment is an expression that prints its operator and position", () => {
-    let text = "a = 1;\n";
-    assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=Eq\topAt=1:3\tpostfix=0",
-    lineAt(text, "-.stmt.0.expr"));
-    assertEqual("-.stmt.0.expr.target\tVariableExpr\tat=1:1\tname=a",
-    lineAt(text, "-.stmt.0.expr.target"));
-    assertEqual("-.stmt.0.expr.value\tLiteralExpr\tat=1:5\tlit=int\ti=1",
-    lineAt(text, "-.stmt.0.expr.value"));
-    assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=PlusEq\topAt=1:3\tpostfix=0",
-    lineAt("a += 1;\n", "-.stmt.0.expr"));
-    assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=StarStarEq\topAt=1:3\tpostfix=0",
-    lineAt("a **= 2;\n", "-.stmt.0.expr"));
-  });
-
-  test("a target that cannot be written is refused where the operator sits", () => {
-    let parsed = failure("1 = 2;\n");
-    assertFalse(parsed.ok);
-    assertEqual("invalid assignment target, found '='", parsed.message);
-    assertEqual(1, parsed.line);
-    assertEqual(3, parsed.col);
-  });
-
-  test("an if prints its branches and wraps a brace-less body in a block", () => {
-    let text = "if (a) print(1); else if (b) print(2); else print(3);\n";
-    assertEqual("-.stmt.0\tIfStmt\tat=1:1", lineAt(text, "-.stmt.0"));
-    assertEqual("-.stmt.0.then\tBlockStmt\tat=1:8", lineAt(text, "-.stmt.0.then"));
-    assertEqual("-.stmt.0.else\tIfStmt\tat=1:23", lineAt(text, "-.stmt.0.else"));
-    assertEqual("-.stmt.0.else.else\tBlockStmt\tat=1:45",
-    lineAt(text, "-.stmt.0.else.else"));
-  });
-
-  test("a do-while prints its body before its condition", () => {
-    let text = "do { print(1); } while (a);\n";
-    assertEqual("-.stmt.0\tDoWhileStmt\tat=1:1\tlabel=", lineAt(text, "-.stmt.0"));
-    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:4", lineAt(text, "-.stmt.0.body"));
-    assertEqual("-.stmt.0.cond\tVariableExpr\tat=1:25\tname=a", lineAt(text, "-.stmt.0.cond"));
-  });
-
-  test("a classic for carries its three clauses and their positions", () => {
-    let text = "for (var i = 0; i < 3; i = i + 1) { print(i); }\n";
-    assertEqual("-.stmt.0\tForStmt\tat=1:1\tlabel=", lineAt(text, "-.stmt.0"));
-    assertEqual("-.stmt.0.init\tLetStmt\tat=1:6\tname=i\tkind=Var\ttype=\tpublic=0",
-    lineAt(text, "-.stmt.0.init"));
-    assertEqual("-.stmt.0.cond\tBinaryExpr\tat=1:19\top=Lt\topAt=1:19",
-    lineAt(text, "-.stmt.0.cond"));
-    assertEqual("-.stmt.0.step\tAssignExpr\tat=1:26\top=Eq\topAt=1:26\tpostfix=0",
-    lineAt(text, "-.stmt.0.step"));
-    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:35", lineAt(text, "-.stmt.0.body"));
-  });
-
-  test("a for with no clauses prints only its body", () => {
-    let text = "for (;;) { break; }\n";
-    assertEqual(4, len(dumped(text)));
-    assertEqual("-.stmt.0.body.stmt.0\tBreakStmt\tat=1:12\tlabel=",
-    lineAt(text, "-.stmt.0.body.stmt.0"));
-  });
-
-  test("a for-in prints both loop variables, empty when there is one", () => {
-    assertEqual("-.stmt.0\tForInStmt\tat=1:1\tvar=k\tvalueVar=v\tlabel=",
-    lineAt("for (k, v in m) { print(k); }\n", "-.stmt.0"));
-    assertEqual("-.stmt.0\tForInStmt\tat=1:1\tvar=x\tvalueVar=\tlabel=",
-    lineAt("for x in xs { print(x); }\n", "-.stmt.0"));
-    assertEqual("-.stmt.0.iterable\tVariableExpr\tat=1:14\tname=m",
-    lineAt("for (k, v in m) { print(k); }\n", "-.stmt.0.iterable"));
-  });
-
-  test("a label names its loop and a jump carries it", () => {
-    let text = "outer: while (true) { break outer; }\n";
-    assertEqual("-.stmt.0\tWhileStmt\tat=1:8\tlabel=outer", lineAt(text, "-.stmt.0"));
-    assertEqual("-.stmt.0.body.stmt.0\tBreakStmt\tat=1:23\tlabel=outer",
-    lineAt(text, "-.stmt.0.body.stmt.0"));
-    assertEqual("a loop may have only one label", failure("a: b: while (true) {}\n").message);
-    assertEqual("a label must precede a loop", failure("a: print(1);\n").message);
-  });
-
-  test("a statement block is a node, and a ';' after '}' is refused", () => {
-    assertEqual("-.stmt.0\tBlockStmt\tat=1:1", lineAt("{ print(1); }\n", "-.stmt.0"));
-    assertEqual("-.stmt.0.stmt.0\tExprStmt\tat=1:3",
-    lineAt("{ print(1); }\n", "-.stmt.0.stmt.0"));
-    let parsed = failure("{ print(1); };\n");
-    assertFalse(parsed.ok);
-    assertEqual("';' is not allowed after '}'; a declaration or a block ends at its closing brace",
-    parsed.message);
-  });
-
-  test("a fn declaration prints the whole shape, its parameters and its body", () => {
-    let text = "fn add(a: int, b: int): int { return a + b; }\n";
-    assertEqual("-.stmt.0\tFnDeclStmt\tat=1:1\tname=add\tret=int\tnative=0\tmustUse=0\ttest=0" +
-    "\tcVariadic=0\tctor=0\tasync=0\tasm=0\texport=0\tpublic=0\tdeprecated=0\tforRemoval=0" +
-    "\ttypeParams=\tparent=\tancestors=\tinterfaces=", lineAt(text, "-.stmt.0"));
-    assertEqual("-.stmt.0.param.0\tParam\tname=a\ttype=int\tvariadic=0",
-    lineAt(text, "-.stmt.0.param.0"));
-    assertEqual("-.stmt.0.param.1\tParam\tname=b\ttype=int\tvariadic=0",
-    lineAt(text, "-.stmt.0.param.1"));
-    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:29", lineAt(text, "-.stmt.0.body"));
-  });
-
-  test("a parameter may be untyped, and a rest... one is variadic and last", () => {
-    assertEqual("-.stmt.0.param.0\tParam\tname=name\ttype=\tvariadic=0",
-    lineAt("fn greet(name) { }\n", "-.stmt.0.param.0"));
-    assertEqual("-.stmt.0.param.0\tParam\tname=parts\ttype=string\tvariadic=1",
-    lineAt("fn v(parts: string...): int { return 0; }\n", "-.stmt.0.param.0"));
-    assertEqual("a variadic parameter must be the last one",
-    failure("fn v(parts: string..., n: int) { }\n").message);
-  });
-
-  test("a type is spelled the way the reference spells it", () => {
-    assertEqual("-.stmt.0.param.0\tParam\tname=cb\ttype=fn(int, int): int\tvariadic=0",
-    lineAt("fn f(cb: fn(int, int): int) { }\n", "-.stmt.0.param.0"));
-    assertEqual("-.stmt.0.param.0\tParam\tname=cb\ttype=fn(int, int): void\tvariadic=0",
-    lineAt("fn f(cb: fn(int, int)) { }\n", "-.stmt.0.param.0"));
-    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int | string\tvariadic=0",
-    lineAt("fn f(x: int | string) { }\n", "-.stmt.0.param.0"));
-    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int?\tvariadic=0",
-    lineAt("fn f(x: int | nil) { }\n", "-.stmt.0.param.0"));
-    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int?\tvariadic=0",
-    lineAt("fn f(x: int?) { }\n", "-.stmt.0.param.0"));
-    assertEqual("ret=void", lineAt("fn f(): void { }\n", "-.stmt.0").split("\t")[4]);
-  });
-
-  test("an expression body is a block of one return at the arrow", () => {
-    let text = "fn arrow(): int => 1;\n";
-    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:17", lineAt(text, "-.stmt.0.body"));
-    assertEqual("-.stmt.0.body.stmt.0\tReturnStmt\tat=1:17",
-    lineAt(text, "-.stmt.0.body.stmt.0"));
-    assertEqual("-.stmt.0.body.stmt.0.value\tLiteralExpr\tat=1:20\tlit=int\ti=1",
-    lineAt(text, "-.stmt.0.body.stmt.0.value"));
-  });
-
-  test("a fn may nest in a body and carry a doc comment", () => {
-    let nested = "fn outer() { fn inner() { } }\n";
-    assertTrue(lineAt(nested, "-.stmt.0.body.stmt.0").indexOf("FnDeclStmt\tat=1:14") > 0);
-    let text = "/// Docs.\nfn f(): int { return 1; }\n";
-    let line = lineAt(text, "-.stmt.0");
-    assertTrue(line.endsWith("\tdoc=Docs.\tdocAt=1:1"));
-  });
-
-  test("a type parameter is a type name in its own declaration only", () => {
-    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=T\tvariadic=0",
-    lineAt("fn f<T>(x: T): T { return x; }\n", "-.stmt.0.param.0"));
-    assertTrue(lineAt("fn f<T>(x: T): T { return x; }\n", "-.stmt.0")
-    .indexOf("typeParams=T") > 0);
-    assertEqual("duplicate type parameter 'T' in fn 'f'",
-    failure("fn f<T, T>(x: T) { }\n").message);
-    assertEqual("type parameter 'int' in fn 'f' conflicts with an existing type",
-    failure("fn f<int>(x: int) { }\n").message);
-    // Outside the declaration the name means nothing.
-    assertEqual("unknown type name, found 'T'", failure("fn f(x: T) { }\n").message);
-  });
-
-  test("the type grammar's own errors name the rule", () => {
-    assertEqual("unknown type name, found 'Nope'", failure("fn f(x: Nope) { }\n").message);
-    assertEqual("unknown type name, found 'std.Foo'", failure("fn f(x: std.Foo) { }\n").message);
-    assertEqual("'void' is only allowed as a return type", failure("fn f(x: void) { }\n").message);
-    assertEqual("'void' cannot be nullable", failure("fn f(): void? { }\n").message);
-    assertEqual("'void' cannot be a member of a union",
-    failure("fn f(): void | int { }\n").message);
-    assertEqual("'fn' declares a named function; write an anonymous function as a lambda: " +
-    "'x => expr' or '(a, b) => expr', found '('", failure("fn (x) { }\n").message);
-  });
-
-  test("an import prints its path, its binding mode and what it introduced", () => {
-    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Qualified\talias=\tnames=",
-    lineAt("import std.math;\n", "-.stmt.0"));
-    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Qualified\talias=m" +
-    "\tnames=", lineAt("import std.math as m;\n", "-.stmt.0"));
-    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Wildcard\talias=" +
-    "\tnames=", lineAt("import std.math.*;\n", "-.stmt.0"));
-    assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Selective\talias=" +
-    "\tnames=sqrt,pow", lineAt("import { sqrt, pow } from std.math;\n", "-.stmt.0"));
-  });
-
-  test("an import is top level only and its doc comment travels with it", () => {
-    assertEqual("'import' is only allowed at the top level of a module",
-    failure("fn f() { import std.math; }\n").message);
-    let text = "/// Mod doc\nimport std.math;\n";
-    assertEqual("-.stmt.0\tImportStmt\tat=2:1\tmodule=std.math\tmode=Qualified\talias=" +
-    "\tnames=\tdoc=Mod doc\tdocAt=1:1", lineAt(text, "-.stmt.0"));
-  });
-
-  test("'from' is a separator, not a name the import may introduce", () => {
-    assertEqual("'from' cannot be used as an imported name, found 'from'",
-    failure("import { from } from std.math;\n").message);
-    assertEqual("'from' is a keyword and cannot name a module; rename the module or import " +
-    "it under another name", failure("import from;\n").message);
-    assertEqual("'from' is a keyword and cannot be a module path segment",
-    failure("import std.from;\n").message);
-    assertEqual("expected 'from' after the imported names, found 'std'",
-    failure("import { sqrt } std.math;\n").message);
-  });
-
-  test("an array literal prints its elements under one parent", () => {
-    assertEqual("-.stmt.0.init\tArrayExpr\tat=1:9", lineAt("let a = [];\n", "-.stmt.0.init"));
-    assertEqual("-.stmt.0.init.element.1\tLiteralExpr\tat=1:13\tlit=int\ti=2",
-    lineAt("let a = [1, 2];\n", "-.stmt.0.init.element.1"));
-    // A trailing comma ends the list without adding an element.
-    assertEqual("-\tBlockStmt\tat=1:1", lineAt("let a = [1, 2,];\n", "-"));
-  });
-
-  test("a map literal keys every entry by the text the map stores", () => {
-    let text = "let m = {a: 1, \"b\": 2, 3: 3, 1.5: 4, true: 5, nil: 6, [k]: 7};\n";
-    assertEqual("-.stmt.0.init.entry.0\tMapEntry\tkind=literal\tkey=a",
-    lineAt(text, "-.stmt.0.init.entry.0"));
-    assertEqual("-.stmt.0.init.entry.1\tMapEntry\tkind=literal\tkey=b",
-    lineAt(text, "-.stmt.0.init.entry.1"));
-    assertEqual("-.stmt.0.init.entry.2\tMapEntry\tkind=literal\tkey=3",
-    lineAt(text, "-.stmt.0.init.entry.2"));
-    assertEqual("-.stmt.0.init.entry.3\tMapEntry\tkind=literal\tkey=1.5",
-    lineAt(text, "-.stmt.0.init.entry.3"));
-    assertEqual("-.stmt.0.init.entry.5\tMapEntry\tkind=literal\tkey=nil",
-    lineAt(text, "-.stmt.0.init.entry.5"));
-    assertEqual("-.stmt.0.init.entry.6\tMapEntry\tkind=computed",
-    lineAt(text, "-.stmt.0.init.entry.6"));
-    assertEqual("-.stmt.0.init.entry.6.key\tVariableExpr\tat=1:56\tname=k",
-    lineAt(text, "-.stmt.0.init.entry.6.key"));
-  });
-
-  test("a slice prints only the bounds the source wrote", () => {
-    assertEqual("-.stmt.0.init\tSliceExpr\tat=1:11", lineAt("let s = xs[:];\n", "-.stmt.0.init"));
-    assertEqual("-.stmt.0.init.end\tLiteralExpr\tat=1:13\tlit=int\ti=2",
-    lineAt("let s = xs[:2];\n", "-.stmt.0.init.end"));
-    assertEqual("-.stmt.0.init.step\tLiteralExpr\tat=1:16\tlit=int\ti=3",
-    lineAt("let s = xs[1:2:3];\n", "-.stmt.0.init.step"));
-    // `x[i]` is an index, and the '[' is where the node sits.
-    assertEqual("-.stmt.0.init\tIndexExpr\tat=1:11", lineAt("let s = xs[1];\n", "-.stmt.0.init"));
-  });
-
-  test("an attribute sets the flag its declaration prints", () => {
-    assertTrue(lineAt("@Test\nfn f() {}\n", "-.stmt.0").endsWith("test=1\tcVariadic=0\tctor=0" +
-    "\tasync=0\tasm=0\texport=0\tpublic=0\tdeprecated=0\tforRemoval=0\ttypeParams=\tparent=" +
-    "\tancestors=\tinterfaces="));
-    assertEqual("-.stmt.0\tLetStmt\tat=2:1\tname=x\tkind=Let\ttype=\tpublic=1",
-    lineAt("@Public\nlet x = 1;\n", "-.stmt.0"));
-    // The flags land on the same node a bare declaration builds, so the corpus
-    // needs no second shape for a decorated one.
-    assertEqual("-.stmt.0.init\tLiteralExpr\tat=2:9\tlit=int\ti=1",
-    lineAt("@Public\nlet x = 1;\n", "-.stmt.0.init"));
-  });
-
-  test("every built-in attribute keeps its own placement rule", () => {
-    assertEqual("'@Test' does not take arguments", failure("@Test()\nfn f() {}\n").message);
-    assertEqual("'@Test' is only allowed on a top-level function",
-    failure("fn outer() {\n  @Test fn inner() {}\n}\n").message);
-    assertEqual("a '@Test' function takes no parameters",
-    failure("@Test\nfn f(a: int) {}\n").message);
-    assertEqual("a '@Test' function must return 'void'",
-    failure("@Test\nfn f(): int { return 1; }\n").message);
-    assertEqual("attribute before a struct, found '@'",
-    failure("@MustUse\nstruct S { a: int }\n").message);
-    assertEqual("'@Public' is only allowed at the top level of a module",
-    failure("fn outer() {\n  @Public let x = 1;\n}\n").message);
-    assertEqual("'@Deprecated' applies only to a function",
-    failure("@Deprecated\nstruct S { a: int }\n").message);
-    assertEqual("'@Override' applies only to a class method",
-    failure("@Override\nfn f() {}\n").message);
-    assertEqual("unknown attribute '@Nope'", failure("@Nope\nfn f() {}\n").message);
-  });
-
-  test("'@Deprecated' takes the one field it declares", () => {
-    assertTrue(lineAt("@Deprecated(forRemoval=true)\nfn f() {}\n", "-.stmt.0").contains(
-    "deprecated=1\tforRemoval=1"));
-    assertEqual("unknown '@Deprecated' field 'bogus'; the only field is 'forRemoval'",
-    failure("@Deprecated(bogus=true)\nfn f() {}\n").message);
-    assertEqual("'forRemoval' needs 'true' or 'false', found '1'",
-    failure("@Deprecated(forRemoval=1)\nfn f() {}\n").message);
-    assertEqual("'@Deprecated' field 'forRemoval' is given twice",
-    failure("@Deprecated(forRemoval=true, forRemoval=false)\nfn f() {}\n").message);
-  });
-
-  test("an annotation before a value declaration names the token after it", () => {
-    assertEqual("an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or " +
-    "'enum' declaration, found 'x'", failure("@MustUse\nlet x = 1;\n").message);
-    assertEqual(2, failure("@MustUse\nlet x = 1;\n").line);
-    assertEqual(5, failure("@MustUse\nlet x = 1;\n").col);
-  });
-
-  test("a lambda's expression body is a block holding one return", () => {
-    assertEqual("-.stmt.0.init\tLambdaExpr\tat=1:9\tname=\tret=\towner=\tasync=0",
-    lineAt("let f = x => x + 1;\n", "-.stmt.0.init"));
-    assertEqual("-.stmt.0.init.param.0\tParam\tname=x\ttype=\tvariadic=0",
-    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.param.0"));
-    // The block prints at the lambda, the synthesized return at the arrow.
-    assertEqual("-.stmt.0.init.body\tBlockStmt\tat=1:9",
-    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body"));
-    assertEqual("-.stmt.0.init.body.stmt.0\tReturnStmt\tat=1:11",
-    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body.stmt.0"));
-    assertEqual("-.stmt.0.init.body.stmt.0.value.lhs\tVariableExpr\tat=1:14\tname=x",
-    lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body.stmt.0.value.lhs"));
-  });
-
-  test("a lambda head takes the parameter spellings the grammar allows", () => {
-    // A single parameter needs no parentheses and may carry a type or `rest...`.
-    assertEqual("-.stmt.0.init.param.0\tParam\tname=x\ttype=int\tvariadic=0",
-    lineAt("let f = x: int => x;\n", "-.stmt.0.init.param.0"));
-    assertEqual("-.stmt.0.init.param.0\tParam\tname=rest\ttype=\tvariadic=1",
-    lineAt("let f = (rest...) => rest;\n", "-.stmt.0.init.param.0"));
-    assertEqual("-.stmt.0.init.param.1\tParam\tname=b\ttype=any\tvariadic=0",
-    lineAt("let f = (a, b: any) => a;\n", "-.stmt.0.init.param.1"));
-    assertTrue(lineAt("let f = () => 1;\n", "-.stmt.0.init").contains("LambdaExpr"));
-    assertTrue(lineAt("let f = async () => 1;\n", "-.stmt.0.init").contains("async=1"));
-    // A block body is kept as written: no synthesized return.
-    assertTrue(lineAt("let f = (a) => { let c = a; };\n", "-.stmt.0.init.body.stmt.0").contains(
-    "LetStmt\tat=1:18\tname=c"));
-  });
-
-  test("a parenthesized head is a lambda only when the arrow closes it", () => {
-    // A call and a grouping stay what they are.
-    assertTrue(lineAt("f(a, b);\n", "-.stmt.0.expr").contains("CallExpr"));
-    assertTrue(lineAt("(1 + 2) * 3;\n", "-.stmt.0.expr.lhs").contains("BinaryExpr\tat=1:4\top=Plus"));
-    // A return type is not part of the spelling, so the head ends at its `)` and
-    // the reference reports the stray `:` as a parenthesized expression would.
-    assertEqual("expected ')' after the expression, found ':'",
-    failure("let f = (x: int): int => x;\n").message);
-  });
-
-  test("a const initializer is folded to a literal at the keyword", () => {
-    assertTrue(lineAt("const A = 1 + 2;\n", "-.stmt.0").contains("kind=Const"));
-    // The literal takes the declaration's position, not the expression's.
-    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=int\ti=3",
-    lineAt("const A = 1 + 2;\n", "-.stmt.0.init"));
-    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=string\ts=ab",
-    lineAt("const C = \"a\" + \"b\";\n", "-.stmt.0.init"));
-  });
-
-  test("a top-level const moves to the front and folds to a fixed point", () => {
-    // `A` names `B`, declared later: the second pass retries until it settles.
-    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=int\ti=2",
-    lineAt("const A = B + 1;\nconst B = 1;\n", "-.stmt.0.init"));
-    // And the whole group travels ahead of everything else, in source order.
-    let lines = dumped("let x = 1;\nconst A = 1;\nfn f() {}\n");
-    assertTrue(lines[1].contains("name=A"));
-    assertTrue(lines[3].contains("name=x"));
-    assertTrue(lines[5].contains("name=f"));
-  });
-
-  test("const arithmetic, comparison and the wrapping of an overflow", () => {
-    assertTrue(lineAt("const A = 10 / 4;\n", "-.stmt.0.init").contains("i=2"));
-    assertTrue(lineAt("const A = 2 ** 10;\n", "-.stmt.0.init").contains("i=1024"));
-    assertTrue(lineAt("const A = 1 << 4;\n", "-.stmt.0.init").contains("i=16"));
-    assertTrue(lineAt("const A = \"a\" < \"b\";\n", "-.stmt.0.init").contains("b=1"));
-    assertTrue(lineAt("const A = nil ?? 3;\n", "-.stmt.0.init").contains("i=3"));
-    // The value wraps, exactly as the interpreter's arithmetic would.
-    assertTrue(lineAt("const A = 9223372036854775807 + 1;\n", "-.stmt.0.init").contains(
-    "i=-9223372036854775808"));
-  });
-
-  test("a non-constant initializer is refused, naming the reason", () => {
-    let top = failure("let f = 1;\nconst X = f;\n");
-    assertTrue(top.message.contains("'const' 'X' initializer must be a constant expression"));
-    assertTrue(top.message.contains("'f' is not a previously declared 'const'"));
-    // Nested, the diagnostic has no name and keeps the token tail.
-    assertTrue(failure("fn f() {\n  const N = g();\n}\n").message.contains(
-    "'const' initializer must be a constant expression"));
-  });
-
-  test("a literal reports its own malformed shapes", () => {
-    // The text has to spell an interpolation without this file writing one.
-    let dollar = chr(36);
-    let interpolated = "let m = {\"a" + dollar + "{b}\": 1};\n";
-    assertEqual("map keys must be plain strings or identifiers, found a string literal",
-    failure(interpolated).message);
-    assertEqual("expected ']' after the computed map key, found ','",
-    failure("let m = {[1, 2]: 3};\n").message);
-    assertEqual("expected ']' to close the array literal, found ';'",
-    failure("let a = [1, 2;\n").message);
-    assertEqual("expected ']' after the slice, found ';'", failure("let s = xs[1:2;\n").message);
-  });
-
-  test("'case' outside a switch is reported without the found-tail", () => {
-    assertEqual("'case' is only allowed inside a 'switch'", failure("case 1:\n").message);
-  });
-
-  test("a construct outside the slice is refused by name", () => {
-    let lambda = failure("print(fn (x) => x);\n");
-    assertFalse(lambda.ok);
-    assertEqual("a lambda is not ported yet", lambda.message);
-  });
-
-  test("a missing semicolon reports the token the reference names", () => {
-    let parsed = failure("print(1)\nprint(2);\n");
-    assertFalse(parsed.ok);
-    assertEqual("expected ';' after expression, found 'print'", parsed.message);
-    assertEqual(2, parsed.line);
-    assertEqual(1, parsed.col);
-  });
-
-  test("an unbalanced parenthesis reports where it ran out", () => {
-    let parsed = failure("print(1;\n");
-    assertFalse(parsed.ok);
-    assertEqual("expected ')' after the arguments, found ';'", parsed.message);
-  });
-
-  test("a class expands into its two builders and its constructor", () => {
-    let lines = dumpLines("class P {\n  x: int = 5;\n}\n");
-    assertTrue(hasLine(lines, ".stmt.0\tFnDeclStmt\tat=1:1\tname=$class$fields$P"));
-    assertTrue(hasLine(lines, ".stmt.1\tFnDeclStmt\tat=1:1\tname=$class$methods$P"));
-    assertTrue(hasLine(lines, ".stmt.2\tFnDeclStmt\tat=1:1\tname=P\tret=\tnative=0"));
-    // The field map is one literal entry per field, the default in its own place.
-    assertTrue(hasLine(lines, "entry.0\tMapEntry\tkind=literal\tkey=x"));
-    assertTrue(hasLine(lines, "entry.0.value\tLiteralExpr\tat=2:12\tlit=int\ti=5"));
-  });
-
-  test("a method becomes a lambda stamped at its name", () => {
-    let lines = dumpLines("class P {\n  fn get(): int { return 1; }\n}\n");
-    assertTrue(hasLine(lines, "stmt.1.expr.value\tLambdaExpr\tat=2:6\tname=P.get\tret=int"));
-    // The lambda's body is a copy stamped at the lambda, not at the method block.
-    assertTrue(hasLine(lines, "stmt.1.expr.value.body\tBlockStmt\tat=2:6"));
-  });
-
-  test("extends merges the parent's fields and methods", () => {
-    let lines = dumpLines("class P {\n  x: int;\n  fn get(): int { return self.x; }\n}\n" +
-    "class Q extends P {\n  y: int;\n}\n");
-    assertTrue(hasLine(lines, ".stmt.5\tFnDeclStmt\tat=5:1\tname=Q\tret=\tnative=0"));
-    assertTrue(hasLine(lines, "classInfo\tClassInfo\tname=Q\tparent=P\tinterfaces=\t" +
-    "ancestors=P\tresolved=1\tat=5:1"));
-    // The child's shape carries the parent's field first and then its own.
-    assertTrue(hasLine(lines, "classInfo.field.0\tStructField\tname=x\ttype=int\tat=2:3"));
-    assertTrue(hasLine(lines, "classInfo.field.1\tStructField\tname=y\ttype=int\tat=6:3"));
-  });
-
-  test("a class diagnoses a duplicate member and a method/field clash", () => {
-    assertEqual("duplicate field 'x' in class 'P'",
-    failure("class P {\n  x: int;\n  x: int;\n}\n").message);
-    assertEqual("'x' is both a field and a method of class 'P'",
-    failure("class P {\n  x: int;\n  fn x(): int { return 1; }\n}\n").message);
-    assertEqual("'init' cannot be async: the constructor calls it without awaiting",
-    failure("class P {\n  async fn init() {}\n}\n").message);
-  });
-
-  test("a doc comment on an attribute documents the declaration it decorates", () => {
-    let text = "/** Doc. */\n@MustUse\nfn f(): int { return 1; }\nfn g(): int { return 2; }\n";
-    // The doc hangs off the `@`, which the attribute loop consumes; the
-    // declaration it decorates is the one that carries it.
-    assertTrue(lineAt(text, "-.stmt.0").contains("doc=Doc.\tdocAt=1:1"));
-    // ... and reading it consumes the pending copy, so the next one is bare.
-    assertTrue(lineAt(text, "-.stmt.1").contains("name=g"));
-    assertFalse(lineAt(text, "-.stmt.1").contains("doc="));
-  });
-
-  test("an 'extern' block declares its functions as natives", () => {
-    let lines = dumpLines("extern \"C\" {\n  fn abs(x: int): int;\n  fn free(p: ptr);\n}\n");
-    // The block carries the ABI; each entry is a bodyless `native` declaration
-    // printed at the block's position, which is the position the reference
-    // stamps it with.
-    assertTrue(hasLine(lines, "ExternBlockStmt\tat=1:1\tabi=C"));
-    assertTrue(hasLine(lines, "decl.0\tFnDeclStmt\tat=1:1"));
-    assertTrue(hasLine(lines, "name=abs"));
-    assertTrue(hasLine(lines, "ret=int\tnative=1"));
-    assertTrue(hasLine(lines, "decl.1\tFnDeclStmt\tat=1:1"));
-    assertTrue(hasLine(lines, "name=free"));
-    // No body: a declaration has nothing to run.
-    assertFalse(hasLine(lines, "body"));
-  });
-
-  test("the implicit-ABI and single-entry spellings desugar to the same block", () => {
-    let lines = dumpLines("extern fn sqrt(x: double): double;\n");
-    assertTrue(hasLine(lines, "ExternBlockStmt\tat=1:1\tabi=C"));
-    assertTrue(hasLine(lines, "name=sqrt"));
-    let explicit = dumpLines("extern \"C\" fn putchar(c: int): int;\n");
-    assertTrue(hasLine(explicit, "ExternBlockStmt\tat=1:1"));
-    assertTrue(hasLine(explicit, "name=putchar"));
-  });
-
-  test("a bare '...' is the C variadic tail, not a collected array", () => {
-    let lines = dumpLines("extern \"C\" {\n  fn printf(fmt: cstring, ...): int;\n}\n");
-    assertTrue(hasLine(lines, "cVariadic=1"));
-    // The tail is not a parameter, so only the format string is one.
-    assertFalse(hasLine(lines, "param.1"));
-    assertEqual("'x...' collects arguments into an array; a C variadic is written as a trailing '...'",
-    failure("extern \"C\" {\n  fn f(x...): int;\n}\n").message);
-  });
-
-  test("'extern' refuses what the reference refuses", () => {
-    assertEqual("unknown ABI 'X'; only \"C\" is supported",
-    failure("extern \"X\" {\n  fn a(): int;\n}\n").message);
-    assertEqual("only 'fn' declarations are allowed inside an 'extern' block, found 'let'",
-    failure("extern \"C\" {\n  let x: int = 1;\n}\n").message);
-    assertEqual("an 'extern' declaration has no body; it declares a C function",
-    failure("extern \"C\" {\n  fn f(): int { return 1; }\n}\n").message);
-    assertEqual("'extern' is only allowed at the top level of a module",
-    failure("fn g() {\n  extern fn abs(x: int): int;\n}\n").message);
-    assertEqual("'...' must be the last parameter of an 'extern' declaration, found 'b'",
-    failure("extern \"C\" {\n  fn f(a: int, ..., b: int): int;\n}\n").message);
-  });
-
-  test("a class member carries the doc comment above it", () => {
-    let lines = dumpLines("class P {\n  /** The text read. */\n  text: string = \"\";\n" +
-    "  /** Advances. */\n  fn tick(): int { return 1; }\n}\n");
-    assertTrue(hasLine(lines, "name=text\ttype=string\tat=3:3"));
-    assertTrue(hasLine(lines, "doc=The text read."));
-    assertTrue(hasLine(lines, "docAt=2:3"));
-    assertTrue(hasLine(lines, "name=tick"));
-    assertTrue(hasLine(lines, "doc=Advances."));
-    assertTrue(hasLine(lines, "docAt=4:3"));
-  });
-
-  test("an attribute's doc wins over one written after it", () => {
-    // The reference reads the comment where the `@` is and never replaces it,
-    // so a comment between the attribute and the keyword documents nothing.
-    let text = "/** First. */\n@MustUse\n/** Second. */\nfn f(): int { return 1; }\n";
-    assertTrue(lineAt(text, "-.stmt.0").contains("doc=First.\tdocAt=1:1"));
-  });
-
-  test("super reads the parent table and stamps the init that calls it", () => {
-    let lines = dumpLines("class A {\n  fn f(): int { return 1; }\n}\n" +
-    "class B extends A {\n  fn init() { super(); }\n  fn f(): int { return super.f(); }\n}\n");
-    // `super()` is the parent's init, and reaching it stamps the init it is in.
-    assertTrue(hasLine(lines, "at=5:15\tname=$super$A"));
-    assertTrue(hasLine(lines, "callsSuperInit=1"));
-    // `super.f()` is a member of the parent's table, at the keyword's position.
-    assertTrue(hasLine(lines, "at=6:24\tname=$super$A"));
-  });
-
-  test("super outside a class that extends is refused by name", () => {
-    assertEqual("'super' is only valid inside a class that extends another class",
-    failure("print(super.x);\n").message);
-  });
-
-  test("a child's init may change the parent's arity, a method may not", () => {
-    assertTrue(parse("class A {\n  fn init() {}\n}\n" +
-    "class B extends A {\n  fn init(v: int) { super(); }\n}\n").ok);
-    assertEqual("method 'f' of class 'B' must have the same arity as the method it overrides " +
-    "in 'A'", failure("class A {\n  fn f(x: int): int { return x; }\n}\n" +
-    "class B extends A {\n  fn f(): int { return 1; }\n}\n").message);
-  });
+    test("an empty program is one block at the first position", () => {
+        assertEqual("-\tBlockStmt\tat=1:1", rootLine(""));
+    });
+
+    test("the block starts where the first token does", () => {
+        assertEqual("-\tBlockStmt\tat=3:1", rootLine("// comment\n\nprint(1);\n"));
+    });
+
+    test("a stray semicolon is an empty statement, not a node", () => {
+        assertEqual("-\tBlockStmt\tat=1:1", rootLine(";print(1);\n"));
+        assertEqual("-.stmt.0\tExprStmt\tat=2:1", lineAt(";\nprint(1);\n", "-.stmt.0"));
+    });
+
+    test("a call carries the '(' position and its argument count", () => {
+        assertEqual("-.stmt.0.expr\tCallExpr\tat=1:6\targs=1\ttypeArgs=",
+        lineAt("print(1);\n", "-.stmt.0.expr"));
+    });
+
+    test("a literal prints its type and its payload", () => {
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=1",
+        lineAt("print(1);\n", "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=nil",
+        lineAt("print(nil);\n", "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=bool\tb=1",
+        lineAt("print(true);\n", "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=bool\tb=0",
+        lineAt("print(false);\n", "-.stmt.0.expr.arg.0"));
+    });
+
+    // A `double`/`float` literal travels as its bit pattern, never as the text it
+    // was written as: the spelling is the lexer's business and two spellings of
+    // one value must not produce two trees.
+    test("a floating literal prints its bit pattern", () => {
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=double\tbits=4609434218613702656",
+        lineAt("print(1.5);\n", "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=float\tbits=1069547520",
+        lineAt("print(1.5f);\n", "-.stmt.0.expr.arg.0"));
+    });
+
+    test("a negative floating literal keeps the sign in the operator", () => {
+        assertEqual("-.stmt.0.expr.arg.0\tUnaryExpr\tat=1:7\top=Minus\topAt=1:7",
+        lineAt("print(-1.5);\n", "-.stmt.0.expr.arg.0"));
+    });
+
+    test("a string literal prints its decoded bytes, escaped per byte", () => {
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=string\ts=hi",
+        lineAt("print(\"hi\");\n", "-.stmt.0.expr.arg.0"));
+    });
+
+    test("an integer literal carries its value, not its spelling", () => {
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=15",
+        lineAt("print(0o17);\n", "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=1000000",
+        lineAt("print(1_000_000);\n", "-.stmt.0.expr.arg.0"));
+    });
+
+    // The precedence chain is the C++ one: `1 + 2 * 3` groups the product first,
+    // and a binary node prints the operator's own position.
+    test("the binary chain groups by precedence", () => {
+        let text = "print(1 + 2 * 3);\n";
+        assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:9\top=Plus\topAt=1:9",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.rhs\tBinaryExpr\tat=1:13\top=Star\topAt=1:13",
+        lineAt(text, "-.stmt.0.expr.arg.0.rhs"));
+    });
+
+    test("a comparison binds tighter than a logical operator", () => {
+        let text = "print(1 < 2 && 3 > 4);\n";
+        assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:13\top=AmpAmp\topAt=1:13",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.lhs\tBinaryExpr\tat=1:9\top=Lt\topAt=1:9",
+        lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
+    });
+
+    test("power is right-associative and binds tighter than a product", () => {
+        let text = "print(2 * 3 ** 2);\n";
+        assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:9\top=Star\topAt=1:9",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.rhs\tBinaryExpr\tat=1:13\top=StarStar\topAt=1:13",
+        lineAt(text, "-.stmt.0.expr.arg.0.rhs"));
+    });
+
+    test("a prefix operator binds tighter than a product", () => {
+        let text = "print(-a * b);\n";
+        assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:10\top=Star\topAt=1:10",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.lhs\tUnaryExpr\tat=1:7\top=Minus\topAt=1:7",
+        lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
+    });
+
+    test("grouping leaves no node of its own", () => {
+        let text = "print((1 + 2) * 3);\n";
+        assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:15\top=Star\topAt=1:15",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.lhs\tBinaryExpr\tat=1:10\top=Plus\topAt=1:10",
+        lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
+    });
+
+    test("the ternary prints its three children in order", () => {
+        let text = "print(1 == 2 ? 3 : 4);\n";
+        assertEqual("-.stmt.0.expr.arg.0\tTernaryExpr\tat=1:7", lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.cond\tBinaryExpr\tat=1:9\top=EqEq\topAt=1:9",
+        lineAt(text, "-.stmt.0.expr.arg.0.cond"));
+        assertEqual("-.stmt.0.expr.arg.0.then\tLiteralExpr\tat=1:16\tlit=int\ti=3",
+        lineAt(text, "-.stmt.0.expr.arg.0.then"));
+        assertEqual("-.stmt.0.expr.arg.0.else\tLiteralExpr\tat=1:20\tlit=int\ti=4",
+        lineAt(text, "-.stmt.0.expr.arg.0.else"));
+    });
+
+    test("a member and an index print the operator's position", () => {
+        assertEqual("-.stmt.0.expr.arg.0\tMemberExpr\tat=1:8\tname=b\tsafe=0",
+        lineAt("print(a.b);\n", "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0\tIndexExpr\tat=1:9",
+        lineAt("print(xs[0]);\n", "-.stmt.0.expr.arg.0"));
+    });
+
+    test("a call as the callee of a call nests by path", () => {
+        let text = "print(f(1, 2));\n";
+        assertEqual("-.stmt.0.expr.arg.0\tCallExpr\tat=1:8\targs=2\ttypeArgs=",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.arg.1\tLiteralExpr\tat=1:12\tlit=int\ti=2",
+        lineAt(text, "-.stmt.0.expr.arg.0.arg.1"));
+    });
+
+    test("a method call prints the member as the callee", () => {
+        let text = "xs.push(1);\n";
+        assertEqual("-.stmt.0.expr\tCallExpr\tat=1:8\targs=1\ttypeArgs=",
+        lineAt(text, "-.stmt.0.expr"));
+        assertEqual("-.stmt.0.expr.callee\tMemberExpr\tat=1:3\tname=push\tsafe=0",
+        lineAt(text, "-.stmt.0.expr.callee"));
+    });
+
+    // --- the shapes this slice refuses, by name -------------------------------
+    //
+    // A refusal is part of the contract: the gate would otherwise be comparing a
+    // guess against the reference, and a refusal names the construct that is
+    // next instead of a diff nobody can read.
+
+    test("a range carries its operator's inclusivity and both operands", () => {
+        let text = "print(0..5);\n";
+        assertEqual("-.stmt.0.expr.arg.0\tRangeExpr\tat=1:7\tinclusive=0",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.start\tLiteralExpr\tat=1:7\tlit=int\ti=0",
+        lineAt(text, "-.stmt.0.expr.arg.0.start"));
+        assertEqual("-.stmt.0.expr.arg.0.end\tLiteralExpr\tat=1:10\tlit=int\ti=5",
+        lineAt(text, "-.stmt.0.expr.arg.0.end"));
+        assertEqual("-.stmt.0.expr.arg.0\tRangeExpr\tat=1:7\tinclusive=1",
+        lineAt("print(0..=5);\n", "-.stmt.0.expr.arg.0"));
+    });
+
+    test("a range nests as an argument and binds looser than a sum", () => {
+        let text = "print(f(0..n + 1).count);\n";
+        assertEqual("-.stmt.0.expr.arg.0.object.arg.0\tRangeExpr\tat=1:9\tinclusive=0",
+        lineAt(text, "-.stmt.0.expr.arg.0.object.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.object.arg.0.end\tBinaryExpr\tat=1:14\top=Plus\topAt=1:14",
+        lineAt(text, "-.stmt.0.expr.arg.0.object.arg.0.end"));
+    });
+
+    test("a chained range is refused where the second operator sits", () => {
+        let parsed = failure("print(0..1..2);\n");
+        assertFalse(parsed.ok);
+        assertEqual("range bounds cannot be ranges (use a variable for a chained range), found '..'",
+        parsed.message);
+        assertEqual(1, parsed.line);
+        assertEqual(11, parsed.col);
+    });
+
+    test("an interpolated string keeps one part per piece, text and expression", () => {
+        let text = "print(\"a\${x}b\");\n";
+        assertEqual("-.stmt.0.expr.arg.0\tInterpExpr\tat=1:7\tparts=3",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.part.0\tInterpPart\tkind=lit\tat=1:8\ttext=a",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.0"));
+        assertEqual("-.stmt.0.expr.arg.0.part.1\tInterpPart\tkind=expr\tat=1:11",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.1"));
+        assertEqual("-.stmt.0.expr.arg.0.part.1.expr\tVariableExpr\tat=1:11\tname=x",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.1.expr"));
+        assertEqual("-.stmt.0.expr.arg.0.part.2\tInterpPart\tkind=lit\tat=1:13\ttext=b",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.2"));
+    });
+
+    test("an interpolation starting or ending with an expression keeps the empty text part", () => {
+        let text = "print(\"\${f(1)}\") ;\n";
+        assertEqual("-.stmt.0.expr.arg.0\tInterpExpr\tat=1:7\tparts=2",
+        lineAt(text, "-.stmt.0.expr.arg.0"));
+        assertEqual("-.stmt.0.expr.arg.0.part.0\tInterpPart\tkind=expr\tat=1:10",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.0"));
+        assertEqual("-.stmt.0.expr.arg.0.part.0.expr\tCallExpr\tat=1:11\targs=1\ttypeArgs=",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.0.expr"));
+        assertEqual("-.stmt.0.expr.arg.0.part.1\tInterpPart\tkind=lit\tat=1:15\ttext=",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.1"));
+    });
+
+    test("an expression piece is lexed from the position it starts at", () => {
+        let text = "print(\"x\${\n  a\n}y\");\n";
+        assertEqual("-.stmt.0.expr.arg.0.part.1.expr\tVariableExpr\tat=2:3\tname=a",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.1.expr"));
+        assertEqual("-.stmt.0.expr.arg.0.part.2\tInterpPart\tkind=lit\tat=3:2\ttext=y",
+        lineAt(text, "-.stmt.0.expr.arg.0.part.2"));
+    });
+
+    test("a broken expression inside an interpolation says where it came from", () => {
+        let parsed = failure("print(\"a\${1 +}b\");\n");
+        assertFalse(parsed.ok);
+        assertEqual("in string interpolation: expected an expression, found end of input",
+        parsed.message);
+        assertEqual(1, parsed.line);
+        assertEqual(14, parsed.col);
+    });
+
+    test("a binding prints its name, kind, type and whether it is public", () => {
+        assertEqual("-.stmt.0\tLetStmt\tat=1:1\tname=a\tkind=Let\ttype=\tpublic=0",
+        lineAt("let a = 1;\n", "-.stmt.0"));
+        assertEqual("-.stmt.0\tLetStmt\tat=1:1\tname=b\tkind=Var\ttype=int?\tpublic=0",
+        lineAt("var b: int? = 2;\n", "-.stmt.0"));
+        assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:9\tlit=int\ti=1",
+        lineAt("let a = 1;\n", "-.stmt.0.init"));
+    });
+
+    test("a var may omit its value and a let may not", () => {
+        assertEqual(2, len(dumped("var a;\n")));
+        let parsed = failure("let a;\n");
+        assertFalse(parsed.ok);
+        assertEqual("'let' declaration requires a value (use 'var' for a mutable binding), found ';'",
+        parsed.message);
+    });
+
+    test("a doc comment directly above a declaration documents it", () => {
+        assertEqual("-.stmt.0\tLetStmt\tat=2:1\tname=a\tkind=Let\ttype=\tpublic=0\tdoc=Docs.\tdocAt=1:1",
+        lineAt("/// Docs.\nlet a = 1;\n", "-.stmt.0"));
+        let lexed = lexer.lex("/** Module. */\n\nlet a = 1;\n");
+        let parsed = parser.parse(lexed.tokens);
+        assertTrue(parsed.ok);
+        assertEqual("Module.", parsed.moduleDoc);
+        assertEqual("-.stmt.0\tLetStmt\tat=3:1\tname=a\tkind=Let\ttype=\tpublic=0",
+        dump.astLines(parsed.program)[1]);
+    });
+
+    test("an assignment is an expression that prints its operator and position", () => {
+        let text = "a = 1;\n";
+        assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=Eq\topAt=1:3\tpostfix=0",
+        lineAt(text, "-.stmt.0.expr"));
+        assertEqual("-.stmt.0.expr.target\tVariableExpr\tat=1:1\tname=a",
+        lineAt(text, "-.stmt.0.expr.target"));
+        assertEqual("-.stmt.0.expr.value\tLiteralExpr\tat=1:5\tlit=int\ti=1",
+        lineAt(text, "-.stmt.0.expr.value"));
+        assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=PlusEq\topAt=1:3\tpostfix=0",
+        lineAt("a += 1;\n", "-.stmt.0.expr"));
+        assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=StarStarEq\topAt=1:3\tpostfix=0",
+        lineAt("a **= 2;\n", "-.stmt.0.expr"));
+    });
+
+    test("a target that cannot be written is refused where the operator sits", () => {
+        let parsed = failure("1 = 2;\n");
+        assertFalse(parsed.ok);
+        assertEqual("invalid assignment target, found '='", parsed.message);
+        assertEqual(1, parsed.line);
+        assertEqual(3, parsed.col);
+    });
+
+    test("an if prints its branches and wraps a brace-less body in a block", () => {
+        let text = "if (a) print(1); else if (b) print(2); else print(3);\n";
+        assertEqual("-.stmt.0\tIfStmt\tat=1:1", lineAt(text, "-.stmt.0"));
+        assertEqual("-.stmt.0.then\tBlockStmt\tat=1:8", lineAt(text, "-.stmt.0.then"));
+        assertEqual("-.stmt.0.else\tIfStmt\tat=1:23", lineAt(text, "-.stmt.0.else"));
+        assertEqual("-.stmt.0.else.else\tBlockStmt\tat=1:45",
+        lineAt(text, "-.stmt.0.else.else"));
+    });
+
+    test("a do-while prints its body before its condition", () => {
+        let text = "do { print(1); } while (a);\n";
+        assertEqual("-.stmt.0\tDoWhileStmt\tat=1:1\tlabel=", lineAt(text, "-.stmt.0"));
+        assertEqual("-.stmt.0.body\tBlockStmt\tat=1:4", lineAt(text, "-.stmt.0.body"));
+        assertEqual("-.stmt.0.cond\tVariableExpr\tat=1:25\tname=a", lineAt(text, "-.stmt.0.cond"));
+    });
+
+    test("a classic for carries its three clauses and their positions", () => {
+        let text = "for (var i = 0; i < 3; i = i + 1) { print(i); }\n";
+        assertEqual("-.stmt.0\tForStmt\tat=1:1\tlabel=", lineAt(text, "-.stmt.0"));
+        assertEqual("-.stmt.0.init\tLetStmt\tat=1:6\tname=i\tkind=Var\ttype=\tpublic=0",
+        lineAt(text, "-.stmt.0.init"));
+        assertEqual("-.stmt.0.cond\tBinaryExpr\tat=1:19\top=Lt\topAt=1:19",
+        lineAt(text, "-.stmt.0.cond"));
+        assertEqual("-.stmt.0.step\tAssignExpr\tat=1:26\top=Eq\topAt=1:26\tpostfix=0",
+        lineAt(text, "-.stmt.0.step"));
+        assertEqual("-.stmt.0.body\tBlockStmt\tat=1:35", lineAt(text, "-.stmt.0.body"));
+    });
+
+    test("a for with no clauses prints only its body", () => {
+        let text = "for (;;) { break; }\n";
+        assertEqual(4, len(dumped(text)));
+        assertEqual("-.stmt.0.body.stmt.0\tBreakStmt\tat=1:12\tlabel=",
+        lineAt(text, "-.stmt.0.body.stmt.0"));
+    });
+
+    test("a for-in prints both loop variables, empty when there is one", () => {
+        assertEqual("-.stmt.0\tForInStmt\tat=1:1\tvar=k\tvalueVar=v\tlabel=",
+        lineAt("for (k, v in m) { print(k); }\n", "-.stmt.0"));
+        assertEqual("-.stmt.0\tForInStmt\tat=1:1\tvar=x\tvalueVar=\tlabel=",
+        lineAt("for x in xs { print(x); }\n", "-.stmt.0"));
+        assertEqual("-.stmt.0.iterable\tVariableExpr\tat=1:14\tname=m",
+        lineAt("for (k, v in m) { print(k); }\n", "-.stmt.0.iterable"));
+    });
+
+    test("a label names its loop and a jump carries it", () => {
+        let text = "outer: while (true) { break outer; }\n";
+        assertEqual("-.stmt.0\tWhileStmt\tat=1:8\tlabel=outer", lineAt(text, "-.stmt.0"));
+        assertEqual("-.stmt.0.body.stmt.0\tBreakStmt\tat=1:23\tlabel=outer",
+        lineAt(text, "-.stmt.0.body.stmt.0"));
+        assertEqual("a loop may have only one label", failure("a: b: while (true) {}\n").message);
+        assertEqual("a label must precede a loop", failure("a: print(1);\n").message);
+    });
+
+    test("a statement block is a node, and a ';' after '}' is refused", () => {
+        assertEqual("-.stmt.0\tBlockStmt\tat=1:1", lineAt("{ print(1); }\n", "-.stmt.0"));
+        assertEqual("-.stmt.0.stmt.0\tExprStmt\tat=1:3",
+        lineAt("{ print(1); }\n", "-.stmt.0.stmt.0"));
+        let parsed = failure("{ print(1); };\n");
+        assertFalse(parsed.ok);
+        assertEqual("';' is not allowed after '}'; a declaration or a block ends at its closing brace",
+        parsed.message);
+    });
+
+    test("a fn declaration prints the whole shape, its parameters and its body", () => {
+        let text = "fn add(a: int, b: int): int { return a + b; }\n";
+        assertEqual("-.stmt.0\tFnDeclStmt\tat=1:1\tname=add\tret=int\tnative=0\tmustUse=0\ttest=0" +
+        "\tcVariadic=0\tctor=0\tasync=0\tasm=0\texport=0\tpublic=0\tdeprecated=0\tforRemoval=0" +
+        "\ttypeParams=\tparent=\tancestors=\tinterfaces=", lineAt(text, "-.stmt.0"));
+        assertEqual("-.stmt.0.param.0\tParam\tname=a\ttype=int\tvariadic=0",
+        lineAt(text, "-.stmt.0.param.0"));
+        assertEqual("-.stmt.0.param.1\tParam\tname=b\ttype=int\tvariadic=0",
+        lineAt(text, "-.stmt.0.param.1"));
+        assertEqual("-.stmt.0.body\tBlockStmt\tat=1:29", lineAt(text, "-.stmt.0.body"));
+    });
+
+    test("a parameter may be untyped, and a rest... one is variadic and last", () => {
+        assertEqual("-.stmt.0.param.0\tParam\tname=name\ttype=\tvariadic=0",
+        lineAt("fn greet(name) { }\n", "-.stmt.0.param.0"));
+        assertEqual("-.stmt.0.param.0\tParam\tname=parts\ttype=string\tvariadic=1",
+        lineAt("fn v(parts: string...): int { return 0; }\n", "-.stmt.0.param.0"));
+        assertEqual("a variadic parameter must be the last one",
+        failure("fn v(parts: string..., n: int) { }\n").message);
+    });
+
+    test("a type is spelled the way the reference spells it", () => {
+        assertEqual("-.stmt.0.param.0\tParam\tname=cb\ttype=fn(int, int): int\tvariadic=0",
+        lineAt("fn f(cb: fn(int, int): int) { }\n", "-.stmt.0.param.0"));
+        assertEqual("-.stmt.0.param.0\tParam\tname=cb\ttype=fn(int, int): void\tvariadic=0",
+        lineAt("fn f(cb: fn(int, int)) { }\n", "-.stmt.0.param.0"));
+        assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int | string\tvariadic=0",
+        lineAt("fn f(x: int | string) { }\n", "-.stmt.0.param.0"));
+        assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int?\tvariadic=0",
+        lineAt("fn f(x: int | nil) { }\n", "-.stmt.0.param.0"));
+        assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int?\tvariadic=0",
+        lineAt("fn f(x: int?) { }\n", "-.stmt.0.param.0"));
+        assertEqual("ret=void", lineAt("fn f(): void { }\n", "-.stmt.0").split("\t")[4]);
+    });
+
+    test("an expression body is a block of one return at the arrow", () => {
+        let text = "fn arrow(): int => 1;\n";
+        assertEqual("-.stmt.0.body\tBlockStmt\tat=1:17", lineAt(text, "-.stmt.0.body"));
+        assertEqual("-.stmt.0.body.stmt.0\tReturnStmt\tat=1:17",
+        lineAt(text, "-.stmt.0.body.stmt.0"));
+        assertEqual("-.stmt.0.body.stmt.0.value\tLiteralExpr\tat=1:20\tlit=int\ti=1",
+        lineAt(text, "-.stmt.0.body.stmt.0.value"));
+    });
+
+    test("a fn may nest in a body and carry a doc comment", () => {
+        let nested = "fn outer() { fn inner() { } }\n";
+        assertTrue(lineAt(nested, "-.stmt.0.body.stmt.0").indexOf("FnDeclStmt\tat=1:14") > 0);
+        let text = "/// Docs.\nfn f(): int { return 1; }\n";
+        let line = lineAt(text, "-.stmt.0");
+        assertTrue(line.endsWith("\tdoc=Docs.\tdocAt=1:1"));
+    });
+
+    test("a type parameter is a type name in its own declaration only", () => {
+        assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=T\tvariadic=0",
+        lineAt("fn f<T>(x: T): T { return x; }\n", "-.stmt.0.param.0"));
+        assertTrue(lineAt("fn f<T>(x: T): T { return x; }\n", "-.stmt.0")
+        .indexOf("typeParams=T") > 0);
+        assertEqual("duplicate type parameter 'T' in fn 'f'",
+        failure("fn f<T, T>(x: T) { }\n").message);
+        assertEqual("type parameter 'int' in fn 'f' conflicts with an existing type",
+        failure("fn f<int>(x: int) { }\n").message);
+        // Outside the declaration the name means nothing.
+        assertEqual("unknown type name, found 'T'", failure("fn f(x: T) { }\n").message);
+    });
+
+    test("the type grammar's own errors name the rule", () => {
+        assertEqual("unknown type name, found 'Nope'", failure("fn f(x: Nope) { }\n").message);
+        assertEqual("unknown type name, found 'std.Foo'", failure("fn f(x: std.Foo) { }\n").message);
+        assertEqual("'void' is only allowed as a return type", failure("fn f(x: void) { }\n").message);
+        assertEqual("'void' cannot be nullable", failure("fn f(): void? { }\n").message);
+        assertEqual("'void' cannot be a member of a union",
+        failure("fn f(): void | int { }\n").message);
+        assertEqual("'fn' declares a named function; write an anonymous function as a lambda: " +
+        "'x => expr' or '(a, b) => expr', found '('", failure("fn (x) { }\n").message);
+    });
+
+    test("an import prints its path, its binding mode and what it introduced", () => {
+        assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Qualified\talias=\tnames=",
+        lineAt("import std.math;\n", "-.stmt.0"));
+        assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Qualified\talias=m" +
+        "\tnames=", lineAt("import std.math as m;\n", "-.stmt.0"));
+        assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Wildcard\talias=" +
+        "\tnames=", lineAt("import std.math.*;\n", "-.stmt.0"));
+        assertEqual("-.stmt.0\tImportStmt\tat=1:1\tmodule=std.math\tmode=Selective\talias=" +
+        "\tnames=sqrt,pow", lineAt("import { sqrt, pow } from std.math;\n", "-.stmt.0"));
+    });
+
+    test("an import is top level only and its doc comment travels with it", () => {
+        assertEqual("'import' is only allowed at the top level of a module",
+        failure("fn f() { import std.math; }\n").message);
+        let text = "/// Mod doc\nimport std.math;\n";
+        assertEqual("-.stmt.0\tImportStmt\tat=2:1\tmodule=std.math\tmode=Qualified\talias=" +
+        "\tnames=\tdoc=Mod doc\tdocAt=1:1", lineAt(text, "-.stmt.0"));
+    });
+
+    test("'from' is a separator, not a name the import may introduce", () => {
+        assertEqual("'from' cannot be used as an imported name, found 'from'",
+        failure("import { from } from std.math;\n").message);
+        assertEqual("'from' is a keyword and cannot name a module; rename the module or import " +
+        "it under another name", failure("import from;\n").message);
+        assertEqual("'from' is a keyword and cannot be a module path segment",
+        failure("import std.from;\n").message);
+        assertEqual("expected 'from' after the imported names, found 'std'",
+        failure("import { sqrt } std.math;\n").message);
+    });
+
+    test("an array literal prints its elements under one parent", () => {
+        assertEqual("-.stmt.0.init\tArrayExpr\tat=1:9", lineAt("let a = [];\n", "-.stmt.0.init"));
+        assertEqual("-.stmt.0.init.element.1\tLiteralExpr\tat=1:13\tlit=int\ti=2",
+        lineAt("let a = [1, 2];\n", "-.stmt.0.init.element.1"));
+        // A trailing comma ends the list without adding an element.
+        assertEqual("-\tBlockStmt\tat=1:1", lineAt("let a = [1, 2,];\n", "-"));
+    });
+
+    test("a map literal keys every entry by the text the map stores", () => {
+        let text = "let m = {a: 1, \"b\": 2, 3: 3, 1.5: 4, true: 5, nil: 6, [k]: 7};\n";
+        assertEqual("-.stmt.0.init.entry.0\tMapEntry\tkind=literal\tkey=a",
+        lineAt(text, "-.stmt.0.init.entry.0"));
+        assertEqual("-.stmt.0.init.entry.1\tMapEntry\tkind=literal\tkey=b",
+        lineAt(text, "-.stmt.0.init.entry.1"));
+        assertEqual("-.stmt.0.init.entry.2\tMapEntry\tkind=literal\tkey=3",
+        lineAt(text, "-.stmt.0.init.entry.2"));
+        assertEqual("-.stmt.0.init.entry.3\tMapEntry\tkind=literal\tkey=1.5",
+        lineAt(text, "-.stmt.0.init.entry.3"));
+        assertEqual("-.stmt.0.init.entry.5\tMapEntry\tkind=literal\tkey=nil",
+        lineAt(text, "-.stmt.0.init.entry.5"));
+        assertEqual("-.stmt.0.init.entry.6\tMapEntry\tkind=computed",
+        lineAt(text, "-.stmt.0.init.entry.6"));
+        assertEqual("-.stmt.0.init.entry.6.key\tVariableExpr\tat=1:56\tname=k",
+        lineAt(text, "-.stmt.0.init.entry.6.key"));
+    });
+
+    test("a slice prints only the bounds the source wrote", () => {
+        assertEqual("-.stmt.0.init\tSliceExpr\tat=1:11", lineAt("let s = xs[:];\n", "-.stmt.0.init"));
+        assertEqual("-.stmt.0.init.end\tLiteralExpr\tat=1:13\tlit=int\ti=2",
+        lineAt("let s = xs[:2];\n", "-.stmt.0.init.end"));
+        assertEqual("-.stmt.0.init.step\tLiteralExpr\tat=1:16\tlit=int\ti=3",
+        lineAt("let s = xs[1:2:3];\n", "-.stmt.0.init.step"));
+        // `x[i]` is an index, and the '[' is where the node sits.
+        assertEqual("-.stmt.0.init\tIndexExpr\tat=1:11", lineAt("let s = xs[1];\n", "-.stmt.0.init"));
+    });
+
+    test("an attribute sets the flag its declaration prints", () => {
+        assertTrue(lineAt("@Test\nfn f() {}\n", "-.stmt.0").endsWith("test=1\tcVariadic=0\tctor=0" +
+        "\tasync=0\tasm=0\texport=0\tpublic=0\tdeprecated=0\tforRemoval=0\ttypeParams=\tparent=" +
+        "\tancestors=\tinterfaces="));
+        assertEqual("-.stmt.0\tLetStmt\tat=2:1\tname=x\tkind=Let\ttype=\tpublic=1",
+        lineAt("@Public\nlet x = 1;\n", "-.stmt.0"));
+        // The flags land on the same node a bare declaration builds, so the corpus
+        // needs no second shape for a decorated one.
+        assertEqual("-.stmt.0.init\tLiteralExpr\tat=2:9\tlit=int\ti=1",
+        lineAt("@Public\nlet x = 1;\n", "-.stmt.0.init"));
+    });
+
+    test("every built-in attribute keeps its own placement rule", () => {
+        assertEqual("'@Test' does not take arguments", failure("@Test()\nfn f() {}\n").message);
+        assertEqual("'@Test' is only allowed on a top-level function",
+        failure("fn outer() {\n  @Test fn inner() {}\n}\n").message);
+        assertEqual("a '@Test' function takes no parameters",
+        failure("@Test\nfn f(a: int) {}\n").message);
+        assertEqual("a '@Test' function must return 'void'",
+        failure("@Test\nfn f(): int { return 1; }\n").message);
+        assertEqual("attribute before a struct, found '@'",
+        failure("@MustUse\nstruct S { a: int }\n").message);
+        assertEqual("'@Public' is only allowed at the top level of a module",
+        failure("fn outer() {\n  @Public let x = 1;\n}\n").message);
+        assertEqual("'@Deprecated' applies only to a function",
+        failure("@Deprecated\nstruct S { a: int }\n").message);
+        assertEqual("'@Override' applies only to a class method",
+        failure("@Override\nfn f() {}\n").message);
+        assertEqual("unknown attribute '@Nope'", failure("@Nope\nfn f() {}\n").message);
+    });
+
+    test("'@Deprecated' takes the one field it declares", () => {
+        assertTrue(lineAt("@Deprecated(forRemoval=true)\nfn f() {}\n", "-.stmt.0").contains(
+        "deprecated=1\tforRemoval=1"));
+        assertEqual("unknown '@Deprecated' field 'bogus'; the only field is 'forRemoval'",
+        failure("@Deprecated(bogus=true)\nfn f() {}\n").message);
+        assertEqual("'forRemoval' needs 'true' or 'false', found '1'",
+        failure("@Deprecated(forRemoval=1)\nfn f() {}\n").message);
+        assertEqual("'@Deprecated' field 'forRemoval' is given twice",
+        failure("@Deprecated(forRemoval=true, forRemoval=false)\nfn f() {}\n").message);
+    });
+
+    test("an annotation before a value declaration names the token after it", () => {
+        assertEqual("an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or " +
+        "'enum' declaration, found 'x'", failure("@MustUse\nlet x = 1;\n").message);
+        assertEqual(2, failure("@MustUse\nlet x = 1;\n").line);
+        assertEqual(5, failure("@MustUse\nlet x = 1;\n").col);
+    });
+
+    test("a lambda's expression body is a block holding one return", () => {
+        assertEqual("-.stmt.0.init\tLambdaExpr\tat=1:9\tname=\tret=\towner=\tasync=0",
+        lineAt("let f = x => x + 1;\n", "-.stmt.0.init"));
+        assertEqual("-.stmt.0.init.param.0\tParam\tname=x\ttype=\tvariadic=0",
+        lineAt("let f = x => x + 1;\n", "-.stmt.0.init.param.0"));
+        // The block prints at the lambda, the synthesized return at the arrow.
+        assertEqual("-.stmt.0.init.body\tBlockStmt\tat=1:9",
+        lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body"));
+        assertEqual("-.stmt.0.init.body.stmt.0\tReturnStmt\tat=1:11",
+        lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body.stmt.0"));
+        assertEqual("-.stmt.0.init.body.stmt.0.value.lhs\tVariableExpr\tat=1:14\tname=x",
+        lineAt("let f = x => x + 1;\n", "-.stmt.0.init.body.stmt.0.value.lhs"));
+    });
+
+    test("a lambda head takes the parameter spellings the grammar allows", () => {
+        // A single parameter needs no parentheses and may carry a type or `rest...`.
+        assertEqual("-.stmt.0.init.param.0\tParam\tname=x\ttype=int\tvariadic=0",
+        lineAt("let f = x: int => x;\n", "-.stmt.0.init.param.0"));
+        assertEqual("-.stmt.0.init.param.0\tParam\tname=rest\ttype=\tvariadic=1",
+        lineAt("let f = (rest...) => rest;\n", "-.stmt.0.init.param.0"));
+        assertEqual("-.stmt.0.init.param.1\tParam\tname=b\ttype=any\tvariadic=0",
+        lineAt("let f = (a, b: any) => a;\n", "-.stmt.0.init.param.1"));
+        assertTrue(lineAt("let f = () => 1;\n", "-.stmt.0.init").contains("LambdaExpr"));
+        assertTrue(lineAt("let f = async () => 1;\n", "-.stmt.0.init").contains("async=1"));
+        // A block body is kept as written: no synthesized return.
+        assertTrue(lineAt("let f = (a) => { let c = a; };\n", "-.stmt.0.init.body.stmt.0").contains(
+        "LetStmt\tat=1:18\tname=c"));
+    });
+
+    test("a parenthesized head is a lambda only when the arrow closes it", () => {
+        // A call and a grouping stay what they are.
+        assertTrue(lineAt("f(a, b);\n", "-.stmt.0.expr").contains("CallExpr"));
+        assertTrue(lineAt("(1 + 2) * 3;\n", "-.stmt.0.expr.lhs").contains("BinaryExpr\tat=1:4\top=Plus"));
+        // A return type is not part of the spelling, so the head ends at its `)` and
+        // the reference reports the stray `:` as a parenthesized expression would.
+        assertEqual("expected ')' after the expression, found ':'",
+        failure("let f = (x: int): int => x;\n").message);
+    });
+
+    test("a const initializer is folded to a literal at the keyword", () => {
+        assertTrue(lineAt("const A = 1 + 2;\n", "-.stmt.0").contains("kind=Const"));
+        // The literal takes the declaration's position, not the expression's.
+        assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=int\ti=3",
+        lineAt("const A = 1 + 2;\n", "-.stmt.0.init"));
+        assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=string\ts=ab",
+        lineAt("const C = \"a\" + \"b\";\n", "-.stmt.0.init"));
+    });
+
+    test("a top-level const moves to the front and folds to a fixed point", () => {
+        // `A` names `B`, declared later: the second pass retries until it settles.
+        assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:1\tlit=int\ti=2",
+        lineAt("const A = B + 1;\nconst B = 1;\n", "-.stmt.0.init"));
+        // And the whole group travels ahead of everything else, in source order.
+        let lines = dumped("let x = 1;\nconst A = 1;\nfn f() {}\n");
+        assertTrue(lines[1].contains("name=A"));
+        assertTrue(lines[3].contains("name=x"));
+        assertTrue(lines[5].contains("name=f"));
+    });
+
+    test("const arithmetic, comparison and the wrapping of an overflow", () => {
+        assertTrue(lineAt("const A = 10 / 4;\n", "-.stmt.0.init").contains("i=2"));
+        assertTrue(lineAt("const A = 2 ** 10;\n", "-.stmt.0.init").contains("i=1024"));
+        assertTrue(lineAt("const A = 1 << 4;\n", "-.stmt.0.init").contains("i=16"));
+        assertTrue(lineAt("const A = \"a\" < \"b\";\n", "-.stmt.0.init").contains("b=1"));
+        assertTrue(lineAt("const A = nil ?? 3;\n", "-.stmt.0.init").contains("i=3"));
+        // The value wraps, exactly as the interpreter's arithmetic would.
+        assertTrue(lineAt("const A = 9223372036854775807 + 1;\n", "-.stmt.0.init").contains(
+        "i=-9223372036854775808"));
+    });
+
+    test("a non-constant initializer is refused, naming the reason", () => {
+        let top = failure("let f = 1;\nconst X = f;\n");
+        assertTrue(top.message.contains("'const' 'X' initializer must be a constant expression"));
+        assertTrue(top.message.contains("'f' is not a previously declared 'const'"));
+        // Nested, the diagnostic has no name and keeps the token tail.
+        assertTrue(failure("fn f() {\n  const N = g();\n}\n").message.contains(
+        "'const' initializer must be a constant expression"));
+    });
+
+    test("a literal reports its own malformed shapes", () => {
+        // The text has to spell an interpolation without this file writing one.
+        let dollar = chr(36);
+        let interpolated = "let m = {\"a" + dollar + "{b}\": 1};\n";
+        assertEqual("map keys must be plain strings or identifiers, found a string literal",
+        failure(interpolated).message);
+        assertEqual("expected ']' after the computed map key, found ','",
+        failure("let m = {[1, 2]: 3};\n").message);
+        assertEqual("expected ']' to close the array literal, found ';'",
+        failure("let a = [1, 2;\n").message);
+        assertEqual("expected ']' after the slice, found ';'", failure("let s = xs[1:2;\n").message);
+    });
+
+    test("'case' outside a switch is reported without the found-tail", () => {
+        assertEqual("'case' is only allowed inside a 'switch'", failure("case 1:\n").message);
+    });
+
+    test("a construct outside the slice is refused by name", () => {
+        let lambda = failure("print(fn (x) => x);\n");
+        assertFalse(lambda.ok);
+        assertEqual("a lambda is not ported yet", lambda.message);
+    });
+
+    test("a missing semicolon reports the token the reference names", () => {
+        let parsed = failure("print(1)\nprint(2);\n");
+        assertFalse(parsed.ok);
+        assertEqual("expected ';' after expression, found 'print'", parsed.message);
+        assertEqual(2, parsed.line);
+        assertEqual(1, parsed.col);
+    });
+
+    test("an unbalanced parenthesis reports where it ran out", () => {
+        let parsed = failure("print(1;\n");
+        assertFalse(parsed.ok);
+        assertEqual("expected ')' after the arguments, found ';'", parsed.message);
+    });
+
+    test("a class expands into its two builders and its constructor", () => {
+        let lines = dumpLines("class P {\n  x: int = 5;\n}\n");
+        assertTrue(hasLine(lines, ".stmt.0\tFnDeclStmt\tat=1:1\tname=$class$fields$P"));
+        assertTrue(hasLine(lines, ".stmt.1\tFnDeclStmt\tat=1:1\tname=$class$methods$P"));
+        assertTrue(hasLine(lines, ".stmt.2\tFnDeclStmt\tat=1:1\tname=P\tret=\tnative=0"));
+        // The field map is one literal entry per field, the default in its own place.
+        assertTrue(hasLine(lines, "entry.0\tMapEntry\tkind=literal\tkey=x"));
+        assertTrue(hasLine(lines, "entry.0.value\tLiteralExpr\tat=2:12\tlit=int\ti=5"));
+    });
+
+    test("a method becomes a lambda stamped at its name", () => {
+        let lines = dumpLines("class P {\n  fn get(): int { return 1; }\n}\n");
+        assertTrue(hasLine(lines, "stmt.1.expr.value\tLambdaExpr\tat=2:6\tname=P.get\tret=int"));
+        // The lambda's body is a copy stamped at the lambda, not at the method block.
+        assertTrue(hasLine(lines, "stmt.1.expr.value.body\tBlockStmt\tat=2:6"));
+    });
+
+    test("extends merges the parent's fields and methods", () => {
+        let lines = dumpLines("class P {\n  x: int;\n  fn get(): int { return self.x; }\n}\n" +
+        "class Q extends P {\n  y: int;\n}\n");
+        assertTrue(hasLine(lines, ".stmt.5\tFnDeclStmt\tat=5:1\tname=Q\tret=\tnative=0"));
+        assertTrue(hasLine(lines, "classInfo\tClassInfo\tname=Q\tparent=P\tinterfaces=\t" +
+        "ancestors=P\tresolved=1\tat=5:1"));
+        // The child's shape carries the parent's field first and then its own.
+        assertTrue(hasLine(lines, "classInfo.field.0\tStructField\tname=x\ttype=int\tat=2:3"));
+        assertTrue(hasLine(lines, "classInfo.field.1\tStructField\tname=y\ttype=int\tat=6:3"));
+    });
+
+    test("a class diagnoses a duplicate member and a method/field clash", () => {
+        assertEqual("duplicate field 'x' in class 'P'",
+        failure("class P {\n  x: int;\n  x: int;\n}\n").message);
+        assertEqual("'x' is both a field and a method of class 'P'",
+        failure("class P {\n  x: int;\n  fn x(): int { return 1; }\n}\n").message);
+        assertEqual("'init' cannot be async: the constructor calls it without awaiting",
+        failure("class P {\n  async fn init() {}\n}\n").message);
+    });
+
+    test("a doc comment on an attribute documents the declaration it decorates", () => {
+        let text = "/** Doc. */\n@MustUse\nfn f(): int { return 1; }\nfn g(): int { return 2; }\n";
+        // The doc hangs off the `@`, which the attribute loop consumes; the
+        // declaration it decorates is the one that carries it.
+        assertTrue(lineAt(text, "-.stmt.0").contains("doc=Doc.\tdocAt=1:1"));
+        // ... and reading it consumes the pending copy, so the next one is bare.
+        assertTrue(lineAt(text, "-.stmt.1").contains("name=g"));
+        assertFalse(lineAt(text, "-.stmt.1").contains("doc="));
+    });
+
+    test("an 'extern' block declares its functions as natives", () => {
+        let lines = dumpLines("extern \"C\" {\n  fn abs(x: int): int;\n  fn free(p: ptr);\n}\n");
+        // The block carries the ABI; each entry is a bodyless `native` declaration
+        // printed at the block's position, which is the position the reference
+        // stamps it with.
+        assertTrue(hasLine(lines, "ExternBlockStmt\tat=1:1\tabi=C"));
+        assertTrue(hasLine(lines, "decl.0\tFnDeclStmt\tat=1:1"));
+        assertTrue(hasLine(lines, "name=abs"));
+        assertTrue(hasLine(lines, "ret=int\tnative=1"));
+        assertTrue(hasLine(lines, "decl.1\tFnDeclStmt\tat=1:1"));
+        assertTrue(hasLine(lines, "name=free"));
+        // No body: a declaration has nothing to run.
+        assertFalse(hasLine(lines, "body"));
+    });
+
+    test("the implicit-ABI and single-entry spellings desugar to the same block", () => {
+        let lines = dumpLines("extern fn sqrt(x: double): double;\n");
+        assertTrue(hasLine(lines, "ExternBlockStmt\tat=1:1\tabi=C"));
+        assertTrue(hasLine(lines, "name=sqrt"));
+        let explicit = dumpLines("extern \"C\" fn putchar(c: int): int;\n");
+        assertTrue(hasLine(explicit, "ExternBlockStmt\tat=1:1"));
+        assertTrue(hasLine(explicit, "name=putchar"));
+    });
+
+    test("a bare '...' is the C variadic tail, not a collected array", () => {
+        let lines = dumpLines("extern \"C\" {\n  fn printf(fmt: cstring, ...): int;\n}\n");
+        assertTrue(hasLine(lines, "cVariadic=1"));
+        // The tail is not a parameter, so only the format string is one.
+        assertFalse(hasLine(lines, "param.1"));
+        assertEqual("'x...' collects arguments into an array; a C variadic is written as a trailing '...'",
+        failure("extern \"C\" {\n  fn f(x...): int;\n}\n").message);
+    });
+
+    test("'extern' refuses what the reference refuses", () => {
+        assertEqual("unknown ABI 'X'; only \"C\" is supported",
+        failure("extern \"X\" {\n  fn a(): int;\n}\n").message);
+        assertEqual("only 'fn' declarations are allowed inside an 'extern' block, found 'let'",
+        failure("extern \"C\" {\n  let x: int = 1;\n}\n").message);
+        assertEqual("an 'extern' declaration has no body; it declares a C function",
+        failure("extern \"C\" {\n  fn f(): int { return 1; }\n}\n").message);
+        assertEqual("'extern' is only allowed at the top level of a module",
+        failure("fn g() {\n  extern fn abs(x: int): int;\n}\n").message);
+        assertEqual("'...' must be the last parameter of an 'extern' declaration, found 'b'",
+        failure("extern \"C\" {\n  fn f(a: int, ..., b: int): int;\n}\n").message);
+    });
+
+    test("a class member carries the doc comment above it", () => {
+        let lines = dumpLines("class P {\n  /** The text read. */\n  text: string = \"\";\n" +
+        "  /** Advances. */\n  fn tick(): int { return 1; }\n}\n");
+        assertTrue(hasLine(lines, "name=text\ttype=string\tat=3:3"));
+        assertTrue(hasLine(lines, "doc=The text read."));
+        assertTrue(hasLine(lines, "docAt=2:3"));
+        assertTrue(hasLine(lines, "name=tick"));
+        assertTrue(hasLine(lines, "doc=Advances."));
+        assertTrue(hasLine(lines, "docAt=4:3"));
+    });
+
+    test("an attribute's doc wins over one written after it", () => {
+        // The reference reads the comment where the `@` is and never replaces it,
+        // so a comment between the attribute and the keyword documents nothing.
+        let text = "/** First. */\n@MustUse\n/** Second. */\nfn f(): int { return 1; }\n";
+        assertTrue(lineAt(text, "-.stmt.0").contains("doc=First.\tdocAt=1:1"));
+    });
+
+    test("super reads the parent table and stamps the init that calls it", () => {
+        let lines = dumpLines("class A {\n  fn f(): int { return 1; }\n}\n" +
+        "class B extends A {\n  fn init() { super(); }\n  fn f(): int { return super.f(); }\n}\n");
+        // `super()` is the parent's init, and reaching it stamps the init it is in.
+        assertTrue(hasLine(lines, "at=5:15\tname=$super$A"));
+        assertTrue(hasLine(lines, "callsSuperInit=1"));
+        // `super.f()` is a member of the parent's table, at the keyword's position.
+        assertTrue(hasLine(lines, "at=6:24\tname=$super$A"));
+    });
+
+    test("super outside a class that extends is refused by name", () => {
+        assertEqual("'super' is only valid inside a class that extends another class",
+        failure("print(super.x);\n").message);
+    });
+
+    test("a child's init may change the parent's arity, a method may not", () => {
+        assertTrue(parse("class A {\n  fn init() {}\n}\n" +
+        "class B extends A {\n  fn init(v: int) { super(); }\n}\n").ok);
+        assertEqual("method 'f' of class 'B' must have the same arity as the method it overrides " +
+        "in 'A'", failure("class A {\n  fn f(x: int): int { return x; }\n}\n" +
+        "class B extends A {\n  fn f(): int { return 1; }\n}\n").message);
+    });
 });

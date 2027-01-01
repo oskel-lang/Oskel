@@ -40,6 +40,7 @@ bool analyzeMethodBuilder(const Bytecode& proto, MethodTableShape& out);
  * builder calls the parent's first.
  */
 struct FieldBuilderShape {
+  /** The class a builder proto describes; empty for a map literal. */
   std::string className;
   /** The register the map lands in. */
   int tableRegister = 0;
@@ -50,6 +51,21 @@ struct FieldBuilderShape {
 };
 
 bool analyzeFieldBuilder(const Bytecode& proto, FieldBuilderShape& out);
+/**
+ * The same shape for a **map literal**: a `NEWTABLE` for a map whose entry count
+ * matches the `LOADK` + `SETTABLE` pairs that follow it, every value a constant
+ * and every key a distinct string. `start` is the `NEWTABLE`; the run ends where
+ * the pairs stop, which is the site's `end` (not a `DECLLOCAL`, which only a
+ * builder proto has).
+ *
+ * The fill is the same one `analyzeFieldBuilder` describes -- one allocation,
+ * then the entries written directly -- so a literal costs one allocation instead
+ * of one `map.set` call per entry. A computed key (`{[k]: v}`), a value that is
+ * an expression, a duplicated key (the helper keeps one entry, the fill would
+ * keep both) and an entry count that disagrees with the pairs are refused: the
+ * literal keeps its calls.
+ */
+bool analyzeMapLiteral(const Bytecode& proto, std::size_t start, FieldBuilderShape& out);
 
 /**
  * A constructor's `init` call that the backend writes out (PHASE 14.21).

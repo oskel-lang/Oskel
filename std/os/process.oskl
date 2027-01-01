@@ -355,9 +355,22 @@ fn isAlive(process: map): bool {
     // A killed child is a zombie until its parent reaps it, and `kill -0`
     // still answers true for that pid. Ask `ps` for the state instead, so a
     // background child started by the shell is reported gone once it exits.
-    let selector = (process.grouped as bool) ? "-g " : "-p ";
-    return _execStatus("ps -o stat= " + selector + str(pid)
-    + " 2>/dev/null | tr -d ' ' | grep -qv '^Z'") == 0;
+    //
+    // `-g` selects by **session**, and the child owns one only once it has
+    // called `setsid`; the pid `spawnProcess` records is the wrapper the shell
+    // backgrounded, which is still in the caller's session until then. Probing
+    // only the session therefore reported a live child as gone when the probe
+    // won that race -- `spawn true false` on the hosted image, on the loaded
+    // sanitizer and GC-stress runners. Both selectors are asked, so the answer
+    // is the state of whatever the pid names: the session once it exists, the
+    // process itself before that (and for the wrapper `setsid` forks when it is
+    // already a group leader). A group of nothing but zombies is still gone.
+    let session = (process.grouped as bool)
+    ? "ps -o stat= -g " + str(pid) + " 2>/dev/null; "
+    : "";
+    let probe = "{ " + session + "ps -o stat= -p " + str(pid)
+    + " 2>/dev/null; } | tr -d ' ' | grep -qv '^Z'";
+    return _execStatus(probe) == 0;
 }
 
 fn _signal(process: map, signal: int): bool {

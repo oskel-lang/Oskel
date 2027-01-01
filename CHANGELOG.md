@@ -142,8 +142,9 @@ may change between minor versions.
 - **`oskel-fmt` indents with four spaces per brace level.** The canonical
   layout was two spaces; it is four now, and `}` still sits at the level of its
   opening `{`. Because CTest `oskel.fmt_corpus` is the gate, the corpus the
-  formatter owns (`std`, `examples`, `tools`, `benchmarks` -- the last one was
-  outside the gate and kept the old width) is reformatted in the same change:
+  formatter owns (`std`, `examples`, `tools`, `benchmarks` and `compiler` -- the
+  last two were outside the gate and kept the old width) is reformatted in the
+  same change:
   the diff is whitespace only, and every fixture still produces the same token
   stream. Nothing about the language, the bytecode or a compiled image changes,
   and `oskel-lsp`'s `textDocument/formatting` follows the core, so an editor
@@ -153,6 +154,26 @@ may change between minor versions.
   regenerating one does not reintroduce the old indentation.
 
 ### Fixed
+- **`selfhost_ast_parity` names the corpus in batches.** The gate handed all
+  837 files of `compiler/tests/ast_corpus.txt` to one command line, which is
+  27 000 characters of paths before the repository prefix is added and past
+  what Windows accepts (`ERROR_FILENAME_EXCED_RANGE`, reported as "the
+  reference exited name too long"), so the job was red on `windows-latest`
+  alone. Both sides now run over batches of 150 files, in list order, and each
+  batch is compared before the next one starts, so a divergence names the
+  range it begins in instead of printing a nineteen-megabyte diff.
+- **A child is alive the moment `spawnProcess` returns it.** `isAlive` probed
+  `ps -o stat= -g <pid>`, and `-g` selects by **session**: the session belongs to
+  the child only once it has called `setsid`, while the pid the record carries is
+  the wrapper the shell backgrounded, which is still in the caller's session
+  until then. A probe that won that race found no session and reported a live
+  child as gone -- `spawn true false` from the hosted image on the loaded
+  sanitizer and GC-stress runners, a red `build_process_spawn_hosted` that no
+  other job reproduced. The probe now asks for the process itself as well as its
+  session, so the answer is the state of whatever the pid names; a group of
+  nothing but zombies is still gone. The AOT fixture probes eight children back
+  to back, which makes the race far likelier to show than the single probe it
+  had.
 - **A block comment's `*` gutter follows the indentation.** A multi-line
   `/* ... */` or `/** ... */` that starts its own line had its continuation
   lines re-emitted from the raw source, so moving the block (which is what a

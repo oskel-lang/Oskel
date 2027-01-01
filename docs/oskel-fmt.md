@@ -117,16 +117,17 @@ byte for byte and the author owns the indentation inside it.
 ## The formatting gate
 
 The corpus a contributor edits stays formatted. CTest `oskel.fmt_corpus` runs
-`oskel-fmt --check std examples tools benchmarks` from the source root, so it
-runs in every job of `cmake-multi-platform.yml` -- Linux, Windows and macOS --
-instead of in one workflow step, and a pull request that leaves a file
+`oskel-fmt --check std examples tools benchmarks compiler` from the source root,
+so it runs in every job of `cmake-multi-platform.yml` -- Linux, Windows and
+macOS -- instead of in one workflow step, and a pull request that leaves a file
 unformatted fails the suite. `tools` is the whole directory: every tool written
-in Oskel (`oskelp`, `bindgen`, `oskeldoc`, the LSP and the self-hosted lexer)
-is under it, and `benchmarks` is a corpus of ordinary programs as well.
+in Oskel (`oskelp`, `bindgen`, `oskeldoc` and the LSP) is under it,
+`benchmarks` is a corpus of ordinary programs as well, and `compiler` is the
+self-hosted front end -- a package of Oskel sources like any other.
 
 When it fails, the output names the files; run `oskel fmt -w <file>` (or
-`oskel fmt -w std examples tools benchmarks`) and commit the result. Do not
-hand-edit whitespace to satisfy it.
+`oskel fmt -w std examples tools benchmarks compiler`) and commit the result. Do
+not hand-edit whitespace to satisfy it.
 
 `.gitattributes` pins `*.oskl` to `eol=lf`. `--check` compares bytes, and a
 checkout that materialises CRLF would report every file as unformatted -- a
