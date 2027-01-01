@@ -4660,6 +4660,78 @@ std::size_t iterFlagBranch(const Bytecode& proto, std::size_t index) {
   return index + 1;
 }
 
+// Writes `recv.push(v)` out as a store into the receiver's items block when it
+// is an array with spare capacity (PHASE 14.8). Both emitters share it: the
+// bytecode emitter's fused-member row and the IR's `Call` row. The item is 16
+// bytes, a bare 8-byte payload, or 4 when the block is refined to `int32` --
+// and an `int32` array takes only a value that fits one, so anything else
+// jumps to `dispatch`, the helper that widens or converts and keeps the
+// method's return value and errors. `done` is bound by the caller.
+void emitInlinePush(CodeGen& cg, int recvSlot, int valueSlot, int dstSlot, CodeGen::Label dispatch,
+                    CodeGen::Label done) {
+  CodeGen::Label int64Item = cg.newLabel();
+  CodeGen::Label int32Item = cg.newLabel();
+  CodeGen::Label storeDone = cg.newLabel();
+  loadValue(cg, recvSlot, X64Reg::Rdi, X64Reg::Rsi);  // receiver
+  cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Array));
+  cg.jcc(Jcc::Ne, dispatch);
+  cg.movFromMem(X64Reg::R10, X64Reg::Rsi, 0);  // length
+  cg.movFromMem(X64Reg::R11, X64Reg::Rsi, 8);  // capacity, with the kind bits
+  // The kind bits are the top two bits of the capacity, so the raw word is
+  // negative for either specialized kind: the room test runs on the masked count.
+  cg.movReg(X64Reg::Rax, X64Reg::R11);
+  cg.shlImm8(X64Reg::Rax, 2);
+  cg.shrImm8(X64Reg::Rax, 2);
+  cg.cmpReg(X64Reg::R10, X64Reg::Rax);
+  cg.jcc(Jcc::Ge, dispatch);  // full: the helper grows the block
+  cg.movReg(X64Reg::Rax, X64Reg::R11);
+  cg.shlImm8(X64Reg::Rax, 1);
+  cg.testReg(X64Reg::Rax);
+  cg.jcc(Jcc::S, int32Item);
+  cg.testReg(X64Reg::R11);
+  cg.jcc(Jcc::S, int64Item);
+  // A generic block: one 16-byte slot.
+  loadValue(cg, valueSlot, X64Reg::R8, X64Reg::R9);
+  cg.movFromMem(X64Reg::Rax, X64Reg::Rsi, 16);  // items block
+  cg.movReg(X64Reg::Rcx, X64Reg::R10);
+  cg.shlImm8(X64Reg::Rcx, 4);
+  cg.addReg(X64Reg::Rax, X64Reg::Rcx);
+  cg.movToMem(X64Reg::Rax, 0, X64Reg::R8);
+  cg.movToMem(X64Reg::Rax, 8, X64Reg::R9);
+  cg.jmp(storeDone);
+  cg.bind(int64Item);
+  loadValue(cg, valueSlot, X64Reg::R8, X64Reg::R9);
+  cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Int));
+  cg.jcc(Jcc::Ne, dispatch);  // a non-int converts the block back
+  cg.movFromMem(X64Reg::Rax, X64Reg::Rsi, 16);
+  cg.movReg(X64Reg::Rcx, X64Reg::R10);
+  cg.shlImm8(X64Reg::Rcx, 3);
+  cg.addReg(X64Reg::Rax, X64Reg::Rcx);
+  cg.movToMem(X64Reg::Rax, 0, X64Reg::R9);
+  cg.jmp(storeDone);
+  cg.bind(int32Item);
+  loadValue(cg, valueSlot, X64Reg::R8, X64Reg::R9);
+  cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Int));
+  cg.jcc(Jcc::Ne, dispatch);
+  cg.movReg(X64Reg::Rcx, X64Reg::R9);
+  cg.movsxReg32(X64Reg::R8, X64Reg::Rcx);
+  cg.cmpReg(X64Reg::R8, X64Reg::Rcx);
+  cg.jcc(Jcc::Ne, dispatch);  // does not fit: the helper widens to `int64`
+  cg.movFromMem(X64Reg::Rax, X64Reg::Rsi, 16);
+  cg.movReg(X64Reg::Rcx, X64Reg::R10);
+  cg.shlImm8(X64Reg::Rcx, 2);
+  cg.addReg(X64Reg::Rax, X64Reg::Rcx);
+  cg.movToMem32(X64Reg::Rax, 0, X64Reg::R9);
+  cg.bind(storeDone);
+  cg.movFromMem(X64Reg::R10, X64Reg::Rsi, 0);  // reload: `loadValue` may have
+  cg.addImm32(X64Reg::R10, 1);                 // used a scratch register
+  cg.movToMem(X64Reg::Rsi, 0, X64Reg::R10);
+  cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Array));
+  cg.movReg(X64Reg::Rdx, X64Reg::Rsi);  // `push` answers the array
+  storeValue(cg, dstSlot, X64Reg::Rax, X64Reg::Rdx);
+  cg.jmp(done);
+}
+
 void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecode& proto,
                       CodeGen& cg, const std::vector<CodeGen::Label>& labels,
                       const AotRuntimeHandles& rt, const GlobalSlots& globals,
@@ -4673,8 +4745,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       bool hasInlineCaches, const std::vector<const Bytecode*>& directCall,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& scalarEntry,
                       const std::vector<std::vector<SlotTy>>& types, int& carrySlot,
-                      std::size_t& scalarEntryCalls, const ProtoSlots& slots,
-                      const FoldedOperand& folded = FoldedOperand{}) {
+                      std::size_t& scalarEntryCalls, std::size_t& inlinePushes,
+                      const ProtoSlots& slots, const FoldedOperand& folded = FoldedOperand{}) {
   const int fileRegisters = frame.fileRegisters;
   // Both operand slots hold an int, so the arithmetic and comparison emitters
   // can skip the tag checks that guard their inline bodies.
@@ -5106,26 +5178,10 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           // method's own return value and errors.
           CodeGen::Label generic = cg.newLabel();
           CodeGen::Label finish = cg.newLabel();
-          loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);  // receiver
-          cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Array));
-          cg.jcc(Jcc::Ne, generic);
-          cg.movFromMem(X64Reg::R10, X64Reg::Rsi, 0);  // length
-          cg.movFromMem(X64Reg::R11, X64Reg::Rsi, 8);  // capacity
-          cg.cmpReg(X64Reg::R10, X64Reg::R11);
-          cg.jcc(Jcc::Ge, generic);  // full: the helper grows
-          loadValue(cg, instr.a + 1, X64Reg::R8, X64Reg::R9);
-          cg.movFromMem(X64Reg::Rax, X64Reg::Rsi, 16);  // items block
-          cg.movReg(X64Reg::Rcx, X64Reg::R10);
-          cg.shlImm8(X64Reg::Rcx, 4);
-          cg.addReg(X64Reg::Rax, X64Reg::Rcx);
-          cg.movToMem(X64Reg::Rax, 0, X64Reg::R8);
-          cg.movToMem(X64Reg::Rax, 8, X64Reg::R9);
-          cg.movFromMem(X64Reg::R10, X64Reg::Rsi, 0);  // reload: the load above
-          cg.addImm32(X64Reg::R10, 1);                 // may have used a scratch
-          cg.movToMem(X64Reg::Rsi, 0, X64Reg::R10);
-          cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Array));
-          cg.movReg(X64Reg::Rdx, X64Reg::Rsi);  // push returns the array
-          cg.jmp(finish);
+          // PHASE 14.25: the store is shared with the IR emitter, and it reads
+          // the block's kind -- a specialized array holds bare payloads.
+          emitInlinePush(cg, instr.a, instr.a + 1, instr.a, generic, finish);
+          ++inlinePushes;
           cg.bind(generic);
           loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
           loadMemberName(cg, proto, fusedMembers.at(index), X64Reg::Rdx, X64Reg::Rcx,
@@ -5136,9 +5192,9 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           passCacheSlot();
           passMemberPosition();
           cg.callLabel(rt.boundCall);
-          cg.bind(finish);
           storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
           if (cacheSlot >= 0) cg.bind(cacheDone);
+          cg.bind(finish);
           break;
         }
         loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
@@ -6123,6 +6179,8 @@ struct ProgramImage {
   std::vector<std::pair<std::string, CodeGen::Label>> libraryExports;
   std::vector<StringConstant> stringConstants;
   std::size_t instanceBuilds = 0;
+  std::size_t inlinePushes = 0;
+  std::size_t mapLiteralsFilled = 0;
   std::size_t scalarEntryCalls = 0;
   std::size_t fusedCompareBranches = 0;
   std::size_t homedSlots = 0;
@@ -6230,6 +6288,16 @@ struct ProgramImage {
                   bool isRoot);
   /** A child proto's whole body: prologue, arity, parameters, blocks, epilogue. */
   void emitIrFunctionBody(const Bytecode& fn);
+  /**
+   * A map literal whose entries are constants, written in place (PHASE 14.26):
+   * one allocation, then the entries, instead of one `map.set` call each. The
+   * entry stores are recorded in `skipped` so the instruction loop passes over
+   * them. Answers whether it emitted the site.
+   */
+  bool emitMapLiteralFill(CodeGen& cg, const Bytecode& proto, std::size_t index,
+                          const std::unordered_set<std::size_t>& jumpTargets,
+                          std::unordered_set<std::size_t>& skipped,
+                          const AotRuntimeHandles& rt, std::vector<StringConstant>& stringConstants);
   /** The chunk the caller asked for. */
   LoweredChunk finish();
 
@@ -7168,7 +7236,7 @@ void ProgramImage::emitRootChunk() {
                              displayOf, stringConstants, checked, lastPublishedLine,
                              lastPublishedCol, jumpTargets.count(k) != 0, rootFusedMembers,
                              rootCacheSlots, hasInlineCaches, rootDirect, protoScalarEntry,
-                             rootTypes, carrySlot, scalarEntryCalls, rootSlots);
+                             rootTypes, carrySlot, scalarEntryCalls, inlinePushes, rootSlots);
           });
           if (step.index + 1 == step.chain.adds.size()) {
             cg.bind(step.fallback);
@@ -7185,7 +7253,7 @@ void ProgramImage::emitRootChunk() {
                                  displayOf, stringConstants, checked, lastPublishedLine,
                                  lastPublishedCol, jumpTargets.count(k) != 0, rootFusedMembers,
                                  rootCacheSlots, hasInlineCaches, rootDirect, protoScalarEntry,
-                                 rootTypes, carrySlot, scalarEntryCalls, rootSlots);
+                                 rootTypes, carrySlot, scalarEntryCalls, inlinePushes, rootSlots);
               }
             }
             cg.bind(step.done);
@@ -7204,11 +7272,15 @@ void ProgramImage::emitRootChunk() {
           // previous `ADD` left in `rdi:rsi` is still the one the consumer reads.
           continue;
         }
+        if (emitMapLiteralFill(cg, proto, i, jumpTargets, rootSkipped, rt, stringConstants)) {
+          carrySlot = -1;
+          continue;
+        }
         lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                          displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                          jumpTargets.count(i) != 0, rootFusedMembers, rootCacheSlots,
                          hasInlineCaches, rootDirect, protoScalarEntry, rootTypes, carrySlot,
-                         scalarEntryCalls, rootSlots, rootFolded.operand[i]);
+                         scalarEntryCalls, inlinePushes, rootSlots, rootFolded.operand[i]);
       }
       // Falling off the end of the root chunk is an implicit nil result.
       cg.bind(labels.back());
@@ -7511,7 +7583,7 @@ void ProgramImage::emitFunctionBodies() {
                            stringConstants, fnChecked, lastPublishedLine, lastPublishedCol,
                            jumpTargets.count(k) != 0, fnFusedMembers, fnCacheSlots, hasInlineCaches,
                            fnDirect, protoScalarEntry, fnTypes, carrySlot, scalarEntryCalls,
-                           fnSlots);
+                           inlinePushes, fnSlots);
         });
         if (step.index + 1 == step.chain.adds.size()) {
           // The fused path never wrote the accumulator, so re-running the range
@@ -7531,7 +7603,7 @@ void ProgramImage::emitFunctionBodies() {
                                stringConstants, fnChecked, lastPublishedLine, lastPublishedCol,
                                jumpTargets.count(k) != 0, fnFusedMembers, fnCacheSlots,
                                hasInlineCaches, fnDirect, protoScalarEntry, fnTypes, carrySlot,
-                               scalarEntryCalls, fnSlots);
+                               scalarEntryCalls, inlinePushes, fnSlots);
             }
           }
           cg.bind(step.done);
@@ -7652,11 +7724,15 @@ void ProgramImage::emitFunctionBodies() {
         carrySlot = -1;
         continue;
       }
+      if (emitMapLiteralFill(cg, fn, i, jumpTargets, fnSkipped, rt, stringConstants)) {
+        carrySlot = -1;
+        continue;
+      }
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, fnChecked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, fnFusedMembers, fnCacheSlots, hasInlineCaches,
-                       fnDirect, protoScalarEntry, fnTypes, carrySlot, scalarEntryCalls, fnSlots,
-                       fnFolded.operand[i]);
+                       fnDirect, protoScalarEntry, fnTypes, carrySlot, scalarEntryCalls,
+                       inlinePushes, fnSlots, fnFolded.operand[i]);
     }
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
@@ -7742,6 +7818,27 @@ IrFrame ProgramImage::irFrameOf(const ir::Function& fn) const {
   return frame;
 }
 
+bool ProgramImage::emitMapLiteralFill(CodeGen& cg, const Bytecode& proto, std::size_t index,
+                                      const std::unordered_set<std::size_t>& jumpTargets,
+                                      std::unordered_set<std::size_t>& skipped,
+                                      const AotRuntimeHandles& rt,
+                                      std::vector<StringConstant>& stringConstants) {
+  if (index >= proto.code.size() || proto.code[index].op != OpCode::NEWTABLE) return false;
+  if (jumpTargets.count(index) != 0) return false;
+  FieldBuilderShape literal;
+  if (!analyzeMapLiteral(proto, index, literal)) return false;
+  // Nothing may enter the middle of the run: its stores no longer exist.
+  for (std::size_t k = index + 1; k < literal.end; ++k) {
+    if (jumpTargets.count(k) != 0) return false;
+  }
+  const int dst = proto.code[index].a;
+  emitFieldBuilderBody(cg, proto, literal, rt, stringConstants,
+                       [&] { storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx); });
+  for (std::size_t k = index + 1; k < literal.end; ++k) skipped.insert(k);
+  ++mapLiteralsFilled;
+  return true;
+}
+
 void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, const FrameInfo& frame,
                               bool isRoot) {
   const IrFrame layout = irFrameOf(fn);
@@ -7787,6 +7884,25 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   FieldBuilderShape inPlaceFill;
   const bool fillsInPlace = analyzeFieldBuilder(proto, inPlaceFill);
   std::unordered_set<std::uint32_t> inPlaceStores;
+  // PHASE 14.26: a map literal whose entries are constants is filled in place
+  // too -- `{a: 1, b: 2}` is one allocation and two entry stores instead of two
+  // `map.set` calls. The analysis is the bytecode shape (emitter-independent)
+  // and the `MemberSet` rows it covers are skipped by their bytecode position.
+  std::unordered_map<std::uint32_t, FieldBuilderShape> mapFills;
+  {
+    const std::unordered_set<std::size_t> literalTargets = jumpTargetIndices(proto);
+    for (std::size_t k = 0; k < proto.code.size(); ++k) {
+      if (proto.code[k].op != OpCode::NEWTABLE || literalTargets.count(k) != 0) continue;
+      FieldBuilderShape shape;
+      if (!analyzeMapLiteral(proto, k, shape)) continue;
+      bool entered = false;
+      for (std::size_t j = k + 1; j < shape.end; ++j) {
+        entered = entered || literalTargets.count(j) != 0;
+      }
+      if (entered) continue;
+      mapFills.emplace(static_cast<std::uint32_t>(k), std::move(shape));
+    }
+  }
   if (fillsInPlace) {
     for (std::size_t k = 1; k + 1 < proto.code.size(); k += 2) {
       if (proto.code[k].op == OpCode::LOADK && proto.code[k + 1].op == OpCode::SETTABLE) {
@@ -8508,6 +8624,22 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             // window is already staged in the caller's slots, so the hit calls
             // the body directly; a site with no entry passes 0 to the helper, so
             // it never publishes through a register it was not handed.
+            // The same inline `push` the bytecode emitter writes (PHASE 14.8,
+            // shared since 14.25): a store into spare capacity, with the item
+            // width the block's kind names. Every other shape -- a full block,
+            // a non-array receiver, a non-int value in an `int` block -- takes
+            // the dispatch below, which is where the growth and the conversion
+            // live.
+            const bool inlinePush = member->text == "push" && argc == 1;
+            CodeGen::Label pushDispatch = cg.newLabel();
+            CodeGen::Label pushDone = cg.newLabel();
+            if (inlinePush) {
+              emitInlinePush(cg, slotOf(member->operands.at(0)),
+                             slotOf(inst.operands.at(static_cast<std::size_t>(1))), slotOf(dst),
+                             pushDispatch, pushDone);
+              ++inlinePushes;
+              cg.bind(pushDispatch);
+            }
             const int callCache = cacheSlotOf(inst);
             CodeGen::Label cacheDone = cg.newLabel();
             if (callCache >= 0) {
@@ -8554,6 +8686,7 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             cg.callLabel(rt.boundCall);
             storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
             if (callCache >= 0) cg.bind(cacheDone);
+            if (inlinePush) cg.bind(pushDone);
             break;
           }
           loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
@@ -8574,6 +8707,19 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.callLabel(rt.arenaRewind);
           break;
         case ir::Op::NewTable:
+          if (const auto literal = mapFills.find(static_cast<std::uint32_t>(inst.bc));
+              literal != mapFills.end()) {
+            for (std::size_t k = static_cast<std::size_t>(inst.bc) + 1; k < literal->second.end;
+                 ++k) {
+              if (proto.code[k].op == OpCode::SETTABLE) {
+                inPlaceStores.insert(static_cast<std::uint32_t>(k));
+              }
+            }
+            emitFieldBuilderBody(cg, proto, literal->second, rt, stringConstants,
+                                 [&] { storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx); });
+            ++mapLiteralsFilled;
+            break;
+          }
           if (fillsInPlace && inst.bc == 0 && inst.imm == 1) {
             emitFieldBuilderBody(cg, proto, inPlaceFill, rt, stringConstants,
                                  [&] { storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx); });
@@ -9292,6 +9438,8 @@ LoweredChunk ProgramImage::finish() {
   result.exports = cg.exportedSymbols();
   result.functions = std::move(unwind);
   result.instanceBuilds = instanceBuilds;
+  result.inlinePushes = inlinePushes;
+  result.mapLiteralsFilled = mapLiteralsFilled;
   result.initInlines = initInlines;
   result.scalarEntryCalls = scalarEntryCalls;
   result.fusedCompareBranches = fusedCompareBranches;

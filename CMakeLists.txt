@@ -1685,9 +1685,11 @@ if(BUILD_TESTING)
   # `tools/oskelp/tests` drifted out of reach -- `oskeldoc`'s `main.oskl`
   # carried a hand-wrapped option list that the formatter rewrites.
   # `benchmarks` is a corpus of ordinary Oskel programs too, and leaving it out
-  # kept eight files at the old two-space width.
+  # kept eight files at the old two-space width. `compiler` is the self-hosted
+  # front end: it is Oskel source like the rest, and it was outside the gate
+  # when the width became four spaces, so the whole package stayed at two.
   add_test(NAME oskel.fmt_corpus
-    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools benchmarks
+    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools benchmarks compiler
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME oskel.lsp_cli
     COMMAND ${CMAKE_COMMAND}
@@ -6427,7 +6429,7 @@ if(BUILD_TESTING)
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_jwt native_build_security
       native_build_dead_builtin_calls native_build_loop_carried native_build_array_growth
-      native_build_int_array
+      native_build_int_array native_build_map_literal
       native_build_arena_chunk_unmap
       183_std_bisect 184_std_heapq 185_std_operator 186_std_copy 187_std_functools
       188_std_itertools 189_std_textwrap 190_std_shlex 191_std_difflib

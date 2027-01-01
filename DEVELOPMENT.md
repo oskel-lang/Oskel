@@ -4349,6 +4349,51 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   value one past each end widening the block, a wide first value starting at
   8 bytes, an in-range store widening, and `clear()` then reuse in both kinds.
 
+- **14.25 (done) — the IR emitter writes `push` inline too.** `xs.push(v)` on an
+  array with spare capacity is the same store as `xs[len] = v`, and the bytecode
+  emitter has written it inline since PHASE 14.8 -- but the IR's `Call` row
+  sent every fused member call through `oskel_bound_call`, which is the name
+  dispatch over the receiver's 25 selectors. The IR is the *default* emitter, so
+  the fast path was being paid for and not used: `arrays` cost 8.0 ms under the
+  IR against 6.3 under the bytecode emitter on the same source.
+  The store is now one free function, `emitInlinePush` in `lower.cpp`, called by
+  both rows -- which is also what keeps the two from drifting, and what the
+  int32 refinement of 14.24 needed: the old bytecode copy wrote a 16-byte
+  `AotValue` unconditionally, and only escaped corrupting a specialized block
+  because the kind bits make the capacity word negative, so the signed room
+  test sent every `int` array to the helper. It now tests the kind and writes
+  4, 8 or 16 bytes, and an `int32` block takes only a value that fits one (the
+  same sign-extend-and-compare test the helper uses); anything else falls to the
+  helper, which widens or converts and keeps the method's return value and
+  errors. A full block and every other receiver take the same path.
+  Measured on `arrays` (Release, best of nine, whole process): the IR 8.00 ->
+  5.39 ms, the bytecode emitter 6.33 -> 4.12, checksum unchanged. `lower_test`
+  asks `LoweredChunk::inlinePushes` in both emitters -- one site for a
+  one-argument `push`, none for a two-argument one or for a method read as a
+  value.
+
+- **14.26 (done) — a map literal is filled in place.** `{a: 1, b: 2}` emitted a
+  `NEWTABLE` and then one `SETTABLE` per entry, and each store is
+  `oskel_member_set`: a call, a key canonicalisation, a scan and a growth check
+  -- 19 ns per entry against the 3 a store costs. A literal whose entries are
+  all constants is the *same* shape a `$class$fields$Name` builder has, so
+  `analyzeMapLiteral` (beside `analyzeFieldBuilder`, which it shares
+  `FieldBuilderShape` with) matches it and both emitters run the one
+  `emitFieldBuilderBody`: one allocation, then the entries in declaration order.
+  The instruction loop records the `LOADK`/`SETTABLE` pair indices it consumed
+  (`rootSkipped`/`fnSkipped`, the set the concat chain already uses) and the IR
+  skips the `MemberSet` rows by their bytecode position, the same
+  `inPlaceStores` set the class fill uses.
+  The refusals are the contract: a computed key, a value that is not a constant
+  (a variable, a container, an expression), an entry count that disagrees with
+  the pairs, and a **duplicated key** -- the helper keeps one entry and a fill
+  would write both -- all keep their calls, and a `$class$fields$` proto stays
+  the class path's. `LoweredChunk::mapLiteralsFilled` is what `lower_test` asks,
+  in both emitters, and `tests/native_build_map_literal.oskl` pins the values,
+  the entry order, the duplicate rule and every refused shape against the VM.
+  Measured on a 200 000-iteration loop building `{x: 1, y: 2}` and reading one
+  field: 13 -> 7 ms, both emitters equal.
+
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
 `async fn` stays the cooperative layer: one interpreter thread, tasks that

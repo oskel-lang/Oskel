@@ -14,8 +14,8 @@ import oskelc.token as tok;
 
 /** The two-digit lowercase hexadecimal spelling of one byte. */
 fn hexByte(value: int): string {
-  let digits = "0123456789abcdef";
-  return digits[value >> 4] + digits[value & 15];
+    let digits = "0123456789abcdef";
+    return digits[value >> 4] + digits[value & 15];
 }
 
 /**
@@ -24,69 +24,69 @@ fn hexByte(value: int): string {
  * `\xNN`.
  */
 fn escapeBytes(bytes: array): string {
-  let pieces = [];
-  var i = 0;
-  while (i < len(bytes)) {
-    let b = bytes[i];
-    if (b == 92) {
-      pieces.push("\\\\");
-    } else if (b == 10) {
-      pieces.push("\\n");
-    } else if (b == 9) {
-      pieces.push("\\t");
-    } else if (b == 13) {
-      pieces.push("\\r");
-    } else if (b >= 32 && b < 127) {
-      pieces.push(chr(b));
-    } else {
-      pieces.push("\\x" + hexByte(b));
+    let pieces = [];
+    var i = 0;
+    while (i < len(bytes)) {
+        let b = bytes[i];
+        if (b == 92) {
+            pieces.push("\\\\");
+        } else if (b == 10) {
+            pieces.push("\\n");
+        } else if (b == 9) {
+            pieces.push("\\t");
+        } else if (b == 13) {
+            pieces.push("\\r");
+        } else if (b >= 32 && b < 127) {
+            pieces.push(chr(b));
+        } else {
+            pieces.push("\\x" + hexByte(b));
+        }
+        i = i + 1;
     }
-    i = i + 1;
-  }
-  return pieces.join("");
+    return pieces.join("");
 }
 
 /** Escapes `text`, whose content is valid UTF-8, byte for byte. */
 fn escapeText(text: string): string {
-  return escapeBytes(source.utf8Bytes(text));
+    return escapeBytes(source.utf8Bytes(text));
 }
 
 /** One token as one line, without its trailing newline. */
 fn tokenLine(token: tok.Token): string {
-  var out = "${token.line}:${token.col}\t${token.kind}\t${escapeText(token.lexeme)}";
-  if (token.kind == "Int") {
-    out = out + "\tint=${token.intValue}";
-  }
-  if (token.neg) {
-    out = out + "\tneg=1";
-  }
-  if (token.kind == "Double" || token.kind == "Float") {
-    out = out + "\tbits=${token.bits}";
-  }
-  if (len(token.parts) > 0) {
-    out = out + "\tparts=${len(token.parts)}";
-    for part in token.parts {
-      let kind = part.isExpr ? "expr" : "lit";
-      out = out + "\tpart=${kind}:${part.line}:${part.col}:${escapeBytes(part.bytes)}";
+    var out = "${token.line}:${token.col}\t${token.kind}\t${escapeText(token.lexeme)}";
+    if (token.kind == "Int") {
+        out = out + "\tint=${token.intValue}";
     }
-  }
-  if (token.doc != "") {
-    out = out + "\tdoc=${token.docLine}:${token.docCol}:${escapeText(token.doc)}";
-  }
-  if (token.fileDoc != "") {
-    out = out + "\tfiledoc=${token.fileDocLine}:${token.fileDocCol}:${token.fileDocEndLine}:" +
-    escapeText(token.fileDoc);
-  }
-  return out;
+    if (token.neg) {
+        out = out + "\tneg=1";
+    }
+    if (token.kind == "Double" || token.kind == "Float") {
+        out = out + "\tbits=${token.bits}";
+    }
+    if (len(token.parts) > 0) {
+        out = out + "\tparts=${len(token.parts)}";
+        for part in token.parts {
+            let kind = part.isExpr ? "expr" : "lit";
+            out = out + "\tpart=${kind}:${part.line}:${part.col}:${escapeBytes(part.bytes)}";
+        }
+    }
+    if (token.doc != "") {
+        out = out + "\tdoc=${token.docLine}:${token.docCol}:${escapeText(token.doc)}";
+    }
+    if (token.fileDoc != "") {
+        out = out + "\tfiledoc=${token.fileDocLine}:${token.fileDocCol}:${token.fileDocEndLine}:" +
+        escapeText(token.fileDoc);
+    }
+    return out;
 }
 
 /** The lines of a whole token stream. */
 fn tokenLines(tokens: array): array {
-  let lines = [];
-  for token in tokens {
-    lines.push(tokenLine(token));
-  }
-  return lines;
+    let lines = [];
+    for token in tokens {
+        lines.push(tokenLine(token));
+    }
+    return lines;
 }
 
 /**
@@ -96,38 +96,38 @@ fn tokenLines(tokens: array): array {
  * that is not valid UTF-8.
  */
 fn astValue(value: any): string {
-  let kind = type(value);
-  if (kind == "bool") {
-    return value ? "1" : "0";
-  }
-  if (kind == "int") {
-    return "${value}";
-  }
-  if (kind == "array") {
-    return escapeBytes(value);
-  }
-  if (kind == "Pos") {
-    return "${value.line}:${value.col}";
-  }
-  if (kind == "TypeRef") {
-    return escapeText(value.dumped());
-  }
-  return escapeText(value);
+    let kind = type(value);
+    if (kind == "bool") {
+        return value ? "1" : "0";
+    }
+    if (kind == "int") {
+        return "${value}";
+    }
+    if (kind == "array") {
+        return escapeBytes(value);
+    }
+    if (kind == "Pos") {
+        return "${value.line}:${value.col}";
+    }
+    if (kind == "TypeRef") {
+        return escapeText(value.dumped());
+    }
+    return escapeText(value);
 }
 
 fn _appendAstLine(node: ast.Node, path: string, lines: array): void {
-  var line = path + "\t" + node.kind;
-  for entry in node.fields {
-    line = line + "\t${entry[0]}=" + astValue(entry[1]);
-  }
-  lines.push(line);
-  for entry in node.children {
-    if (len(entry) == 2) {
-      _appendAstLine(entry[1], path + "." + entry[0], lines);
-    } else {
-      _appendAstLine(entry[2], path + "." + entry[0] + "." + "${entry[1]}", lines);
+    var line = path + "\t" + node.kind;
+    for entry in node.fields {
+        line = line + "\t${entry[0]}=" + astValue(entry[1]);
     }
-  }
+    lines.push(line);
+    for entry in node.children {
+        if (len(entry) == 2) {
+            _appendAstLine(entry[1], path + "." + entry[0], lines);
+        } else {
+            _appendAstLine(entry[2], path + "." + entry[0] + "." + "${entry[1]}", lines);
+        }
+    }
 }
 
 /**
@@ -138,7 +138,7 @@ fn _appendAstLine(node: ast.Node, path: string, lines: array): void {
  * fell back to its default are exactly the difference a port makes.
  */
 fn astLines(root: ast.Node): array {
-  let lines = [];
-  _appendAstLine(root, "-", lines);
-  return lines;
+    let lines = [];
+    _appendAstLine(root, "-", lines);
+    return lines;
 }
