@@ -171,8 +171,11 @@ may change between minor versions.
   becomes three. A map literal is an expression and keeps the line it was
   written on (`{}`, `{a: 1}`, `{k: {}}`), so the empty-map idiom is untouched;
   the two are told apart by the token before the brace, and `docs/oskel-fmt.md`
-  lists the shapes. The corpus the gate owns is reformatted in the same change
-  (39 files, whitespace only, the same token stream everywhere).
+  lists the shapes. The body of an `enum`, `struct`, `interface` or `trait` is a
+  declaration list, so its `,` and `;` also end a line and
+  `struct Pair { first; second; }` becomes four. The corpus the gate owns is
+  reformatted in the same change (whitespace only, the same token stream
+  everywhere).
 
 ### Fixed
 - **`selfhost_ast_parity` names the corpus in batches.** The gate handed all

@@ -66,6 +66,22 @@ usage or I/O error, `65` the source does not lex, `74` the rewrite failed.
   A map literal is an expression, not a body, and keeps the line the author
   wrote: `let empty = {};`, `let one = {a: 1};` and `{k: {}}` stay where they
   are, however they are nested.
+
+  The body of an `enum`, `struct`, `interface` or `trait` is a declaration list
+  rather than a statement body: its `,` and `;` end a member, so each member
+  starts a line of its own.
+
+  ```oskel
+  enum Color {
+      RED,
+      GREEN
+  }
+
+  struct Pair {
+      first;
+      second;
+  }
+  ```
 - One space around the unambiguous binary operators (`=`, `+`, `-`, `*`, `/`,
   `%`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `&`, `|`, `^`, `<<`, `>>`, `**`,
   `??`, `=>` and the compound assignments).

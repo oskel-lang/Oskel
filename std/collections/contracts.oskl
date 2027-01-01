@@ -22,7 +22,8 @@
 /** The navigation surface shared by the comparator-ordered sets. */
 interface NavigableSet {
     /** True when `a` comes before `b` in this collection's order. */
-    fn less(a: any, b: any): bool;
+    fn less(a: any,
+    b: any): bool;
     /** True when the set holds no members. */
     fn isEmpty(): bool;
     /** Returns the first member; panics when empty. */
@@ -109,7 +110,10 @@ interface NavigableSet {
     }
 
     /** Returns the members in the requested comparator range. */
-    fn range(low: any, lowInclusive: bool, high: any, highInclusive: bool): array {
+    fn range(low: any,
+    lowInclusive: bool,
+    high: any,
+    highInclusive: bool): array {
         let out = [];
         for value in self.toArray() {
             let aboveLow = lowInclusive ? !self.less(value, low) : self.less(low, value);
@@ -125,7 +129,8 @@ interface NavigableSet {
 /** The navigation surface shared by the comparator-ordered maps. */
 interface NavigableMap {
     /** True when `a` comes before `b` in this map's key order. */
-    fn less(a: any, b: any): bool;
+    fn less(a: any,
+    b: any): bool;
     /** Returns a copy of the keys in comparator order. */
     fn keys(): array;
     /** Returns a copy of the `[key, value]` entries in key order. */
@@ -264,7 +269,10 @@ interface NavigableMap {
     }
 
     /** Returns the entries in the requested key range. */
-    fn rangeEntries(low: any, lowInclusive: bool, high: any, highInclusive: bool): array {
+    fn rangeEntries(low: any,
+    lowInclusive: bool,
+    high: any,
+    highInclusive: bool): array {
         let out = [];
         for entry in self.entries() {
             let key = entry[0];

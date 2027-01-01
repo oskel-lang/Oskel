@@ -9,7 +9,11 @@
 import std.uuid;
 
 enum AccountType {
-    Asset, Liability, Equity, Income, Expense
+    Asset,
+    Liability,
+    Equity,
+    Income,
+    Expense
 }
 
 fn typeName(kind: AccountType): string {
