@@ -117,6 +117,49 @@ bool analyzeFieldBuilder(const Bytecode& proto, FieldBuilderShape& out) {
   return true;
 }
 
+bool analyzeMapLiteral(const Bytecode& proto, std::size_t start, FieldBuilderShape& out) {
+  out = FieldBuilderShape{};
+  // A `$class$fields$` builder is `analyzeFieldBuilder`'s shape and the class
+  // path owns it (it also has to close on the `DECLLOCAL`); taking it here would
+  // move a class's counters without changing what the image does.
+  if (proto.name.rfind(kFieldsPrefix, 0) == 0) return false;
+  if (start >= proto.code.size()) return false;
+  const Instruction& newTable = proto.code[start];
+  if (newTable.op != OpCode::NEWTABLE || newTable.c != 1) return false;
+  if (newTable.b <= 0) return false;
+  std::size_t i = start + 1;
+  std::vector<std::pair<int, int>> entries;
+  std::unordered_set<std::string> keys;
+  while (i + 1 < proto.code.size() && proto.code[i].op == OpCode::LOADK) {
+    const Instruction& load = proto.code[i];
+    const Instruction& store = proto.code[i + 1];
+    if (store.op != OpCode::SETTABLE || store.a != load.a || store.b != newTable.a ||
+        store.c >= 0) {
+      return false;
+    }
+    const std::size_t keyIndex = static_cast<std::size_t>(-store.c - 1);
+    if (keyIndex >= proto.constants.size()) return false;
+    const Value& key = proto.constants[keyIndex];
+    if (!key.isStr()) return false;
+    if (!keys.insert(key.asStr()).second) return false;  // a duplicated key
+    const std::size_t valueIndex = static_cast<std::size_t>(load.b);
+    if (valueIndex >= proto.constants.size()) return false;
+    const Value& value = proto.constants[valueIndex];
+    if (!value.isNil() && !value.isBool() && !value.isInt() && !value.isFloat() &&
+        !value.isDouble() && !value.isStr()) {
+      return false;
+    }
+    entries.emplace_back(load.b, static_cast<int>(keyIndex));
+    i += 2;
+  }
+  if (entries.empty()) return false;
+  if (entries.size() != static_cast<std::size_t>(newTable.b)) return false;
+  out.tableRegister = newTable.a;
+  out.fields = std::move(entries);
+  out.end = i;
+  return true;
+}
+
 namespace {
 // The constant a `GETGLOBAL` or a `LOADK` names, or empty when the instruction
 // is not one of those or its operand is not a string.

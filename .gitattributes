@@ -19,3 +19,15 @@
 *.ico binary
 *.icns binary
 *.pdf binary
+
+# github.com renders a file only through a grammar Linguist knows, and Oskel is
+# not in `lib/linguist/languages.yml` (`docs/BACKLOG.md` §20 #80), so without
+# this an `.oskl` file is shown as plain text. Naming an unregistered language
+# here is worse than naming none -- `BlobHelper#language` resolves the value
+# through the registry and answers nil when it misses -- so the interim pins the
+# closest registered grammar, and `linguist-detectable=false` keeps
+# `include_in_language_stats?` false so this tree stays a C++ engine instead of
+# reporting 1349 JavaScript files. Both halves are temporary: the registration
+# removes them, and until then a file header that says "JavaScript" is the
+# approximation, not the language.
+*.oskl linguist-language=JavaScript linguist-detectable=false

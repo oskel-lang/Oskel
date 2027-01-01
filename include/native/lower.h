@@ -161,6 +161,18 @@ struct LoweredChunk {
    */
   std::size_t initInlines = 0;
   /**
+   * `push` call sites written out as a store into the receiver's items block
+   * (PHASE 14.8, PHASE 14.25). Invisible in behaviour by design -- the full and
+   * wrong-receiver cases take the helper -- so a test asks this counter.
+   */
+  std::size_t inlinePushes = 0;
+  /**
+   * Map literals whose constant entries were written in place instead of one
+   * `map.set` call per entry (PHASE 14.26). Invisible in behaviour, so a test
+   * asks this counter.
+   */
+  std::size_t mapLiteralsFilled = 0;
+  /**
    * Call sites that went through the scalar entry, and the protos with at least
    * one parameter the chunk proved always holds its declared `int`/`double`
    * (BACKLOG item 42c). Both are invisible in behaviour by design -- the same

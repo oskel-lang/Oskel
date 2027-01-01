@@ -888,6 +888,33 @@ the ones that only ever had a one-line record.
    worker runs. `oskel.build_hosted_thread_gc` runs it as a hosted image, whose
    arena has no collector, so the totals are the contract both engines share.
 
+81. **[P2]** A map literal cost one `map.set` call per entry. `{a: 1, b: 2}`
+    emitted a `NEWTABLE` and one `SETTABLE` each, and every store is
+    `oskel_member_set`: a call, a key canonicalisation, a name scan and a growth
+    check, 19 ns per entry against the 3 a store costs. The literal is the same
+    *shape* a `$class$fields$Name` builder has -- a fresh map, then one
+    `LOADK` + `SETTABLE` pair per entry with constant values -- so
+    `analyzeMapLiteral` (beside `analyzeFieldBuilder`, whose `FieldBuilderShape`
+    it reuses) matches it and both emitters run the one
+    `emitFieldBuilderBody`: one allocation, then the entries in declaration
+    order, which is exactly what the helper would insert.
+
+    The refusals are the contract. A value that is not a constant (a variable, a
+    container, an expression), a computed key, an entry count that disagrees
+    with the pairs, a duplicated key -- the helper keeps the last value and the
+    fill would write both entries -- and any `$class$fields$` proto (the class
+    path owns those, and its counters keep their meaning) all keep their calls.
+    The instruction loop records the pair indices it consumed in the set the
+    concat chain already uses, and the IR skips the `MemberSet` rows by their
+    bytecode position, the same set the class fill consults.
+    `LoweredChunk::mapLiteralsFilled` is what `lower_test` asserts, in both
+    emitters, and `tests/native_build_map_literal.oskl` pins the values, the
+    entry order, the duplicate rule and every refused shape against the VM
+    (PHASE 14.26).
+
+    Measured on a 200 000-iteration loop building `{x: 1, y: 2}` and reading one
+    field: 13 -> 7 ms, the IR and the bytecode emitter equal to the millisecond.
+
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 12. **[P2]** An abandoned chunk is never unmapped, and it is what a growing
@@ -931,6 +958,29 @@ the ones that only ever had a one-line record.
     abandons, and the reservation is counted against the ceiling. It stays
     rejected; what closes the rest of the gap is the specialized `int` array
     (`docs/BACKLOG.md` §9 item 11).
+
+### 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
+
+80. **[P2]** The IR emitter did not write `push` inline. `xs.push(v)` into spare
+    capacity is the store `xs[len] = v` already is, and the bytecode emitter has
+    written it inline since PHASE 14.8 -- but the IR's `Call` row sent every
+    fused member call to `oskel_bound_call`, the name dispatch over the
+    receiver's 25 selectors. The IR is the default emitter, so the fast path was
+    paid for and never used: `arrays` cost 8.00 ms under the IR against 6.33
+    under the bytecode emitter on the same source.
+
+    The store is now one free function, `emitInlinePush`, called by both rows.
+    That is also what the int32 refinement needed: the old bytecode copy wrote a
+    16-byte `AotValue` unconditionally and only escaped corrupting a specialized
+    block because the kind bits make the capacity word negative, so the signed
+    room test sent every `int` array to the helper. It tests the kind now and
+    writes 4, 8 or 16 bytes, with the fit test the helper uses for `int32`;
+    anything else takes the helper, which widens or converts and keeps the
+    method's return value and errors (PHASE 14.25).
+
+    Measured on `arrays` (Release, best of nine, whole process): the IR 8.00 ->
+    5.39 ms, the bytecode emitter 6.33 -> 4.12, checksum unchanged.
+    `LoweredChunk::inlinePushes` is what `lower_test` asserts, in both emitters.
 
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
