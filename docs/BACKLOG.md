@@ -2110,6 +2110,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     to cover, which is the "hang" as much as the loop is. A ceiling on that
     doubling for a small request is worth having independently of the rest.
 
+    **A ceiling on that doubling was tried and reverted (2026-12-28).** Capping
+    the growth at `64 * (size + reserve)` does bound the mapping -- the
+    reproducer's address space fell from 2 GiB to 32 MiB and it finished in
+    4.8 s instead of hanging -- but it is a bound on the *mapping*, not on the
+    work: a small request no longer doubles, so a chunk that has to hold
+    megabytes of live data becomes a run of 1 MiB chunks, and
+    `oskel.build_binary_arena_release_limit` (a ~1.4 MB render per iteration
+    under a 48 MiB ceiling) went red needing 64 MiB. Adding a 32 MiB floor to
+    the cap restores that fixture and makes the storm *slower* (8.6 s), because
+    every collection now walks chunks up to the floor. So the growth rule's job
+    is to converge on a workload, and deriving its ceiling from a single
+    allocation's size is the wrong shape: what removes the storm is the reuse
+    (the request being served from the free list), not a smaller chunk. Worth
+    keeping from the experiment: the reproducer is **layout-sensitive** -- the
+    same program with a doc comment added ran in 5 ms -- which is why no fixture
+    can pin the hang, and why this item's assertion has to be a red test with a
+    fixed shape once the reuse lands.
+
     What unblocks it: observability inside the emitted collector, which has
     none today -- that is why this had to be found with `ptrace` and
     `objdump`. A debug switch that prints a chunk's footer (`base`, `length`,
