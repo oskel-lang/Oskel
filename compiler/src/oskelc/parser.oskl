@@ -852,6 +852,11 @@ class Parser {
         info.doc = doc["text"];
         info.docLine = doc["line"];
         info.docCol = doc["col"];
+        // The class name is a type inside its own body: a method may return
+        // `String` or take one, and the members are parsed before the record is
+        // finished. Registering it here is what the C++ parser's `classNames_`
+        // does before it reads the body.
+        self.classes[name.lexeme] = info;
         var seenFields = {};
         var seenMethods = {};
         while (!self.check("RBrace")) {
@@ -2354,7 +2359,8 @@ class Parser {
         if (self.check("Lt")) {
             return self.refuse(self.ahead(), "a generic type application");
         }
-        if (!_isKnownTypeName(name) && !_contains(self.typeParams, name)) {
+        if (!_isKnownTypeName(name) && !_contains(self.typeParams, name) &&
+        !self.classes.has(name)) {
             panic(_failure(token, "unknown type name, found '${name}'"));
         }
         var nullable = false;

@@ -830,6 +830,17 @@ run(SUITE, () => {
         failure("print(super.x);\n").message);
     });
 
+    test("a class name is a type inside its own body", () => {
+        // `fn upper(): S` is what `std.lang.String` writes. The members are parsed
+        // before the class record is finished, so the name has to be a type from
+        // the first member on -- and a name the module never declares is still
+        // refused.
+        let lines = dumpLines("class S {\n  t: string;\n  fn upper(): S { return self; }\n}\n");
+        assertTrue(hasLine(lines, ".stmt.2.classMethod.0\tClassMethodSig\tname=upper\tret=S"));
+        assertEqual("unknown type name, found 'T'",
+        failure("class S {\n  fn f(): T { return 1; }\n}\n").message);
+    });
+
     test("a child's init may change the parent's arity, a method may not", () => {
         assertTrue(parse("class A {\n  fn init() {}\n}\n" +
         "class B extends A {\n  fn init(v: int) { super(); }\n}\n").ok);
