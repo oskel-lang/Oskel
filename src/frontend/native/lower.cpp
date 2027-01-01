@@ -6180,6 +6180,7 @@ struct ProgramImage {
   std::vector<StringConstant> stringConstants;
   std::size_t instanceBuilds = 0;
   std::size_t inlinePushes = 0;
+  std::size_t mapLiteralsFilled = 0;
   std::size_t scalarEntryCalls = 0;
   std::size_t fusedCompareBranches = 0;
   std::size_t homedSlots = 0;
@@ -6287,6 +6288,16 @@ struct ProgramImage {
                   bool isRoot);
   /** A child proto's whole body: prologue, arity, parameters, blocks, epilogue. */
   void emitIrFunctionBody(const Bytecode& fn);
+  /**
+   * A map literal whose entries are constants, written in place (PHASE 14.26):
+   * one allocation, then the entries, instead of one `map.set` call each. The
+   * entry stores are recorded in `skipped` so the instruction loop passes over
+   * them. Answers whether it emitted the site.
+   */
+  bool emitMapLiteralFill(CodeGen& cg, const Bytecode& proto, std::size_t index,
+                          const std::unordered_set<std::size_t>& jumpTargets,
+                          std::unordered_set<std::size_t>& skipped,
+                          const AotRuntimeHandles& rt, std::vector<StringConstant>& stringConstants);
   /** The chunk the caller asked for. */
   LoweredChunk finish();
 
@@ -7261,6 +7272,10 @@ void ProgramImage::emitRootChunk() {
           // previous `ADD` left in `rdi:rsi` is still the one the consumer reads.
           continue;
         }
+        if (emitMapLiteralFill(cg, proto, i, jumpTargets, rootSkipped, rt, stringConstants)) {
+          carrySlot = -1;
+          continue;
+        }
         lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                          displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                          jumpTargets.count(i) != 0, rootFusedMembers, rootCacheSlots,
@@ -7709,6 +7724,10 @@ void ProgramImage::emitFunctionBodies() {
         carrySlot = -1;
         continue;
       }
+      if (emitMapLiteralFill(cg, fn, i, jumpTargets, fnSkipped, rt, stringConstants)) {
+        carrySlot = -1;
+        continue;
+      }
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, fnChecked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, fnFusedMembers, fnCacheSlots, hasInlineCaches,
@@ -7799,6 +7818,27 @@ IrFrame ProgramImage::irFrameOf(const ir::Function& fn) const {
   return frame;
 }
 
+bool ProgramImage::emitMapLiteralFill(CodeGen& cg, const Bytecode& proto, std::size_t index,
+                                      const std::unordered_set<std::size_t>& jumpTargets,
+                                      std::unordered_set<std::size_t>& skipped,
+                                      const AotRuntimeHandles& rt,
+                                      std::vector<StringConstant>& stringConstants) {
+  if (index >= proto.code.size() || proto.code[index].op != OpCode::NEWTABLE) return false;
+  if (jumpTargets.count(index) != 0) return false;
+  FieldBuilderShape literal;
+  if (!analyzeMapLiteral(proto, index, literal)) return false;
+  // Nothing may enter the middle of the run: its stores no longer exist.
+  for (std::size_t k = index + 1; k < literal.end; ++k) {
+    if (jumpTargets.count(k) != 0) return false;
+  }
+  const int dst = proto.code[index].a;
+  emitFieldBuilderBody(cg, proto, literal, rt, stringConstants,
+                       [&] { storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx); });
+  for (std::size_t k = index + 1; k < literal.end; ++k) skipped.insert(k);
+  ++mapLiteralsFilled;
+  return true;
+}
+
 void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, const FrameInfo& frame,
                               bool isRoot) {
   const IrFrame layout = irFrameOf(fn);
@@ -7844,6 +7884,25 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   FieldBuilderShape inPlaceFill;
   const bool fillsInPlace = analyzeFieldBuilder(proto, inPlaceFill);
   std::unordered_set<std::uint32_t> inPlaceStores;
+  // PHASE 14.26: a map literal whose entries are constants is filled in place
+  // too -- `{a: 1, b: 2}` is one allocation and two entry stores instead of two
+  // `map.set` calls. The analysis is the bytecode shape (emitter-independent)
+  // and the `MemberSet` rows it covers are skipped by their bytecode position.
+  std::unordered_map<std::uint32_t, FieldBuilderShape> mapFills;
+  {
+    const std::unordered_set<std::size_t> literalTargets = jumpTargetIndices(proto);
+    for (std::size_t k = 0; k < proto.code.size(); ++k) {
+      if (proto.code[k].op != OpCode::NEWTABLE || literalTargets.count(k) != 0) continue;
+      FieldBuilderShape shape;
+      if (!analyzeMapLiteral(proto, k, shape)) continue;
+      bool entered = false;
+      for (std::size_t j = k + 1; j < shape.end; ++j) {
+        entered = entered || literalTargets.count(j) != 0;
+      }
+      if (entered) continue;
+      mapFills.emplace(static_cast<std::uint32_t>(k), std::move(shape));
+    }
+  }
   if (fillsInPlace) {
     for (std::size_t k = 1; k + 1 < proto.code.size(); k += 2) {
       if (proto.code[k].op == OpCode::LOADK && proto.code[k + 1].op == OpCode::SETTABLE) {
@@ -8648,6 +8707,19 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.callLabel(rt.arenaRewind);
           break;
         case ir::Op::NewTable:
+          if (const auto literal = mapFills.find(static_cast<std::uint32_t>(inst.bc));
+              literal != mapFills.end()) {
+            for (std::size_t k = static_cast<std::size_t>(inst.bc) + 1; k < literal->second.end;
+                 ++k) {
+              if (proto.code[k].op == OpCode::SETTABLE) {
+                inPlaceStores.insert(static_cast<std::uint32_t>(k));
+              }
+            }
+            emitFieldBuilderBody(cg, proto, literal->second, rt, stringConstants,
+                                 [&] { storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx); });
+            ++mapLiteralsFilled;
+            break;
+          }
           if (fillsInPlace && inst.bc == 0 && inst.imm == 1) {
             emitFieldBuilderBody(cg, proto, inPlaceFill, rt, stringConstants,
                                  [&] { storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx); });
@@ -9367,6 +9439,7 @@ LoweredChunk ProgramImage::finish() {
   result.functions = std::move(unwind);
   result.instanceBuilds = instanceBuilds;
   result.inlinePushes = inlinePushes;
+  result.mapLiteralsFilled = mapLiteralsFilled;
   result.initInlines = initInlines;
   result.scalarEntryCalls = scalarEntryCalls;
   result.fusedCompareBranches = fusedCompareBranches;

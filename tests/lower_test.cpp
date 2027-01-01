@@ -461,6 +461,17 @@ static void testConstructorWritesOutTrivialInit() {
         "a two-argument push keeps the helper");
   check(lowerSource("var xs = [];\nvar m = xs.pop;\nprint(m);\n").inlinePushes == 0,
         "a method read as a value keeps the helper");
+
+  // A map literal whose entries are constants is filled in place by both
+  // emitters (PHASE 14.26); every shape the analysis refuses keeps the calls.
+  check(lowerSource("var m = {a: 1, b: 2};\nprint(m);\n").mapLiteralsFilled == 1,
+        "a literal of constant entries is filled in place");
+  check(lowerSource("var m = {};\nprint(m);\n").mapLiteralsFilled == 0,
+        "an empty literal keeps the call");
+  check(lowerSource("var n = 2;\nvar m = {a: n};\nprint(m);\n").mapLiteralsFilled == 0,
+        "a value that is not a constant keeps the calls");
+  check(lowerSource("var m = {a: 1, a: 2};\nprint(m);\n").mapLiteralsFilled == 0,
+        "a duplicated key keeps the calls");
 }
 
 static void testImageIsSelfContained() {
