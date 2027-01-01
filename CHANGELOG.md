@@ -154,6 +154,13 @@ may change between minor versions.
   regenerating one does not reintroduce the old indentation.
 
 ### Fixed
+- **`selfhost_ast_parity` runs the corpus once, in chunks.** Merging the
+  batching change into the chunking one kept both copies of the second half of
+  the harness, and the leftover block handed `--dump-ast` an undefined
+  `${batch}` -- so the self-hosted compiler exited 64 with `oskelc-oskl: no
+  input file` and the gate failed on every runner with a message naming
+  `files ..836`. The dead block is gone; the chunk loop above it is the one
+  that runs both sides and compares them, and the gate is green again.
 - **`selfhost_ast_parity` names the corpus in batches.** The gate handed all
   837 files of `compiler/tests/ast_corpus.txt` to one command line, which is
   27 000 characters of paths before the repository prefix is added and past

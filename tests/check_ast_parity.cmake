@@ -113,17 +113,4 @@ while(index LESS file_count)
   math(EXPR index "${last} + 1")
 endwhile()
 
-  execute_process(
-    COMMAND ${CMAKE_COMMAND} -E env
-      "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
-      "${OSKEL_EXE}" "${entry}" --dump-ast ${batch}
-    OUTPUT_FILE "${WORK_DIR}/selfhost.dump"
-    ERROR_VARIABLE selfhost_errors
-    RESULT_VARIABLE selfhost_status)
-  if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
-    message(FATAL_ERROR
-      "check_ast_parity: the self-hosted parser exited ${selfhost_status} "
-      "on files ${first}..${last}\n${selfhost_errors}")
-  endif()
-
 message(STATUS "check_ast_parity: ${file_count} files identical")
