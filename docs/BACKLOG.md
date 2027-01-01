@@ -2180,21 +2180,47 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     limit -- the sweep, from a block end, or the grow path. The next step is to
     find which, with the probe in hand.
 
-    What unblocks it: observability inside the emitted collector, which has
-    none today -- that is why this had to be found with `ptrace` and
-    `objdump`. A debug switch that prints a chunk's footer (`base`, `length`,
-    `limit`, `freeTop`, `top`, `prev`) and the first block the walk sees, once
-    per collection, is the same dump the poisoning checker in §6 #72 wants.
-    The second half is a decision this item leaves open on purpose: a rewind
-    clamps its mark *up* to `freeTop`, and once a sweep has freed a block
-    `freeTop` sits near the chunk's top, so a marked loop can never reuse the
-    space it frees. Dropping the free list on such a rewind is memory-safe by
-    construction (every block on it is dead and already handed to whoever asks
-    first) and would give the loop its reuse back, but it is the collector's
-    design and not a patch: `emitArenaRewindBody` is a leaf that would have to
-    clear `kGcFree`/`kGcLarge` through the footer's state pointer, and the
-    exposure to a pointer the conservative mark missed (§6 #72) is the thing to
-    reason about before, not after.
+    The inside view is `$OSKEL_ARENA_DEBUG` (below), and the two are
+    complementary: the probe reads a *live* process at any moment through
+    `ptrace`, which no Windows runner has, while the dump is one line per
+    collection printed by the image itself on every target.
+
+    **The observability landed (2027-01-01).** `$OSKEL_ARENA_DEBUG=1` in the
+    *compiler's* environment makes `oskel build` emit `oskel_arena_debug` and
+    call it at the collector's entry, which writes one line per collection to
+    stderr:
+
+    ```
+    arena: base=… length=… limit=… freeTop=… top=… prev=… live=… first=…
+    ```
+
+    `base`/`length`/`limit`/`freeTop`/`top`/`prev` are the current chunk's
+    footer, `live` the state block's live byte count after the last sweep and
+    `first` the header word of the chunk's first block (payload size in bits
+    3..63, bit 0 the mark). It is a compile-time decision, not a branch: an
+    image built without the switch is byte-for-byte what it was
+    (`freestanding_test` and `freestanding_test.bytecode` pin that), and
+    `oskel.arena_debug_dump` (`tests/arena_debug_case.cmake`) asserts all three
+    sides -- nothing on stderr without it, the documented fields with it, and a
+    different image either way. `tests/native_build_arena_debug.oskl` is the
+    collection-forcing fixture, also on the VM/AOT parity list.
+
+    **What it already shows on the reproducer**, which is the item's own
+    diagnosis made visible: the first collection reports `freeTop=0` and the
+    second `freeTop` within a few hundred bytes of `limit` and `top` -- once a
+    sweep frees a block, `freeTop` sits at the chunk's top, so a rewind that
+    clamps its mark *up* to it can never hand the loop back the space it freed.
+    Three collections in the fixture's 40 000 allocations, all in the first
+    1 MiB chunk.
+
+    What remains is the decision this item leaves open on purpose: dropping the
+    free list on such a rewind is memory-safe by construction (every block on it
+    is dead and already handed to whoever asks first) and would give the loop
+    its reuse back, but it is the collector's design and not a patch:
+    `emitArenaRewindBody` is a leaf that would have to clear `kGcFree`/`kGcLarge`
+    through the footer's state pointer, and the exposure to a pointer the
+    conservative mark missed (§6 #72) is the thing to reason about before, not
+    after. The dump above is what that reasoning gets to be checked against.
 
     Do not "fix" it by making the instance loop eligible for the loop mark, by
     disabling the collector, or by leaving the second loop unmarked: each one

@@ -1180,6 +1180,18 @@ what is not true rather than reporting it as a caveat:
   reclaimed too (1M JSON lines: 1.08 GB -> ~10 MB). The design record, including
   the rules each crash taught, is `docs/phase14-arena-design.md`; do not
   reintroduce a statement here that the collector makes false.
+  **`$OSKEL_ARENA_DEBUG=1` in the compiler's environment is the collector's only
+  observability**: the build then emits `oskel_arena_debug` and calls it at the
+  collector's entry, so every collection writes one stderr line with the current
+  chunk's footer (`base`, `length`, `limit`, `freeTop`, `top`, `prev`), the live
+  byte count and the first block's header. It is compile-time, so an image built
+  without it keeps its bytes (`freestanding_test` pins that) and the switch is
+  what BACKLOG §6 #72 and #82 are to be diagnosed with; `oskel.arena_debug_dump`
+  covers the three sides. It complements `tools/gc_probe.py` (CTest
+  `oskel.gc_probe`), which reads a *live* image from outside through `ptrace`
+  and so cannot run on Windows, while the dump runs on every target. Its numbers go through the
+  image's `writeInt`, not `emitWriteUnsignedDecimal`, which builds digits from
+  its caller's `[rbp-16]` and would overwrite the first saved register.
   A proto rewinds the cursor to its entry mark on return when
   nothing it allocates can outlive the frame: it has no
   `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE`, and every `CALL` targets a
