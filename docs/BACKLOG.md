@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 7 | 3 | 34 | 10 |
-| | **Total** | **0** | **11** | **31** | **18** | **239** | **60** |
+| 20 | Tooling and project | 0 | 0 | 7 | 4 | 34 | 11 |
+| | **Total** | **0** | **11** | **31** | **19** | **239** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2348,3 +2348,26 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     unblocks it is that pull request landing: reformat `compiler/`, add it to
     the `oskel.fmt_corpus` command, and check `oskel-fmt --check compiler` in
     the same change.
+
+80. **[P3] GitHub does not know Oskel, so an `.oskl` file is shown as plain
+    text.** github.com takes a file's label, colour and grammar from Linguist
+    (`github-linguist/linguist`), and a language missing from
+    `lib/linguist/languages.yml` gets none of the three. `.gitattributes` does
+    not work around it: `linguist-language` is resolved through the registry
+    (`BlobHelper#language` -> `Language.find_by_alias`), so an unknown name
+    answers *nil* and removes the highlighting instead of setting one -- which
+    is why the tree names `JavaScript` in the interim and not `Oskel`. The
+    submission itself is written out in `docs/linguist.md` -- the `languages.yml`
+    entry with the id `script/update-ids` generates, the `script/add-grammar`
+    run against `oskel-lang/oskel-vscode` (grammar `syntaxes/oskel.tmLanguage.json`,
+    `scopeName: source.oskl`, MIT, which passes their licence allowlist), the
+    two samples and the filled pull-request template. What blocks it is
+    Linguist's usage policy, not the work: an extension is accepted at 2000
+    indexed files from a spread of owners, with the owner's own repositories
+    filtered out of the assessment. GitHub search answered 1316 `.oskl` files
+    on 2027-01-01, 1294 of them under `oskel-lang` -- 31 outside the
+    organisation, and the first 100 hits all in `oskel-lang/Oskel` -- so a pull
+    request today would be closed as a hobby language. What unblocks it is
+    `.oskl` files in programs this organisation does not own; then
+    `docs/linguist.md` is applied as it stands, and the `.gitattributes` line
+    that pins `.oskl` to the JavaScript grammar goes with it.
