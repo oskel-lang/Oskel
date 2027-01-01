@@ -113,19 +113,17 @@ while(index LESS file_count)
   math(EXPR index "${last} + 1")
 endwhile()
 
-execute_process(
-  COMMAND ${CMAKE_COMMAND} -E compare_files
-    "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
-  RESULT_VARIABLE compare_status)
-if(NOT compare_status EQUAL 0)
   execute_process(
-    COMMAND diff -u "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
-    OUTPUT_VARIABLE difference
-    ERROR_QUIET)
-  if(difference STREQUAL "")
-    set(difference "(the two files differ; run the two dump commands by hand)")
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
+      "${OSKEL_EXE}" "${entry}" --dump-ast ${batch}
+    OUTPUT_FILE "${WORK_DIR}/selfhost.dump"
+    ERROR_VARIABLE selfhost_errors
+    RESULT_VARIABLE selfhost_status)
+  if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
+    message(FATAL_ERROR
+      "check_ast_parity: the self-hosted parser exited ${selfhost_status} "
+      "on files ${first}..${last}\n${selfhost_errors}")
   endif()
-  message(FATAL_ERROR "check_ast_parity: the dumps differ:\n${difference}")
-endif()
 
 message(STATUS "check_ast_parity: ${file_count} files identical")

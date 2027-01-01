@@ -18,6 +18,24 @@ print("spawn", child.pid > 0, proc.isAlive(child));
 print("terminated", proc.terminate(child));
 print("gone", proc.isAlive(child));
 
+// The liveness probe must not depend on the child having reached `setsid`:
+// asking only for the session it has not created yet reported a live child as
+// gone on a loaded runner. Eight probes back to back make that race far more
+// likely to show up than the single one above, and cannot fail when the probe
+// is right.
+let quick = os.isWindows() ? "ping -n 3 127.0.0.1 > NUL" : "sleep 1";
+var live = 0;
+var rounds = 0;
+while (rounds < 8) {
+    let probe = proc.spawnProcess(quick);
+    if (proc.isAlive(probe)) {
+        live = live + 1;
+    }
+    _ = proc.terminate(probe);
+    rounds = rounds + 1;
+}
+print("probes", live, rounds);
+
 let writer = proc.spawnProcess(write);
 print("writer", proc.wait(writer, 5000));
 print("file", fs.readText(path).trim());
