@@ -17,12 +17,16 @@
 #   -DOSKEL_LINKER=own closes the library with the project's own linker
 #     (`--linker own`, PHASE 10.6) instead of the host C compiler. The caller is
 #     still C: only the library build stops needing a toolchain.
+#   -DOSKEL_LOADER=<the C program that opens the library itself>
+#     The own linker writes no import library, so this caller resolves the
+#     entry points at run time (`LoadLibraryA`/`dlopen`) instead of linking
+#     against them. It is passed the library path as its first argument.
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME OR
-   NOT DEFINED OSKEL_HELPER)
+   (NOT DEFINED OSKEL_HELPER AND NOT DEFINED OSKEL_LOADER))
   message(FATAL_ERROR
-    "build_library_shared.cmake requires OSKEL_EXE, OSKEL_SCRIPT, OSKEL_HELPER and "
-    "OSKEL_TEST_NAME")
+    "build_library_shared.cmake requires OSKEL_EXE, OSKEL_SCRIPT, OSKEL_TEST_NAME and "
+    "either OSKEL_HELPER or OSKEL_LOADER")
 endif()
 if(NOT DEFINED OSKEL_EXPECTED_OUTPUT)
   set(OSKEL_EXPECTED_OUTPUT "export_fn library ok")
@@ -62,6 +66,10 @@ if(NOT EXISTS "${lib}")
   message(FATAL_ERROR "oskel build --emit-shared did not create '${lib}'")
 endif()
 
+if(DEFINED OSKEL_LOADER AND NOT OSKEL_LOADER STREQUAL "")
+  set(OSKEL_HELPER "${OSKEL_LOADER}")
+endif()
+
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
   include("${CMAKE_CURRENT_LIST_DIR}/hosted_cc.cmake")
   oskel_prepare_hosted_cc()
@@ -70,7 +78,30 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     message(FATAL_ERROR "build_library_shared.cmake found no Windows C compiler")
   endif()
   set(out "${dir}/caller.exe")
-  if("$ENV{OSKEL_CC_KIND}" STREQUAL "msvc")
+  if(DEFINED OSKEL_LOADER AND NOT OSKEL_LOADER STREQUAL "")
+    # No import library: the caller opens the DLL by path, and nothing links it
+    # against `expfn.lib`.
+    if("$ENV{OSKEL_CC_KIND}" STREQUAL "msvc")
+      if(cc_prepared MATCHES "\\.bat$")
+        set(cc_load cmd /c call "${cc_prepared}")
+      else()
+        set(cc_load "${cc_prepared}")
+      endif()
+      execute_process(
+        COMMAND ${cc_load} /MT "/Fe${out}" "${OSKEL_HELPER}" /link /SUBSYSTEM:CONSOLE
+                libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib
+        RESULT_VARIABLE cc_exit
+        OUTPUT_VARIABLE cc_out
+        ERROR_VARIABLE cc_err)
+    else()
+      execute_process(
+        COMMAND "${cc_prepared}" -o "${out}" "${OSKEL_HELPER}" -lm
+        RESULT_VARIABLE cc_exit
+        OUTPUT_VARIABLE cc_out
+        ERROR_VARIABLE cc_err)
+    endif()
+    set(run_args "${lib}")
+  elseif("$ENV{OSKEL_CC_KIND}" STREQUAL "msvc")
     if(cc_prepared MATCHES "\\.bat$")
       set(cc_link cmd /c call "${cc_prepared}")
     else()
@@ -105,13 +136,22 @@ else()
   if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     set(helper_arch -arch x86_64)
   endif()
-  execute_process(
-    COMMAND "${CC_BIN}" ${helper_arch} -o "${out}" "${OSKEL_HELPER}" -L${dir} -lexpfn
-            "-Wl,-rpath,${dir}" -lm
-    RESULT_VARIABLE cc_exit
-    OUTPUT_VARIABLE cc_out
-    ERROR_VARIABLE cc_err
-  )
+  if(DEFINED OSKEL_LOADER AND NOT OSKEL_LOADER STREQUAL "")
+    execute_process(
+      COMMAND "${CC_BIN}" ${helper_arch} -o "${out}" "${OSKEL_HELPER}" -ldl -lm
+      RESULT_VARIABLE cc_exit
+      OUTPUT_VARIABLE cc_out
+      ERROR_VARIABLE cc_err)
+    set(run_args "${lib}")
+  else()
+    execute_process(
+      COMMAND "${CC_BIN}" ${helper_arch} -o "${out}" "${OSKEL_HELPER}" -L${dir} -lexpfn
+              "-Wl,-rpath,${dir}" -lm
+      RESULT_VARIABLE cc_exit
+      OUTPUT_VARIABLE cc_out
+      ERROR_VARIABLE cc_err
+    )
+  endif()
 endif()
 if(NOT cc_exit EQUAL 0)
   message(FATAL_ERROR
@@ -123,7 +163,7 @@ endif()
 # without Rosetta, so it stops after the link.
 if(NOT DEFINED OSKEL_SKIP_RUN OR NOT OSKEL_SKIP_RUN)
   execute_process(
-    COMMAND "${out}"
+    COMMAND "${out}" ${run_args}
     RESULT_VARIABLE run_exit
     OUTPUT_VARIABLE run_stdout
     ERROR_VARIABLE run_stderr

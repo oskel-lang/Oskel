@@ -134,7 +134,20 @@ differences: no `_start`, no `PT_INTERP` and `e_entry` 0; `DF_1_NOW` instead of
 indexing only what the library defines so a consumer asking for an imported
 name is not handed the import. A copy relocation cannot exist in a shared
 library -- the data lives in the consumer -- so a data import is refused by
-name. macOS and Windows still need the host linker.
+name.
+
+On `x86_64-windows-win64` the own linker writes the DLL itself (PHASE 10.3f).
+The export table is the piece the host linker used to contribute: an
+`IMAGE_EXPORT_DIRECTORY` in `.idata`, naming the output file as the module, with
+ordinal base 1 and one entry per `export fn` plus `oskel_module_init` in three
+arrays -- the address table, the name pointer table and the ordinal table.
+`GetProcAddress` binary-searches the names, so they are sorted and the ordinal
+table is what keeps each one pointing at its own address. Two other differences
+follow from the image being mapped by the loader instead of by the kernel at a
+fixed base: `IMAGE_FILE_DLL` with no entry point, and a `.reloc` table with
+`IMAGE_FILE_RELOCS_STRIPPED` cleared, because a DLL can land anywhere and every
+absolute word needs its delta. The own linker writes no import library, so a
+consumer resolves the exports at run time. macOS still needs the host linker.
 
 ## 6. `--emit-header`
 

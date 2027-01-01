@@ -51,13 +51,18 @@ constexpr std::uint32_t kSectionCharacteristicsText = 0x60000020;
 constexpr std::uint32_t kSectionCharacteristicsRdata = 0x40000040;
 constexpr std::uint32_t kSectionCharacteristicsData = 0xC0000040;
 constexpr std::uint32_t kSectionCharacteristicsBss = 0xC0000080;
+constexpr std::uint32_t kSectionCharacteristicsReloc = 0x42000040;
 
 constexpr std::uint16_t kCharacteristicsExecutable = 0x0002;
+constexpr std::uint16_t kCharacteristicsDll = 0x2000;
 constexpr std::uint16_t kCharacteristicsRelocsStripped = 0x0001;
 constexpr std::uint16_t kCharacteristicsLargeAddressAware = 0x0020;
 constexpr std::uint16_t kDllCharacteristicsNxCompat = 0x0100;
 
 constexpr std::uint32_t kStartSize = 88;
+// `IMAGE_EXPORT_DIRECTORY`: the fixed half of a DLL's export table. The three
+// arrays it points at follow it in the same section.
+constexpr std::uint32_t kExportDirectorySize = 40;
 
 enum class SectionKind { Text, Rodata, Data, Bss, CrtsXl, Ignored };
 
@@ -690,8 +695,8 @@ std::vector<std::uint8_t> buildIdata(const std::vector<std::string>& imports,
 
 std::vector<std::string> resolvePatches(
     const std::vector<CoffObject>& objects,
-    const std::unordered_map<std::string, Definition>& definitions,
-    std::vector<Patch>& patches) {
+    const std::unordered_map<std::string, Definition>& definitions, std::vector<Patch>& patches,
+    bool library) {
   std::vector<std::string> imports;
   std::unordered_map<std::string, std::uint32_t> importIndex;
   for (const CoffObject& object : objects) {
@@ -820,14 +825,17 @@ std::vector<std::string> resolvePatches(
       patches.push_back(std::move(patch));
     }
   }
-  if (importIndex.count("ExitProcess") == 0) {
+  // Both are the generated `_start`'s: it exits through `ExitProcess` and
+  // parses the process command line with `msvcrt.dll`'s `__getmainargs` (the
+  // UCRT does not export it), so `args()` sees the same vector as the VM. A
+  // library has no entry point and no command line, so it imports neither --
+  // unless the program itself referenced one, in which case it is already in
+  // the list above.
+  if (!library && importIndex.count("ExitProcess") == 0) {
     importIndex.emplace("ExitProcess", static_cast<std::uint32_t>(imports.size()));
     imports.push_back("ExitProcess");
   }
-  // The generated `_start` parses the process command line with
-  // `msvcrt.dll`'s `__getmainargs` (the UCRT does not export it), so `args()`
-  // sees the same vector as the VM.
-  if (importIndex.count("__getmainargs") == 0) {
+  if (!library && importIndex.count("__getmainargs") == 0) {
     importIndex.emplace("__getmainargs", static_cast<std::uint32_t>(imports.size()));
     imports.push_back("__getmainargs");
   }
@@ -976,12 +984,17 @@ std::vector<std::uint8_t> linkWindowsExecutable(
     definitions.emplace("__xl_a", Definition{crtsXlOffset, SectionKind::Rodata});
     definitions.emplace("__xl_z", Definition{crtsXlOffset + crtsXlSize, SectionKind::Rodata});
   }
+  // A library has no entry point: its surface is the export table built below,
+  // and a consumer calls the exports instead of `_start` calling `main`.
+  const bool library = options.shared;
   const auto mainDefinition = definitions.find("main");
-  if (mainDefinition == definitions.end()) {
-    throw LinkError("the inputs do not export 'main'");
-  }
-  if (mainDefinition->second.section != SectionKind::Text) {
-    throw LinkError("'main' is not in .text");
+  if (!library) {
+    if (mainDefinition == definitions.end()) {
+      throw LinkError("the inputs do not export 'main'");
+    }
+    if (mainDefinition->second.section != SectionKind::Text) {
+      throw LinkError("'main' is not in .text");
+    }
   }
 
   std::vector<std::uint8_t> text(static_cast<std::size_t>(textSize), 0);
@@ -1009,7 +1022,7 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   }
 
   std::vector<Patch> patches;
-  const std::vector<std::string> imports = resolvePatches(objects, definitions, patches);
+  const std::vector<std::string> imports = resolvePatches(objects, definitions, patches, library);
 
   std::vector<ImportDll> dlls;
   std::unordered_map<std::string, std::size_t> dllIndex;
@@ -1025,26 +1038,105 @@ std::vector<std::uint8_t> linkWindowsExecutable(
     dlls[found->second].importIndices.push_back(static_cast<std::uint32_t>(i));
   }
   const IdataLayout idataLayout = layoutIdata(imports, dlls);
-  const std::vector<std::uint8_t> idata = buildIdata(imports, dlls, idataLayout);
+  std::vector<std::uint8_t> idata = buildIdata(imports, dlls, idataLayout);
+
+  // --- The export table (PHASE 10.3f) ---
+  //
+  // A consumer reaches a DLL's entry points through `IMAGE_EXPORT_DIRECTORY`,
+  // so a shared build publishes the `export fn` list the way the ELF writer
+  // publishes it in `.dynsym`: one address-table entry per export, a name
+  // pointer table, the ordinal table that pairs the two, and the strings.
+  // `GetProcAddress` binary-searches the name table, so the names must be
+  // sorted; the ordinal table is what keeps each name pointing at its own
+  // address entry once they are. The addresses are section RVAs this link has
+  // not chosen yet, so the table is written with them zeroed and patched once
+  // the layout is known -- the same order the ELF writer's `patches` follow.
+  struct ExportEntry {
+    std::string name;
+    SectionKind section = SectionKind::Text;
+    std::uint64_t offset = 0;
+  };
+  std::vector<ExportEntry> exportEntries;
+  std::uint32_t exportDirectoryRva = 0;
+  std::uint32_t exportDirectorySize = 0;
+  std::uint64_t exportAddresses = 0;
+  if (library) {
+    for (const std::string& name : options.exports) {
+      const auto found = definitions.find(name);
+      if (found == definitions.end()) {
+        throw LinkError("the inputs do not define exported symbol '" + name + "'");
+      }
+      if (found->second.section == SectionKind::Bss ||
+          found->second.section == SectionKind::CrtsXl ||
+          found->second.section == SectionKind::Ignored) {
+        throw LinkError("exported symbol '" + name + "' is not in a section a consumer can call");
+      }
+      exportEntries.push_back(ExportEntry{name, found->second.section, found->second.offset});
+    }
+    std::sort(exportEntries.begin(), exportEntries.end(),
+              [](const ExportEntry& a, const ExportEntry& b) { return a.name < b.name; });
+    const std::uint32_t count = static_cast<std::uint32_t>(exportEntries.size());
+    exportDirectoryRva = static_cast<std::uint32_t>(kIdataRva + idata.size());
+    const std::uint64_t directory = idata.size();
+    exportAddresses = directory + kExportDirectorySize;
+    const std::uint64_t namePointers = exportAddresses + 4 * static_cast<std::uint64_t>(count);
+    const std::uint64_t ordinals = namePointers + 4 * static_cast<std::uint64_t>(count);
+    const std::uint64_t strings = ordinals + 2 * static_cast<std::uint64_t>(count);
+    idata.resize(static_cast<std::size_t>(strings), 0);
+    // The module name `GetModuleFileName`-style tooling reports, and the strings
+    // the name pointer table names.
+    const std::string moduleName = options.soname.empty() ? "oskel.dll" : options.soname;
+    const std::uint32_t moduleNameRva = static_cast<std::uint32_t>(kIdataRva + idata.size());
+    idata.insert(idata.end(), moduleName.begin(), moduleName.end());
+    idata.push_back(0);
+    std::vector<std::uint32_t> nameRvas;
+    nameRvas.reserve(exportEntries.size());
+    for (const ExportEntry& entry : exportEntries) {
+      nameRvas.push_back(static_cast<std::uint32_t>(kIdataRva + idata.size()));
+      idata.insert(idata.end(), entry.name.begin(), entry.name.end());
+      idata.push_back(0);
+    }
+    while ((idata.size() & 3u) != 0) idata.push_back(0);
+    put32(idata, directory + 0, 0);               // Characteristics
+    put32(idata, directory + 4, 0);               // TimeDateStamp
+    put16(idata, directory + 8, 0);               // MajorVersion
+    put16(idata, directory + 10, 0);              // MinorVersion
+    put32(idata, directory + 12, moduleNameRva);  // Name
+    put32(idata, directory + 16, 1);              // Base (ordinals start at 1)
+    put32(idata, directory + 20, count);          // NumberOfFunctions
+    put32(idata, directory + 24, count);          // NumberOfNames
+    put32(idata, directory + 28,
+          static_cast<std::uint32_t>(kIdataRva + exportAddresses));  // AddressOfFunctions
+    put32(idata, directory + 32,
+          static_cast<std::uint32_t>(kIdataRva + namePointers));  // AddressOfNames
+    put32(idata, directory + 36,
+          static_cast<std::uint32_t>(kIdataRva + ordinals));  // AddressOfNameOrdinals
+    for (std::uint32_t i = 0; i < count; ++i) {
+      put32(idata, namePointers + 4 * static_cast<std::uint64_t>(i), nameRvas[i]);
+      put16(idata, ordinals + 2 * static_cast<std::uint64_t>(i), static_cast<std::uint16_t>(i));
+    }
+    exportDirectorySize = static_cast<std::uint32_t>(idata.size() - directory);
+  }
   std::unordered_map<std::string, std::uint32_t> importIat;
   for (std::size_t i = 0; i < imports.size(); ++i) {
     importIat.emplace(imports[i], idataLayout.iatSlot[i]);
   }
   const auto exitIat = importIat.find("ExitProcess");
-  if (exitIat == importIat.end()) throw LinkError("internal: ExitProcess import missing");
+  if (!library && exitIat == importIat.end()) {
+    throw LinkError("internal: ExitProcess import missing");
+  }
   const auto getmainargsIat = importIat.find("__getmainargs");
-  if (getmainargsIat == importIat.end()) {
+  if (!library && getmainargsIat == importIat.end()) {
     throw LinkError("internal: __getmainargs import missing");
   }
 
   const std::uint64_t thunkBase = textSize;
   const std::uint64_t startOffset =
       alignUp(textSize + 6 * static_cast<std::uint64_t>(imports.size()), 16);
-  const std::uint64_t textVirtualSize = startOffset + kStartSize;
+  const std::uint64_t textVirtualSize = startOffset + (library ? 0 : kStartSize);
 
-  const std::uint64_t sectionCount =
-      2 + (rodataSize != 0 ? 1 : 0) + (dataSize != 0 ? 1 : 0) +
-      (bssSize != 0 ? 1 : 0);
+  const std::uint64_t sectionCount = 2 + (rodataSize != 0 ? 1 : 0) + (dataSize != 0 ? 1 : 0) +
+                                     (bssSize != 0 ? 1 : 0) + (library ? 1 : 0);
   const std::uint64_t headersSize = kDosSize + 4 + kCoffHeaderSize +
                                     kOptionalHeaderSize +
                                     sectionCount * kSectionHeaderSize;
@@ -1084,8 +1176,6 @@ std::vector<std::uint8_t> linkWindowsExecutable(
     bssRva = alignUp(nextRva, kSectionAlignment);
     nextRva = bssRva + bssSize;
   }
-  const std::uint64_t sizeOfImage = alignUp(nextRva, kSectionAlignment);
-  const std::uint64_t fileSize = nextRaw;
 
   const auto sectionBase = [&](SectionKind kind) -> std::uint64_t {
     switch (kind) {
@@ -1098,6 +1188,76 @@ std::vector<std::uint8_t> linkWindowsExecutable(
       default: return 0;
     }
   };
+
+  // A DLL is mapped wherever the loader has room, so every absolute address the
+  // patches wrote must be listed in a base relocation block for the loader to
+  // add the delta to. A non-PIE executable is always mapped at its preferred
+  // base and keeps `IMAGE_FILE_RELOCS_STRIPPED`, which is why this table exists
+  // only for a library.
+  struct BaseRelocation {
+    std::uint16_t type = 0;
+    std::uint32_t rva = 0;
+  };
+  constexpr std::uint16_t kRelBasedDir64 = 10;
+  constexpr std::uint16_t kRelBasedHighLow = 3;
+  std::vector<BaseRelocation> baseRelocations;
+  if (library) {
+    for (const Patch& patch : patches) {
+      std::uint16_t type = 0;
+      if (patch.type == kCoffRelAmd64Addr64) {
+        type = kRelBasedDir64;
+      } else if (patch.type == kCoffRelAmd64Addr32) {
+        type = kRelBasedHighLow;
+      } else {
+        continue;
+      }
+      baseRelocations.push_back(BaseRelocation{
+          type, static_cast<std::uint32_t>(sectionBase(patch.section) + patch.writeOffset)});
+    }
+  }
+
+  // The `.reloc` blocks: one per 4 KiB page that holds an absolute field, each
+  // an 8-byte header (page RVA, block size) followed by 2-byte entries of
+  // `(type << 12) | offset`. A page's entries are padded to 4 bytes, and an
+  // image with no absolute field still carries the section -- an empty block
+  // table is what tells the loader the image may be mapped anywhere.
+  std::vector<std::uint8_t> reloc;
+  if (library) {
+    std::sort(baseRelocations.begin(), baseRelocations.end(),
+              [](const BaseRelocation& a, const BaseRelocation& b) { return a.rva < b.rva; });
+    std::size_t index = 0;
+    while (index < baseRelocations.size()) {
+      const std::uint32_t page = baseRelocations[index].rva & ~0xFFFu;
+      const std::size_t blockStart = reloc.size();
+      reloc.resize(blockStart + 8, 0);
+      std::uint32_t count = 0;
+      while (index < baseRelocations.size() && (baseRelocations[index].rva & ~0xFFFu) == page) {
+        const std::uint16_t entry = static_cast<std::uint16_t>((baseRelocations[index].type << 12) |
+                                                               (baseRelocations[index].rva & 0xFu));
+        reloc.push_back(static_cast<std::uint8_t>(entry & 0xFF));
+        reloc.push_back(static_cast<std::uint8_t>(entry >> 8));
+        ++count;
+        ++index;
+      }
+      while ((reloc.size() - blockStart) % 4 != 0) reloc.push_back(0);
+      put32(reloc, blockStart, page);
+      put32(reloc, blockStart + 4, static_cast<std::uint32_t>(reloc.size() - blockStart));
+    }
+    if (reloc.empty()) reloc.resize(8, 0);
+  }
+  std::uint64_t relocRva = 0;
+  std::uint64_t relocRawOffset = 0;
+  std::uint64_t relocRawSize = 0;
+  if (library) {
+    relocRva = alignUp(nextRva, kSectionAlignment);
+    relocRawOffset = alignUp(nextRaw, kFileAlignment);
+    relocRawSize = alignUp(reloc.size(), kFileAlignment);
+    nextRva = relocRva + reloc.size();
+    nextRaw = relocRawOffset + relocRawSize;
+  }
+  const std::uint64_t sizeOfImage = alignUp(nextRva, kSectionAlignment);
+  const std::uint64_t fileSize = nextRaw;
+
   const auto sectionBuffer = [&](SectionKind kind) -> std::vector<std::uint8_t>& {
     switch (kind) {
       case SectionKind::Text: return text;
@@ -1108,6 +1268,15 @@ std::vector<std::uint8_t> linkWindowsExecutable(
       default: throw LinkError("internal: relocation in an unsupported section");
     }
   };
+
+  // The export table's addresses are the only entries this link could not write
+  // when it built the table: they name sections whose RVAs the layout chose
+  // afterwards.
+  for (std::size_t i = 0; i < exportEntries.size(); ++i) {
+    const ExportEntry& entry = exportEntries[i];
+    put32(idata, exportAddresses + 4 * static_cast<std::uint64_t>(i),
+          static_cast<std::uint32_t>(sectionBase(entry.section) + entry.offset));
+  }
 
   std::unordered_map<std::string, std::uint64_t> thunkOffset;
   for (std::size_t i = 0; i < imports.size(); ++i) {
@@ -1205,7 +1374,6 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   }
 
   const std::uint64_t startRva = textRva + startOffset;
-  const std::uint64_t mainRva = textRva + mainDefinition->second.offset;
   const auto emitIatCall = [&](std::uint64_t at, std::uint32_t slot) {
     textSection[at] = 0xFF;
     textSection[at + 1] = 0x15;
@@ -1216,38 +1384,44 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   };
   std::uint64_t at = startOffset;
   const auto emitByte = [&](std::uint8_t value) { textSection[at++] = value; };
-  emitByte(0x48); emitByte(0x83); emitByte(0xEC); emitByte(0x08);  // sub rsp, 8
-  emitByte(0x48); emitByte(0x83); emitByte(0xEC); emitByte(0x60);  // sub rsp, 96
-  emitByte(0x31); emitByte(0xC0);                                  // xor eax, eax
-  for (std::uint8_t offset : {std::uint8_t{40}, std::uint8_t{48},
-                              std::uint8_t{56}, std::uint8_t{64}}) {
-    emitByte(0x48); emitByte(0x89); emitByte(0x44); emitByte(0x24);
-    emitByte(offset);
-  }
-  // __getmainargs(&argc, &argv, &envp, 0, &startupInfo)
-  emitByte(0x48); emitByte(0x8D); emitByte(0x4C); emitByte(0x24); emitByte(0x28);
-  emitByte(0x48); emitByte(0x8D); emitByte(0x54); emitByte(0x24); emitByte(0x30);
-  emitByte(0x4C); emitByte(0x8D); emitByte(0x44); emitByte(0x24); emitByte(0x38);
-  emitByte(0x45); emitByte(0x31); emitByte(0xC9);                  // xor r9d, r9d
-  emitByte(0x48); emitByte(0x8D); emitByte(0x44); emitByte(0x24); emitByte(0x40);
-  emitByte(0x48); emitByte(0x89); emitByte(0x44); emitByte(0x24); emitByte(0x20);
-  emitIatCall(at, getmainargsIat->second);
-  at += 6;
-  // main(argc, argv): the wrapper moves rcx/rdx to the chunk's rdi/rsi.
-  emitByte(0x48); emitByte(0x8B); emitByte(0x4C); emitByte(0x24); emitByte(0x28);
-  emitByte(0x48); emitByte(0x8B); emitByte(0x54); emitByte(0x24); emitByte(0x30);
-  emitByte(0xE8);
-  put32(textSection, at,
-        static_cast<std::uint32_t>(
-            static_cast<std::int64_t>(mainRva) -
-            static_cast<std::int64_t>(textRva + at + 4)));
-  at += 4;
-  emitByte(0x89); emitByte(0xC1);                                  // mov ecx, eax
-  emitIatCall(at, exitIat->second);
-  at += 6;
-  emitByte(0xF4);                                                  // hlt
-  if (at - startOffset != kStartSize) {
-    throw LinkError("internal: _start size mismatch");
+  if (!library) {
+    // clang-format off: one instruction per line, with the bytes it is spelled
+    // with beside it, is the only readable form of a hand-assembled stub.
+    const std::uint64_t mainRva = textRva + mainDefinition->second.offset;
+    emitByte(0x48); emitByte(0x83); emitByte(0xEC); emitByte(0x08);  // sub rsp, 8
+    emitByte(0x48); emitByte(0x83); emitByte(0xEC); emitByte(0x60);  // sub rsp, 96
+    emitByte(0x31); emitByte(0xC0);                                  // xor eax, eax
+    for (std::uint8_t offset : {std::uint8_t{40}, std::uint8_t{48},
+                                std::uint8_t{56}, std::uint8_t{64}}) {
+      emitByte(0x48); emitByte(0x89); emitByte(0x44); emitByte(0x24);
+      emitByte(offset);
+    }
+    // __getmainargs(&argc, &argv, &envp, 0, &startupInfo)
+    emitByte(0x48); emitByte(0x8D); emitByte(0x4C); emitByte(0x24); emitByte(0x28);
+    emitByte(0x48); emitByte(0x8D); emitByte(0x54); emitByte(0x24); emitByte(0x30);
+    emitByte(0x4C); emitByte(0x8D); emitByte(0x44); emitByte(0x24); emitByte(0x38);
+    emitByte(0x45); emitByte(0x31); emitByte(0xC9);                  // xor r9d, r9d
+    emitByte(0x48); emitByte(0x8D); emitByte(0x44); emitByte(0x24); emitByte(0x40);
+    emitByte(0x48); emitByte(0x89); emitByte(0x44); emitByte(0x24); emitByte(0x20);
+    emitIatCall(at, getmainargsIat->second);
+    at += 6;
+    // main(argc, argv): the wrapper moves rcx/rdx to the chunk's rdi/rsi.
+    emitByte(0x48); emitByte(0x8B); emitByte(0x4C); emitByte(0x24); emitByte(0x28);
+    emitByte(0x48); emitByte(0x8B); emitByte(0x54); emitByte(0x24); emitByte(0x30);
+    emitByte(0xE8);
+    put32(textSection, at,
+          static_cast<std::uint32_t>(
+              static_cast<std::int64_t>(mainRva) -
+              static_cast<std::int64_t>(textRva + at + 4)));
+    at += 4;
+    emitByte(0x89); emitByte(0xC1);                                  // mov ecx, eax
+    emitIatCall(at, exitIat->second);
+    at += 6;
+    emitByte(0xF4);                                                  // hlt
+    if (at - startOffset != kStartSize) {
+      throw LinkError("internal: _start size mismatch");
+    }
+    // clang-format on
   }
 
   std::vector<std::uint8_t> out(static_cast<std::size_t>(fileSize), 0);
@@ -1262,10 +1436,12 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   put32(out, fh + 8, 0);
   put32(out, fh + 12, 0);
   put16(out, fh + 16, static_cast<std::uint16_t>(kOptionalHeaderSize));
-  put16(out, fh + 18,
-        static_cast<std::uint16_t>(kCharacteristicsExecutable |
-                                   kCharacteristicsRelocsStripped |
-                                   kCharacteristicsLargeAddressAware));
+  // A DLL is mapped wherever the loader finds room, so it keeps its base
+  // relocation table; an executable is non-PIE and strips it.
+  put16(
+      out, fh + 18,
+      static_cast<std::uint16_t>(kCharacteristicsExecutable | kCharacteristicsLargeAddressAware |
+                                 (library ? kCharacteristicsDll : kCharacteristicsRelocsStripped)));
 
   const std::size_t oh = fh + 20;
   put16(out, oh + 0, 0x020B);
@@ -1274,7 +1450,9 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   put32(out, oh + 8,
         static_cast<std::uint32_t>(idataRawSize + rdataRawSize + dataRawSize));
   put32(out, oh + 12, static_cast<std::uint32_t>(bssSize));
-  put32(out, oh + 16, static_cast<std::uint32_t>(startRva));
+  // A library has no entry point: the loader maps it, and a consumer calls the
+  // exports. `0` is the documented "this image has no `DllMain`".
+  put32(out, oh + 16, library ? 0 : static_cast<std::uint32_t>(startRva));
   put32(out, oh + 20, textRva);
   put64(out, oh + 24, kPeImageBase);
   put32(out, oh + 32, kSectionAlignment);
@@ -1301,6 +1479,12 @@ std::vector<std::uint8_t> linkWindowsExecutable(
         out, oh + 112 + 9 * 8,
         static_cast<std::uint32_t>(sectionBase(tlsUsed->second.section) + tlsUsed->second.offset));
     put32(out, oh + 112 + 9 * 8 + 4, 40);
+  }
+  if (library) {
+    put32(out, oh + 112 + 0, exportDirectoryRva);
+    put32(out, oh + 112 + 4, exportDirectorySize);
+    put32(out, oh + 112 + 5 * 8, static_cast<std::uint32_t>(relocRva));
+    put32(out, oh + 112 + 5 * 8 + 4, static_cast<std::uint32_t>(reloc.size()));
   }
   put32(out, oh + 112 + 8, idataLayout.descriptors);
   put32(out, oh + 112 + 12,
@@ -1354,6 +1538,11 @@ std::vector<std::uint8_t> linkWindowsExecutable(
                static_cast<std::uint32_t>(bssRva), 0, 0,
                kSectionCharacteristicsBss);
   }
+  if (library) {
+    addSection(".reloc", static_cast<std::uint32_t>(reloc.size()),
+               static_cast<std::uint32_t>(relocRva), static_cast<std::uint32_t>(relocRawSize),
+               static_cast<std::uint32_t>(relocRawOffset), kSectionCharacteristicsReloc);
+  }
 
   std::memcpy(out.data() + idataRawOffset, idata.data(), idata.size());
   std::memcpy(out.data() + textRawOffset, textSection.data(), textSection.size());
@@ -1362,6 +1551,9 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   }
   if (dataSize != 0) {
     std::memcpy(out.data() + dataRawOffset, data.data(), data.size());
+  }
+  if (library) {
+    std::memcpy(out.data() + relocRawOffset, reloc.data(), reloc.size());
   }
   return out;
 }

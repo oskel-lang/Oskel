@@ -14,6 +14,7 @@ namespace {
 // COFF characteristics and DLL characteristics this image relies on; spelled
 // out here so the test states the loader contract rather than importing it.
 constexpr std::uint16_t kRelocsStripped = 0x0001;
+constexpr std::uint16_t kDll = 0x2000;
 constexpr std::uint16_t kNxCompat = 0x0100;
 constexpr std::uint16_t kDynamicBase = 0x0040;
 
@@ -631,6 +632,154 @@ void testContainerStructure() {
   }
 }
 
+// A COFF object whose `.data` holds one absolute pointer to its own `add`.
+// `buildRelocatableObject` never emits that shape (it writes RIP-relative
+// references), and a C compiler produces it for `void *p = &f;`: an `ADDR64`
+// field is an address the loader must be able to move, which is what a DLL's
+// `.reloc` section exists for.
+std::vector<std::uint8_t> buildCoffAbsoluteData() {
+  const std::size_t textOffset = 0x64;
+  const std::size_t dataOffset = 0x68;
+  const std::size_t relocOffset = 0x70;
+  const std::size_t symbolOffset = 0x7C;
+  const std::size_t stringOffset = 0x8E;
+  std::vector<std::uint8_t> object(stringOffset + 4, 0);
+  const auto u16 = [&](std::size_t at, std::uint16_t value) {
+    object[at] = static_cast<std::uint8_t>(value & 0xFF);
+    object[at + 1] = static_cast<std::uint8_t>(value >> 8);
+  };
+  const auto u32 = [&](std::size_t at, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) {
+      object[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
+    }
+  };
+  u16(0, 0x8664);        // AMD64
+  u16(2, 2);             // two sections
+  u32(8, symbolOffset);  // symbol table
+  u32(12, 1);            // one symbol
+  std::memcpy(object.data() + 20, ".text", 5);
+  u32(20 + 16, 1);
+  u32(20 + 20, textOffset);
+  u32(20 + 36, 0x60000020);
+  std::memcpy(object.data() + 60, ".data", 5);
+  u32(60 + 16, 8);
+  u32(60 + 20, dataOffset);
+  u32(60 + 24, relocOffset);
+  u16(60 + 32, 1);  // one relocation
+  u32(60 + 36, 0xC0000040);
+  object[textOffset] = 0xC3;  // ret
+  u32(relocOffset, 0);        // .data + 0
+  u32(relocOffset + 4, 0);    // symbol 0
+  u16(relocOffset + 8, 1);    // IMAGE_REL_AMD64_ADDR64
+  std::memcpy(object.data() + symbolOffset, "add", 3);
+  u16(symbolOffset + 12, 1);      // section 1
+  u16(symbolOffset + 14, 0x20);   // function
+  object[symbolOffset + 16] = 2;  // external
+  u32(stringOffset, 4);           // empty string table
+  return object;
+}
+
+// PHASE 10.3f: `--emit-shared --linker own` closes the same object into a DLL.
+// The differences from the executable are the ones a consumer depends on: the
+// COFF header says DLL, there is no entry point, the image keeps a base
+// relocation table because the loader picks its address, and the export
+// directory is what `GetProcAddress` reads.
+void testSharedLibrary() {
+  // call _write; ret, with the call's displacement at offset 4.
+  const std::vector<std::uint8_t> text = {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x00, 0x00,
+                                          0x00, 0x00, 0x48, 0x83, 0xC4, 0x28, 0xC3};
+  // The declared order is deliberately not the sorted one: `GetProcAddress`
+  // binary-searches the name table, so the writer sorts the names and the
+  // ordinal table is what keeps each one pointing at its own address.
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::winX64(), text, {}, {{5, "_write", true}}, {{"zeta", 0}, {"add", 4}});
+  LinkOptions options;
+  options.target = Target::winX64();
+  options.shared = true;
+  options.soname = "demo.dll";
+  options.exports = {"zeta", "add"};
+  const std::vector<std::uint8_t> dll =
+      linkHostedExecutable(std::vector<LinkInput>{{"lib.obj", object}}, options);
+  if (dll.size() < 0x200) {
+    check(false, "the DLL has a DOS and NT header");
+    return;
+  }
+
+  check((read16(dll, 0x56) & kDll) != 0, "the COFF header marks the image a DLL");
+  check((read16(dll, 0x56) & kRelocsStripped) == 0, "a DLL keeps its base relocation table");
+  check(read32(dll, 0x58 + 16) == 0, "a library has no entry point");
+
+  const std::uint32_t sizeOfImage = read32(dll, 0x58 + 56);
+  const std::size_t directories = 0x58 + 112;
+  const std::uint32_t exportRva = read32(dll, directories);
+  const std::uint32_t exportSize = read32(dll, directories + 4);
+  check(exportRva != 0 && exportSize >= 40 && exportRva + exportSize <= sizeOfImage,
+        "the export directory lies in the image");
+  const std::uint32_t relocRva = read32(dll, directories + 5 * 8);
+  const std::uint32_t relocSize = read32(dll, directories + 5 * 8 + 4);
+  check(relocRva != 0 && relocSize != 0 && relocRva + relocSize <= sizeOfImage,
+        "the base relocation directory lies in the image");
+
+  const std::size_t idata = findSection(dll, ".idata");
+  const std::size_t textSection = findSection(dll, ".text");
+  check(idata != 0 && textSection != 0, ".idata and .text are present");
+  if (idata == 0 || textSection == 0 || exportRva == 0) return;
+  const std::uint32_t idataRva = read32(dll, idata + 12);
+  const std::uint32_t idataOffset = read32(dll, idata + 20);
+  const std::uint32_t textRva = read32(dll, textSection + 12);
+  const auto at = [&](std::uint32_t rva) -> std::size_t { return idataOffset + (rva - idataRva); };
+  const std::size_t directory = at(exportRva);
+  check(contains(dll, directory + 12, exportSize - 12, "demo.dll"),
+        "the export directory names the module after the output file");
+  check(read32(dll, directory + 16) == 1, "ordinals start at one");
+  const std::uint32_t functionCount = read32(dll, directory + 20);
+  const std::uint32_t nameCount = read32(dll, directory + 24);
+  check(functionCount == 2 && nameCount == 2, "both exports are named");
+  const std::size_t addresses = at(read32(dll, directory + 28));
+  const std::size_t names = at(read32(dll, directory + 32));
+  const std::size_t ordinals = at(read32(dll, directory + 36));
+  if (functionCount != 2 || nameCount != 2) return;
+
+  const std::string firstName = reinterpret_cast<const char*>(dll.data() + at(read32(dll, names)));
+  const std::string secondName =
+      reinterpret_cast<const char*>(dll.data() + at(read32(dll, names + 4)));
+  check(firstName == "add" && secondName == "zeta",
+        "the name pointer table is sorted for the loader's binary search");
+  check(read16(dll, ordinals) == 0 && read16(dll, ordinals + 2) == 1,
+        "the ordinal table pairs each name with its own address entry");
+  // `add` sits at offset 4 of .text and `zeta` at 0, so a table that ignored
+  // the sort would swap them.
+  check(read32(dll, addresses) == textRva + 4, "the first name resolves to its own address");
+  check(read32(dll, addresses + 4) == textRva, "the second name resolves to its own address");
+}
+
+// The `.reloc` half of the DLL: an absolute word in the image must be listed so
+// the loader can add the delta after it maps the library somewhere else.
+void testSharedLibraryRelocations() {
+  LinkOptions options;
+  options.target = Target::winX64();
+  options.shared = true;
+  options.soname = "abs.dll";
+  options.exports = {"add"};
+  const std::vector<std::uint8_t> dll =
+      linkHostedExecutable(std::vector<LinkInput>{{"abs.obj", buildCoffAbsoluteData()}}, options);
+  const std::size_t relocSection = findSection(dll, ".reloc");
+  const std::size_t dataSection = findSection(dll, ".data");
+  check(relocSection != 0 && dataSection != 0, "the image has .reloc and .data");
+  if (relocSection == 0 || dataSection == 0) return;
+  const std::uint32_t dataRva = read32(dll, dataSection + 12);
+  const std::uint32_t relocRaw = read32(dll, relocSection + 20);
+  const std::uint32_t page = read32(dll, relocRaw);
+  const std::uint32_t blockSize = read32(dll, relocRaw + 4);
+  check(page == (dataRva & ~0xFFFu), "the block names the page the field lives in");
+  check(blockSize == 12, "one entry pads its block to four bytes");
+  const std::uint16_t entry = read16(dll, relocRaw + 8);
+  check((entry >> 12) == 10, "the entry is DIR64, not HIGHLOW");
+  check((entry & 0xFFF) == (dataRva & 0xFFF), "the entry names the field's offset inside the page");
+  const std::uint32_t directorySize = read32(dll, 0x58 + 112 + 5 * 8 + 4);
+  check(directorySize == 12, "the base relocation directory covers the block");
+}
+
 }  // namespace
 
 void testWinsockImport() {
@@ -777,6 +926,8 @@ int main() {
       linkHostedExecutable(std::vector<LinkInput>{{"main.obj", object}}, guiOptions);
   check(read16(gui, 0x58 + 68) == 2, "the GUI image says subsystem 2");
   check(read32(pe, 0x58 + 16) != 0, "the image has an entry point");
+  testSharedLibrary();
+  testSharedLibraryRelocations();
 
   const std::size_t idata = findSection(pe, ".idata");
   const std::size_t textSection = findSection(pe, ".text");

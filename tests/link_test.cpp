@@ -1878,17 +1878,36 @@ static void testSharedLibrary() {
   }
   check(dataRejected, "a data import is refused for a shared library");
 
-  // The PE and Mach-O writers have no shared-library container yet, so they say
-  // so instead of writing a library no consumer can link against.
-  bool windowsRejected = false;
+  // Windows has its own container (PHASE 10.3f, `link_pe_test`'s
+  // `testSharedLibrary`), so a Windows library is written rather than refused.
+  // The PE writer takes a COFF object, which is why this case builds its own.
+  const std::vector<std::uint8_t> coff =
+      buildRelocatableObject(Target::winX64(), {0xC3}, {}, {}, {{"add", 0}});
+  LinkOptions windows = options;
+  windows.target = Target::winX64();
+  windows.soname = "add.dll";
+  bool windowsWritten = false;
   try {
-    LinkOptions windows = options;
-    windows.target = Target::winX64();
-    linkHostedExecutable(std::vector<LinkInput>{{"add.o", object}}, windows);
-  } catch (const LinkError& error) {
-    windowsRejected = std::string(error.what()).find("x86_64-linux-sysv only") != std::string::npos;
+    const std::vector<std::uint8_t> dll =
+        linkHostedExecutable(std::vector<LinkInput>{{"add.obj", coff}}, windows);
+    windowsWritten =
+        dll.size() > 0x200 && (read16(dll, 0x56) & 0x2000) != 0 && read32(dll, 0x58 + 16) == 0;
+  } catch (const LinkError&) {
+    windowsWritten = false;
   }
-  check(windowsRejected, "a Windows shared library is refused by name");
+  check(windowsWritten, "a Windows shared library is written with the DLL flag");
+
+  // The Mach-O writer has no dylib container yet, so it says so instead of
+  // writing a library no consumer can link against.
+  bool macRejected = false;
+  try {
+    LinkOptions mac = options;
+    mac.target = Target::macX64();
+    linkHostedExecutable(std::vector<LinkInput>{{"add.o", object}}, mac);
+  } catch (const LinkError& error) {
+    macRejected = std::string(error.what()).find("x86_64-linux-sysv") != std::string::npos;
+  }
+  check(macRejected, "a macOS shared library is refused by name");
 
   // `--pie` and a library are different artefacts: one has an entry point.
   bool pieRejected = false;
