@@ -90,7 +90,7 @@ turn a check off.
 - `token` — the compact token
 - `secret` — the shared secret the token was signed with
 - `algorithm` — the algorithm this verifier accepts
-- `options` — the optional option map
+- `rest` — the optional option map (its keys are the ones described above)
 
 **Returns** — `{ ok: true, claims, error: nil }` or `{ ok: false, claims: nil, error }`
 
@@ -122,7 +122,7 @@ request path.
 - `token` — the compact token
 - `secret` — the shared secret the token was signed with
 - `algorithm` — the algorithm this verifier accepts
-- `options` — the optional option map
+- `rest` — the optional option map (its keys are the ones described above)
 
 **Returns** — the verified claims
 

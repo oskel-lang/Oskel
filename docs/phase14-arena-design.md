@@ -386,6 +386,45 @@ breaks `oskel.build_binary_arena_release_limit`: a loop that keeps its last
 value grows chunks it never abandons, and the reservation counts against the
 address-space ceiling. It stays rejected.
 
+## 5.5 Reading a live image from outside (`tools/gc_probe.py`)
+
+A compiled image has no symbol table and the collector keeps its numbers in
+memory, so a collection that misbehaves is invisible to the usual tools. Every
+chunk carries a footer at its end (`include/native/entry.h`), and the footer
+names the chunk's base, its length, its page table, its high-water mark and the
+state block -- which is enough to reconstruct the collector's view of the arena
+from outside.
+
+```
+tools/gc_probe.py <image> [args...]     # run it, sample it, report
+tools/gc_probe.py --pid <pid>           # one sample of a live process
+tools/gc_probe.py --blocks --walk-mb 4  # count each chunk's live/free blocks
+```
+
+Each sample prints one line per chunk and one for the state block:
+
+```
+chunk 0 base=0x7bcf8ebd2010 size=1048576 used=1046320 limit=1046456 freeTop=1046320
+state live=3800 freed=7239 large=0 threads=0 collecting=0 chunks=1
+```
+
+`used` is the high-water above the base, `limit` is where the block region ends
+(the page table begins there), `freeTop` is the mark a rewind clamps to, and
+`collecting` says whether the collector is inside a pass. `--blocks` walks the
+chunk the way the sweep does, so its live/free counts are the collector's own.
+
+Two things it has already shown, which no other tool could:
+
+- A program caught mid-collection is normal (`collecting=1` for the duration of
+  a pass); a program whose `collecting` is 1 in *every* sample, with `freed=0`
+  and only a few kilobytes live, is stuck inside one pass.
+- A chunk whose `used` is **past** its `limit` has had its block region overrun
+  into the page table, which the sweep then reads as blocks.
+
+The tool follows the footer layout, not a symbol: `tests/run_gc_probe_case.py`
+(CTest `oskel.gc_probe`, Linux) builds a sample and fails when the tool cannot
+describe its arena, so a layout change it did not follow is a red test.
+
 ## 6. What it deliberately does not do
 
 - It never compacts: the arena is a bump region plus free lists, so peak memory

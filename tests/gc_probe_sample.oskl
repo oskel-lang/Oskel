@@ -1,0 +1,18 @@
+// The image `tests/run_gc_probe_case.py` samples: it allocates for long enough
+// that `tools/gc_probe.py` catches it inside the program, and it keeps a value
+// live across the loop so the collector has something to mark.
+class Point {
+    x: int = 1;
+    y: int = 2;
+}
+
+var keep = Point();
+var total = 0;
+var i = 0;
+while (i < 300000) {
+    let p = Point();
+    keep = p;
+    total = total + p.x + i;
+    i += 1;
+}
+print(total);

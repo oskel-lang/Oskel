@@ -212,6 +212,33 @@ fills them. `--pie` requires `--linker own`, `--mode hosted` and the
 x86-64 Linux target, and it is an executable: `--emit-object`/`--emit-shared`
 reject it.
 
+### Shared libraries (`--emit-shared`)
+
+`oskel build --mode hosted --emit-shared --linker own` writes an ELF shared
+library from the same object the executable link takes, so a library build
+needs no C toolchain. It is the `ET_DYN` layout `--pie` builds with the three
+differences a library needs:
+
+- **No entry point**: `e_entry` is 0, there is no `_start` and no `PT_INTERP` --
+  the loader maps the image and a consumer calls into it, nothing runs it.
+- **`DF_1_NOW` instead of `DF_1_PIE`** in `DT_FLAGS_1`, beside the `DF_BIND_NOW`
+  the executable already sets: every relocation is resolved before the first
+  call, which is what a library's caller assumes.
+- **An export table**: `DT_SONAME` carries the file name (what a consumer puts
+  in its `DT_NEEDED`), and every `export fn` plus `oskel_module_init` is a
+  `STB_GLOBAL` symbol **defined** in `.dynsym` at the section and offset the
+  layout gave it, typed from the object's symbol table. `.hash` indexes those
+  names and nothing else, so a consumer asking for a name this library only
+  *imports* is not handed the import.
+
+A copy relocation has no meaning in a library -- the data belongs to the
+consumer -- so a data import (`stdout`, `environ`) is refused by name instead of
+being made private. The `-fPIC`/`-fPIE` refusal of a 32-bit absolute reference
+applies here too, for the same reason. Only `x86_64-linux-sysv` has this
+writer; `--emit-shared --linker own` on Windows or macOS is a usage error
+(exit 64) naming the target, because a `MH_DYLIB` needs an export trie and a
+DLL an export table, and neither exists yet.
+
 ## PE32+ (Windows)
 
 `linkWindowsExecutable` parses COFF `IMAGE_FILE_MACHINE_AMD64` objects, merges
@@ -316,6 +343,11 @@ lowering/link messages and never writes a mis-compiled binary.
 - `oskel.build_hosted_own`, `oskel.build_hosted_own_windows`,
   `oskel.build_hosted_own_macos` — end to end, compared with the VM. The macOS
   one runs the image on `macos-15-intel` and checks `otool -l`/`unwinddump`.
+- `oskel.build_library_shared_own` — `--emit-shared --linker own` (x86-64
+  Linux): the library is built by the own linker alone and a C caller links
+  against its soname and runs it. `link_test`'s `testSharedLibrary` checks the
+  header, the missing `PT_INTERP`, `DT_SONAME`, `DF_1_NOW`, the export entry and
+  the `.hash` lookup the loader performs.
 
 ## Limitations
 

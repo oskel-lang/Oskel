@@ -87,11 +87,18 @@ Windows link names each `export fn` and `oskel_module_init` on the command
 line (MSVC `/EXPORT:`, mingw `--export-all-symbols`). The Linux link records
 the file name as the `SONAME`, which is what a consumer puts in `DT_NEEDED`.
 
-`--emit-shared` requires `--mode hosted` and the host linker: the project's
-own linker has no `ET_DYN` writer, no `SONAME` and no GOT-based PIC yet, so
-`--linker own` is rejected with a message rather than a broken image. It is
-mutually exclusive with `--emit-object`. Without `-o` the name follows the
-platform's convention: `lib<stem>.so`, `lib<stem>.dylib` or `<stem>.dll`.
+`--emit-shared` requires `--mode hosted` and is mutually exclusive with
+`--emit-object`. Without `-o` the name follows the platform's convention:
+`lib<stem>.so`, `lib<stem>.dylib` or `<stem>.dll`.
+
+On `x86_64-linux-sysv` the library is closed by the **own linker** with
+`--linker own`, so a library build needs no C toolchain at all: the object goes
+in and an `ET_DYN` comes out with no entry point, no `PT_INTERP`, one `.dynsym`
+entry per `export fn` (typed, defined in the section it lives in), a `.hash`
+that indexes the exports and nothing else, a `DT_SONAME` and `DF_1_NOW`. A
+consumer links against the soname and `dlsym` reaches the same names. macOS
+(`MH_DYLIB` plus an export trie) and Windows (a DLL export table) still need the
+host linker and say so by name (BACKLOG §6 item 30).
 
 `oskel.build_library_shared` (Linux), `oskel.build_library_shared_macos` and
 `oskel.build_library_shared_windows` build the library, link the C caller

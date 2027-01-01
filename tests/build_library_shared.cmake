@@ -14,6 +14,9 @@
 #   -DOSKEL_TEST_NAME=<the CTest name, used for unique output paths>
 #   -DOSKEL_EXPECTED_OUTPUT=<a regex the program's stdout must match>
 #   -DOSKEL_SKIP_RUN=<skip running the binary, for an arm64 macOS host>
+#   -DOSKEL_LINKER=own closes the library with the project's own linker
+#     (`--linker own`, PHASE 10.6) instead of the host C compiler. The caller is
+#     still C: only the library build stops needing a toolchain.
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME OR
    NOT DEFINED OSKEL_HELPER)
@@ -39,8 +42,13 @@ else()
   set(lib "${dir}/libexpfn.so")
 endif()
 
+set(linker_args "")
+if(DEFINED OSKEL_LINKER AND NOT OSKEL_LINKER STREQUAL "")
+  list(APPEND linker_args --linker "${OSKEL_LINKER}")
+endif()
 execute_process(
-  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted --emit-shared -o "${lib}"
+  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted --emit-shared
+          ${linker_args} -o "${lib}"
   RESULT_VARIABLE lib_exit
   OUTPUT_VARIABLE lib_out
   ERROR_VARIABLE lib_err

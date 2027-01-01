@@ -217,7 +217,7 @@ fn _options(given: any): any {
  * @param token the compact token
  * @param secret the shared secret the token was signed with
  * @param algorithm the algorithm this verifier accepts
- * @param options the optional option map
+ * @param rest the optional option map (its keys are the ones described above)
  * @return `{ ok: true, claims, error: nil }` or `{ ok: false, claims: nil, error }`
  * @since 0.10.0
  * @see verify, sign
@@ -356,7 +356,7 @@ fn _verify(token: string, secret: any, algorithm: string, options: map): map {
  * @param token the compact token
  * @param secret the shared secret the token was signed with
  * @param algorithm the algorithm this verifier accepts
- * @param options the optional option map
+ * @param rest the optional option map (its keys are the ones described above)
  * @return the verified claims
  * @since 0.10.0
  * @see tryVerify, sign

@@ -2025,6 +2025,15 @@ if(BUILD_TESTING)
   else()
     set(OSKELP_AOT_RUNNABLE OFF)
   endif()
+  # The own linker writes a shared library for x86-64 Linux alone, so the e2e
+  # case that closes one with `--linker own` expects a library there and a
+  # refusal everywhere else.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    set(OSKELP_OWN_SHARED ON)
+  else()
+    set(OSKELP_OWN_SHARED OFF)
+  endif()
   add_test(NAME oskelp.end_to_end
     COMMAND ${CMAKE_COMMAND}
       "-DOSKELP_EXE=${oskelp_EXE}"
@@ -2034,6 +2043,7 @@ if(BUILD_TESTING)
       "-DOSKEL_TEST_NAME=oskelp.end_to_end"
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
       "-DOSKELP_OWN_LINKER=${OSKELP_AOT_RUNNABLE}"
+      "-DOSKELP_OWN_SHARED=${OSKELP_OWN_SHARED}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
 
@@ -2123,6 +2133,22 @@ if(BUILD_TESTING)
       "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/std-docs"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_std_docs.cmake"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+  # The same render, asking `oskeldoc --strict` instead of comparing pages: a
+  # `@param` that names no parameter, or a `@return` on a void function, fails
+  # here. The suite used to exercise `--strict` only on a synthetic file, so
+  # `std/jwt.oskl`'s two `@param options` tags -- on functions whose signature
+  # is `(token, secret, algorithm, rest...)` -- went unnoticed until
+  # `oskeldoc --strict std` was run by hand (issue #1641). A tag that names
+  # nothing is a doc defect the reader cannot see, because the rendered page
+  # simply drops it.
+  add_test(NAME std_docs_strict
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/std-docs-strict"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_std_docs_strict.cmake"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
   # The whole standard library rendered by the hosted image, repeated. Rendering
@@ -4590,6 +4616,23 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      # The same library closed by the project's own linker (PHASE 10.6), so
+      # the library build needs no C toolchain at all: the object goes in and an
+      # `ET_DYN` with the exports in `.dynsym` comes out. The C caller is the
+      # same one, linked against the same soname, so a wrong export, a missing
+      # `.hash` entry or a bad `.rela.dyn` fails the run. Only x86-64 has the
+      # writer, so an arm64 Linux host keeps the host-linker test above.
+      if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+        add_test(NAME oskel.build_library_shared_own
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_library_shared_own"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+            "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+            "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+            "-DOSKEL_LINKER=own"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      endif()
       # The generated header (PHASE 10.5): the C caller includes it instead of
       # restating the prototypes, so a type the generator mapped wrongly fails
       # to compile and the literal check names the missing line.
@@ -4960,6 +5003,13 @@ if(BUILD_TESTING)
           "-DOSKEL_RUN_LIMIT_KB=49152"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endif()
+    # The collector's outside view (BACKLOG §6 item 82): `tools/gc_probe.py`
+    # reads a live image's chunk footers through `ptrace`, which is the only way
+    # to see the collector's own numbers -- the image has no symbol table. The
+    # case builds the sample and fails when the tool cannot describe the arena,
+    # so a footer layout change it did not follow is a red test instead of a
+    # silent "no chunks found" in the middle of a debugging session. Linux only:
+    # the tool needs `/proc` and `ptrace`.
     # The reclamation half (BACKLOG §9 item 12): a chunk the sweep finds empty
     # goes back to the OS, so growing one array through four doublings keeps
     # only the chunks that still hold something. The output cannot show that --
@@ -4981,6 +5031,19 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_chunk_unmap.oskl"
           "-DOSKEL_RUN_LIMIT_KB=15360"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      find_package(Python3 COMPONENTS Interpreter QUIET)
+      if(Python3_Interpreter_FOUND)
+        add_test(NAME oskel.gc_probe
+          COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_gc_probe_case.py"
+            --oskel "$<TARGET_FILE:oskel>"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/gc_probe_sample.oskl"
+            --probe "${CMAKE_CURRENT_SOURCE_DIR}/tools/gc_probe.py")
+        set_tests_properties(oskel.gc_probe PROPERTIES TIMEOUT 300)
+      endif()
     endif()
 
     # The explicit arena scope (BACKLOG §6 item 49): `arenaMark`/`arenaRelease`
@@ -6401,7 +6464,7 @@ if(BUILD_TESTING)
     # named in `docs/BACKLOG.md` §19 #1 with the reason (host-only modules, the
     # freestanding `extern "C"` refusals and one compile-error fixture).
     set(oskel_aot_parity_fixtures
-      01_basics 02_strings 03_control 04_functions 05_collections 07_scope
+      gc_probe_sample 01_basics 02_strings 03_control 04_functions 05_collections 07_scope
       08_constants 09_lambdas 10_closure_scopes 11_cycles 12_float_map_keys 13_modules
       14_switch 15_defer 16_types 17_nullability 18_structs 19_native_fn
       20_variadic 22_slicing 24_error_type 25_try_catch 27_void 28_ffi_types
@@ -9616,7 +9679,7 @@ endif()
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
-      oskel.build_wasm_ui_virtual_views std_docs backlog_numbers
+      oskel.build_wasm_ui_virtual_views std_docs std_docs_strict backlog_numbers
       unicode_case_tables selfhost_ast_parity
       oskel.json_large)
     if(TEST "${gc_stress_slow_test}")

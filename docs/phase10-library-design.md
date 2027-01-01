@@ -125,9 +125,16 @@ The object is already PIC (RIP-relative references, `PLT32` calls), so no
 
 The Windows link names each `export fn` and `oskel_module_init` (`/EXPORT:`, or
 `--export-all-symbols` for mingw) and keeps the import library beside the DLL
-(`/IMPLIB:`). The own linker has no `ET_DYN` writer, so `--emit-shared
---linker own` is rejected with exit 64; `--emit-object` and `--emit-shared` are
-mutually exclusive.
+(`/IMPLIB:`). `--emit-object` and `--emit-shared` are mutually exclusive.
+
+`--linker own` writes the ELF shared library itself on `x86_64-linux-sysv`
+(PHASE 10.6), which is the same `ET_DYN` layout `--pie` produces with three
+differences: no `_start`, no `PT_INTERP` and `e_entry` 0; `DF_1_NOW` instead of
+`DF_1_PIE`; and the `export fn` names defined in `.dynsym`, with `.hash`
+indexing only what the library defines so a consumer asking for an imported
+name is not handed the import. A copy relocation cannot exist in a shared
+library -- the data lives in the consumer -- so a data import is refused by
+name. macOS and Windows still need the host linker.
 
 ## 6. `--emit-header`
 
