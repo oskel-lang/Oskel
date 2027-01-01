@@ -142,8 +142,9 @@ may change between minor versions.
 - **`oskel-fmt` indents with four spaces per brace level.** The canonical
   layout was two spaces; it is four now, and `}` still sits at the level of its
   opening `{`. Because CTest `oskel.fmt_corpus` is the gate, the corpus the
-  formatter owns (`std`, `examples`, `tools`, `benchmarks` -- the last one was
-  outside the gate and kept the old width) is reformatted in the same change:
+  formatter owns (`std`, `examples`, `tools`, `benchmarks` and `compiler` -- the
+  last two were outside the gate and kept the old width) is reformatted in the
+  same change:
   the diff is whitespace only, and every fixture still produces the same token
   stream. Nothing about the language, the bytecode or a compiled image changes,
   and `oskel-lsp`'s `textDocument/formatting` follows the core, so an editor
