@@ -1990,3 +1990,20 @@ traceable.
   implemented rule (and `docs/language.md` §3.2) is structural over the declared
   fields, with the class name in the identity. The development note is corrected
   and the decision is recorded there.
+
+79. **[P3] `compiler/` still carried the old two-space indentation.** The
+    formatter's canonical width became four spaces per brace level (PR #1609),
+    and the corpus `oskel.fmt_corpus` owns (`std`, `examples`, `tools`,
+    `benchmarks`) was reformatted with it -- but `compiler/`, the self-hosted
+    front end, was outside that gate and stayed at two spaces, so
+    `oskel-fmt --check compiler` failed on the whole package and a contributor
+    who ran the formatter there got an unrelated diff. It was left out of that
+    change because `compiler/src/oskelc/ast.oskl` and `parser.oskl` were being
+    rewritten by an open pull request, and reformatting them underneath it would
+    have turned it `dirty`. That pull request landed, and this one reformats the
+    nine files of the package, adds `compiler` to the `oskel.fmt_corpus`
+    command and checks `oskel-fmt --check compiler` in the same change. The diff
+    is whitespace only (`git diff -w` is empty) and the two differential gates
+    over the package -- `selfhost_lexer_parity` and `selfhost_ast_parity` --
+    compare both parsers over the reformatted corpus, so a width change cannot
+    hide a divergence. (closed).

@@ -21,13 +21,13 @@
 
 /** A source position: 1-based line and column, the column counted in bytes. */
 class Pos {
-  line: int;
-  col: int;
+    line: int;
+    col: int;
 
-  fn init(line: int, col: int) {
-    self.line = line;
-    self.col = col;
-  }
+    fn init(line: int, col: int) {
+        self.line = line;
+        self.col = col;
+    }
 }
 
 /**
@@ -44,211 +44,211 @@ class Pos {
  * prints -- an absent annotation prints nothing at all.
  */
 class TypeRef {
-  kind: string;
-  name: string;
-  nullable: bool;
-  alternatives: array;
-  cbParams: array;
-  cbReturn: string;
+    kind: string;
+    name: string;
+    nullable: bool;
+    alternatives: array;
+    cbParams: array;
+    cbReturn: string;
 
-  fn init(kind: string) {
-    self.kind = kind;
-    self.name = "";
-    self.nullable = false;
-    self.alternatives = [];
-    self.cbParams = [];
-    self.cbReturn = "";
-  }
-
-  fn present(): bool {
-    return self.kind != "absent";
-  }
-
-  /** `int`, `string?`, `fn(int, int): void`, `(int | string)?`. */
-  fn dumped(): string {
-    if (self.kind == "absent") {
-      return "";
+    fn init(kind: string) {
+        self.kind = kind;
+        self.name = "";
+        self.nullable = false;
+        self.alternatives = [];
+        self.cbParams = [];
+        self.cbReturn = "";
     }
-    if (self.kind == "callback") {
-      var out = "fn(";
-      var index = 0;
-      while (index < len(self.cbParams)) {
-        if (index != 0) {
-          out = out + ", ";
+
+    fn present(): bool {
+        return self.kind != "absent";
+    }
+
+    /** `int`, `string?`, `fn(int, int): void`, `(int | string)?`. */
+    fn dumped(): string {
+        if (self.kind == "absent") {
+            return "";
         }
-        out = out + self.cbParams[index];
-        index = index + 1;
-      }
-      out = out + "): ";
-      if (self.cbReturn == "") {
-        return out + "void";
-      }
-      return out + self.cbReturn;
+        if (self.kind == "callback") {
+            var out = "fn(";
+            var index = 0;
+            while (index < len(self.cbParams)) {
+                if (index != 0) {
+                    out = out + ", ";
+                }
+                out = out + self.cbParams[index];
+                index = index + 1;
+            }
+            out = out + "): ";
+            if (self.cbReturn == "") {
+                return out + "void";
+            }
+            return out + self.cbReturn;
+        }
+        var base = self.name;
+        if (self.kind == "union") {
+            for alternative in self.alternatives {
+                base = base + " | " + alternative;
+            }
+            // Parenthesised before the `?`, so `int | string | nil` is not read as
+            // `int | string?`.
+            return self.nullable ? "(${base})?" : base;
+        }
+        return self.nullable ? base + "?" : base;
     }
-    var base = self.name;
-    if (self.kind == "union") {
-      for alternative in self.alternatives {
-        base = base + " | " + alternative;
-      }
-      // Parenthesised before the `?`, so `int | string | nil` is not read as
-      // `int | string?`.
-      return self.nullable ? "(${base})?" : base;
-    }
-    return self.nullable ? base + "?" : base;
-  }
 }
 
 /** No annotation: the name is unknown, never `any`. */
 fn absentType(): TypeRef {
-  return TypeRef("absent");
+    return TypeRef("absent");
 }
 
 fn namedType(name: string, nullable: bool): TypeRef {
-  let created = TypeRef("named");
-  created.name = name;
-  created.nullable = nullable;
-  return created;
+    let created = TypeRef("named");
+    created.name = name;
+    created.nullable = nullable;
+    return created;
 }
 
 /** A union with no surviving alternative is the plain type it started from. */
 fn unionType(primary: string, alternatives: array, nullable: bool): TypeRef {
-  if (len(alternatives) == 0) {
-    return namedType(primary, nullable);
-  }
-  let created = TypeRef("union");
-  created.name = primary;
-  created.alternatives = alternatives;
-  created.nullable = nullable;
-  return created;
+    if (len(alternatives) == 0) {
+        return namedType(primary, nullable);
+    }
+    let created = TypeRef("union");
+    created.name = primary;
+    created.alternatives = alternatives;
+    created.nullable = nullable;
+    return created;
 }
 
 fn callbackType(params: array, returns: string): TypeRef {
-  let created = TypeRef("callback");
-  created.cbParams = params;
-  created.cbReturn = returns;
-  return created;
+    let created = TypeRef("callback");
+    created.cbParams = params;
+    created.cbReturn = returns;
+    return created;
 }
 
 class Node {
-  kind: string;
-  fields: array;
-  children: array;
+    kind: string;
+    fields: array;
+    children: array;
 
-  fn init(kind: string) {
-    self.kind = kind;
-    self.fields = [];
-    self.children = [];
-  }
+    fn init(kind: string) {
+        self.kind = kind;
+        self.fields = [];
+        self.children = [];
+    }
 }
 
 /** A new node of `kind`, with nothing filled in yet. */
 fn node(kind: string): Node {
-  return Node(kind);
+    return Node(kind);
 }
 
 /** Appends one field, in print order. */
 fn field(target: Node, name: string, value: any): Node {
-  target.fields.push([name, value]);
-  return target;
+    target.fields.push([name, value]);
+    return target;
 }
 
 /** Appends the node's own position; every kind prints it, where the reference does. */
 fn at(target: Node, position: Pos): Node {
-  return field(target, "at", position);
+    return field(target, "at", position);
 }
 
 /** Replaces the node's own position, for a node built before its anchor was known. */
 fn restamp(target: Node, position: Pos): Node {
-  var index = 0;
-  while (index < len(target.fields)) {
-    if (target.fields[index][0] == "at") {
-      target.fields[index][1] = position;
-      return target;
+    var index = 0;
+    while (index < len(target.fields)) {
+        if (target.fields[index][0] == "at") {
+            target.fields[index][1] = position;
+            return target;
+        }
+        index = index + 1;
     }
-    index = index + 1;
-  }
-  return field(target, "at", position);
+    return field(target, "at", position);
 }
 
 /** The value of the node's own field `name`, or nil when it has none. */
 fn fieldOf(target: Node, name: string): any {
-  for pair in target.fields {
-    if (pair[0] == name) {
-      return pair[1];
+    for pair in target.fields {
+        if (pair[0] == name) {
+            return pair[1];
+        }
     }
-  }
-  return nil;
+    return nil;
 }
 
 /** Every child named `name` of a list child (`param.0`, `param.1`, ...), in order. */
 fn paramsOf(target: Node): array {
-  let found = [];
-  for entry in target.children {
-    if (entry[0] == "param" && len(entry) == 3) {
-      found.push(entry[2]);
+    let found = [];
+    for entry in target.children {
+        if (entry[0] == "param" && len(entry) == 3) {
+            found.push(entry[2]);
+        }
     }
-  }
-  return found;
+    return found;
 }
 
 /** The comma-joined spelling of a name list, which is how a metadata field prints. */
 fn joinedNames(names: array): string {
-  return _joined(names);
+    return _joined(names);
 }
 
 /** The single child named `name`, or nil. A list child answers its index, not a node. */
 fn childOf(target: Node, name: string): any {
-  for entry in target.children {
-    if (entry[0] == name && len(entry) == 2) {
-      return entry[1];
+    for entry in target.children {
+        if (entry[0] == name && len(entry) == 2) {
+            return entry[1];
+        }
     }
-  }
-  return nil;
+    return nil;
 }
 
 /** Replaces (or appends) one of the node's own fields, keeping its place. */
 fn setField(target: Node, name: string, value: any): Node {
-  var index = 0;
-  while (index < len(target.fields)) {
-    if (target.fields[index][0] == name) {
-      target.fields[index][1] = value;
-      return target;
+    var index = 0;
+    while (index < len(target.fields)) {
+        if (target.fields[index][0] == name) {
+            target.fields[index][1] = value;
+            return target;
+        }
+        index = index + 1;
     }
-    index = index + 1;
-  }
-  return field(target, name, value);
+    return field(target, name, value);
 }
 
 /** Replaces (or appends) the single child `name`, keeping its place in the list. */
 fn setChild(target: Node, name: string, value: any): Node {
-  var index = 0;
-  while (index < len(target.children)) {
-    if (target.children[index][0] == name && len(target.children[index]) == 2) {
-      target.children[index][1] = value;
-      return target;
+    var index = 0;
+    while (index < len(target.children)) {
+        if (target.children[index][0] == name && len(target.children[index]) == 2) {
+            target.children[index][1] = value;
+            return target;
+        }
+        index = index + 1;
     }
-    index = index + 1;
-  }
-  return child(target, name, value);
+    return child(target, name, value);
 }
 
 /** Appends a single child. */
 fn child(target: Node, name: string, value: any): Node {
-  target.children.push([name, value]);
-  return target;
+    target.children.push([name, value]);
+    return target;
 }
 
 /** Appends one element of a list child. */
 fn listChild(target: Node, name: string, index: int, value: any): Node {
-  target.children.push([name, index, value]);
-  return target;
+    target.children.push([name, index, value]);
+    return target;
 }
 
 // ---------------------------------------------------------------- statements
 
 /** A block: the program itself, or a `{ ... }` body. */
 fn blockStmt(position: Pos): Node {
-  return at(node("BlockStmt"), position);
+    return at(node("BlockStmt"), position);
 }
 
 /**
@@ -257,16 +257,16 @@ fn blockStmt(position: Pos): Node {
  */
 fn importStmt(position: Pos, module: string, mode: string, alias: string, names: array,
 doc: string, docPos: Pos): Node {
-  let created = at(node("ImportStmt"), position);
-  field(created, "module", module);
-  field(created, "mode", mode);
-  field(created, "alias", alias);
-  field(created, "names", _joined(names));
-  if (doc != "") {
-    field(created, "doc", doc);
-    field(created, "docAt", docPos);
-  }
-  return created;
+    let created = at(node("ImportStmt"), position);
+    field(created, "module", module);
+    field(created, "mode", mode);
+    field(created, "alias", alias);
+    field(created, "names", _joined(names));
+    if (doc != "") {
+        field(created, "doc", doc);
+        field(created, "docAt", docPos);
+    }
+    return created;
 }
 
 /**
@@ -276,25 +276,25 @@ doc: string, docPos: Pos): Node {
  * stamps it from the node above, not from the arrow).
  */
 fn lambdaExpr(position: Pos, params: array, body: Node, isAsync: bool): Node {
-  let created = at(node("LambdaExpr"), position);
-  field(created, "name", "");
-  field(created, "ret", absentType());
-  field(created, "owner", "");
-  field(created, "async", isAsync);
-  var index = 0;
-  while (index < len(params)) {
-    listChild(created, "param", index, params[index]);
-    index = index + 1;
-  }
-  return child(created, "body", body);
+    let created = at(node("LambdaExpr"), position);
+    field(created, "name", "");
+    field(created, "ret", absentType());
+    field(created, "owner", "");
+    field(created, "async", isAsync);
+    var index = 0;
+    while (index < len(params)) {
+        listChild(created, "param", index, params[index]);
+        index = index + 1;
+    }
+    return child(created, "body", body);
 }
 
 /** One declared parameter: a record, so it carries no position of its own. */
 fn param(name: string, type: TypeRef, variadic: bool): Node {
-  let created = node("Param");
-  field(created, "name", name);
-  field(created, "type", type);
-  return field(created, "variadic", variadic);
+    let created = node("Param");
+    field(created, "name", name);
+    field(created, "type", type);
+    return field(created, "variadic", variadic);
 }
 
 /**
@@ -304,22 +304,22 @@ fn param(name: string, type: TypeRef, variadic: bool): Node {
  */
 fn fnDecl(position: Pos, name: string, ret: TypeRef, typeParams: array, doc: string,
 docPos: Pos, attributes: map): Node {
-  let created = at(node("FnDeclStmt"), position);
-  field(created, "name", name);
-  field(created, "ret", ret);
-  for flagName in ["native", "mustUse", "test", "cVariadic", "ctor", "async", "asm", "export",
-  "public", "deprecated", "forRemoval"] {
-    field(created, flagName, attributes[flagName]);
-  }
-  field(created, "typeParams", _joined(typeParams));
-  field(created, "parent", "");
-  field(created, "ancestors", "");
-  field(created, "interfaces", "");
-  if (doc != "") {
-    field(created, "doc", doc);
-    field(created, "docAt", docPos);
-  }
-  return created;
+    let created = at(node("FnDeclStmt"), position);
+    field(created, "name", name);
+    field(created, "ret", ret);
+    for flagName in ["native", "mustUse", "test", "cVariadic", "ctor", "async", "asm", "export",
+    "public", "deprecated", "forRemoval"] {
+        field(created, flagName, attributes[flagName]);
+    }
+    field(created, "typeParams", _joined(typeParams));
+    field(created, "parent", "");
+    field(created, "ancestors", "");
+    field(created, "interfaces", "");
+    if (doc != "") {
+        field(created, "doc", doc);
+        field(created, "docAt", docPos);
+    }
+    return created;
 }
 
 /**
@@ -328,29 +328,29 @@ docPos: Pos, attributes: map): Node {
  * and another there.
  */
 fn noAttributes(): map {
-  return {"native": false, "mustUse": false, "test": false, "cVariadic": false, "ctor": false,
-    "async": false, "asm": false, "export": false, "public": false, "deprecated": false,
-    "forRemoval": false};
+    return {"native": false, "mustUse": false, "test": false, "cVariadic": false, "ctor": false,
+        "async": false, "asm": false, "export": false, "public": false, "deprecated": false,
+        "forRemoval": false};
 }
 
 /** A comma-joined name list, the way the dump spells `typeParams`/`interfaces`. */
 fn _joined(names: array): string {
-  var out = "";
-  var index = 0;
-  while (index < len(names)) {
-    if (index != 0) {
-      out = out + ",";
+    var out = "";
+    var index = 0;
+    while (index < len(names)) {
+        if (index != 0) {
+            out = out + ",";
+        }
+        out = out + names[index];
+        index = index + 1;
     }
-    out = out + names[index];
-    index = index + 1;
-  }
-  return out;
+    return out;
 }
 
 /** An expression in statement position, semicolon consumed by the parser. */
 fn exprStmt(position: Pos, expression: Node): Node {
-  let created = at(node("ExprStmt"), position);
-  return child(created, "expr", expression);
+    let created = at(node("ExprStmt"), position);
+    return child(created, "expr", expression);
 }
 
 /**
@@ -360,266 +360,266 @@ fn exprStmt(position: Pos, expression: Node): Node {
  */
 fn letStmt(position: Pos, name: string, kind: string, typeName: TypeRef, doc: string,
 docPos: Pos, attributes: map): Node {
-  let created = at(node("LetStmt"), position);
-  field(created, "name", name);
-  field(created, "kind", kind);
-  field(created, "type", typeName);
-  field(created, "public", attributes["public"]);
-  if (doc != "") {
-    field(created, "doc", doc);
-    field(created, "docAt", docPos);
-  }
-  return created;
+    let created = at(node("LetStmt"), position);
+    field(created, "name", name);
+    field(created, "kind", kind);
+    field(created, "type", typeName);
+    field(created, "public", attributes["public"]);
+    if (doc != "") {
+        field(created, "doc", doc);
+        field(created, "docAt", docPos);
+    }
+    return created;
 }
 
 /** An assignment expression; `postfix` is the `++`/`--` form. */
 fn assignExpr(position: Pos, op: string, postfix: bool, target: Node, value: Node): Node {
-  let created = at(node("AssignExpr"), position);
-  field(created, "op", op);
-  field(created, "opAt", position);
-  field(created, "postfix", postfix);
-  child(created, "target", target);
-  return child(created, "value", value);
+    let created = at(node("AssignExpr"), position);
+    field(created, "op", op);
+    field(created, "opAt", position);
+    field(created, "postfix", postfix);
+    child(created, "target", target);
+    return child(created, "value", value);
 }
 
 /** `if`: the `else` child is absent when there is no branch, not a hole. */
 fn ifStmt(position: Pos, condition: Node, thenBranch: Node, elseBranch: any): Node {
-  let created = at(node("IfStmt"), position);
-  child(created, "cond", condition);
-  child(created, "then", thenBranch);
-  if (elseBranch != nil) {
-    child(created, "else", elseBranch);
-  }
-  return created;
+    let created = at(node("IfStmt"), position);
+    child(created, "cond", condition);
+    child(created, "then", thenBranch);
+    if (elseBranch != nil) {
+        child(created, "else", elseBranch);
+    }
+    return created;
 }
 
 /** A loop's label is printed right after the position, empty when unnamed. */
 fn whileStmt(position: Pos, condition: Node, body: Node): Node {
-  let created = at(node("WhileStmt"), position);
-  field(created, "label", "");
-  child(created, "cond", condition);
-  return child(created, "body", body);
+    let created = at(node("WhileStmt"), position);
+    field(created, "label", "");
+    child(created, "cond", condition);
+    return child(created, "body", body);
 }
 
 fn doWhileStmt(position: Pos, body: Node, condition: Node): Node {
-  let created = at(node("DoWhileStmt"), position);
-  field(created, "label", "");
-  child(created, "body", body);
-  return child(created, "cond", condition);
+    let created = at(node("DoWhileStmt"), position);
+    field(created, "label", "");
+    child(created, "body", body);
+    return child(created, "cond", condition);
 }
 
 /** `for`: each clause is optional and a missing one prints nothing at all. */
 fn forStmt(position: Pos, init: any, condition: any, step: any, body: Node): Node {
-  let created = at(node("ForStmt"), position);
-  field(created, "label", "");
-  if (init != nil) {
-    child(created, "init", init);
-  }
-  if (condition != nil) {
-    child(created, "cond", condition);
-  }
-  if (step != nil) {
-    child(created, "step", step);
-  }
-  return child(created, "body", body);
+    let created = at(node("ForStmt"), position);
+    field(created, "label", "");
+    if (init != nil) {
+        child(created, "init", init);
+    }
+    if (condition != nil) {
+        child(created, "cond", condition);
+    }
+    if (step != nil) {
+        child(created, "step", step);
+    }
+    return child(created, "body", body);
 }
 
 fn forInStmt(position: Pos, name: string, valueName: string, iterable: Node, body: Node): Node {
-  let created = at(node("ForInStmt"), position);
-  field(created, "var", name);
-  field(created, "valueVar", valueName);
-  field(created, "label", "");
-  child(created, "iterable", iterable);
-  return child(created, "body", body);
+    let created = at(node("ForInStmt"), position);
+    field(created, "var", name);
+    field(created, "valueVar", valueName);
+    field(created, "label", "");
+    child(created, "iterable", iterable);
+    return child(created, "body", body);
 }
 
 fn breakStmt(position: Pos): Node {
-  let created = at(node("BreakStmt"), position);
-  return field(created, "label", "");
+    let created = at(node("BreakStmt"), position);
+    return field(created, "label", "");
 }
 
 fn continueStmt(position: Pos): Node {
-  let created = at(node("ContinueStmt"), position);
-  return field(created, "label", "");
+    let created = at(node("ContinueStmt"), position);
+    return field(created, "label", "");
 }
 
 fn returnStmt(position: Pos, value: any): Node {
-  let created = at(node("ReturnStmt"), position);
-  if (value != nil) {
-    child(created, "value", value);
-  }
-  return created;
+    let created = at(node("ReturnStmt"), position);
+    if (value != nil) {
+        child(created, "value", value);
+    }
+    return created;
 }
 
 // --------------------------------------------------------------- expressions
 
 /** A literal, with the payload its type carries (`lit=` always prints). */
 fn literalExpr(position: Pos, lit: string): Node {
-  let created = at(node("LiteralExpr"), position);
-  return field(created, "lit", lit);
+    let created = at(node("LiteralExpr"), position);
+    return field(created, "lit", lit);
 }
 
 fn nilLiteral(position: Pos): Node {
-  return literalExpr(position, "nil");
+    return literalExpr(position, "nil");
 }
 
 fn boolLiteral(position: Pos, value: bool): Node {
-  return field(literalExpr(position, "bool"), "b", value);
+    return field(literalExpr(position, "bool"), "b", value);
 }
 
 fn intLiteral(position: Pos, value: int): Node {
-  return field(literalExpr(position, "int"), "i", value);
+    return field(literalExpr(position, "int"), "i", value);
 }
 
 /** A `double`/`float` literal travels as its bit pattern, never as its spelling. */
 fn bitsLiteral(position: Pos, lit: string, bits: int): Node {
-  return field(literalExpr(position, lit), "bits", bits);
+    return field(literalExpr(position, lit), "bits", bits);
 }
 
 fn stringLiteral(position: Pos, bytes: array): Node {
-  return field(literalExpr(position, "string"), "s", bytes);
+    return field(literalExpr(position, "string"), "s", bytes);
 }
 
 fn variableExpr(position: Pos, name: string): Node {
-  let created = at(node("VariableExpr"), position);
-  return field(created, "name", name);
+    let created = at(node("VariableExpr"), position);
+    return field(created, "name", name);
 }
 
 /** A call: `at` is the `(`, and the callee is the first child. */
 fn callExpr(position: Pos, callee: Node, args: array, typeArgs: string): Node {
-  let created = at(node("CallExpr"), position);
-  field(created, "args", len(args));
-  field(created, "typeArgs", typeArgs);
-  child(created, "callee", callee);
-  var index = 0;
-  for item in args {
-    listChild(created, "arg", index, item);
-    index = index + 1;
-  }
-  return created;
+    let created = at(node("CallExpr"), position);
+    field(created, "args", len(args));
+    field(created, "typeArgs", typeArgs);
+    child(created, "callee", callee);
+    var index = 0;
+    for item in args {
+        listChild(created, "arg", index, item);
+        index = index + 1;
+    }
+    return created;
 }
 
 /** `object.name`: `at` is the dot; `safe` marks `?.`. */
 fn memberExpr(position: Pos, object: Node, name: string, safe: bool): Node {
-  let created = at(node("MemberExpr"), position);
-  field(created, "name", name);
-  field(created, "safe", safe);
-  return child(created, "object", object);
+    let created = at(node("MemberExpr"), position);
+    field(created, "name", name);
+    field(created, "safe", safe);
+    return child(created, "object", object);
 }
 
 /** An array literal: its elements, in source order. */
 fn arrayExpr(position: Pos, elements: array): Node {
-  let created = at(node("ArrayExpr"), position);
-  var index = 0;
-  for element in elements {
-    listChild(created, "element", index, element);
-    index = index + 1;
-  }
-  return created;
+    let created = at(node("ArrayExpr"), position);
+    var index = 0;
+    for element in elements {
+        listChild(created, "element", index, element);
+        index = index + 1;
+    }
+    return created;
 }
 
 // ---------------------------------------------------------------- classes
 
 /** One declared class field: its name, its annotation and its own position. */
 fn structField(position: Pos, name: string, type: TypeRef, doc: map): Node {
-  let created = node("StructField");
-  field(created, "name", name);
-  field(created, "type", type);
-  field(created, "at", position);
-  return docFields(created, doc);
+    let created = node("StructField");
+    field(created, "name", name);
+    field(created, "type", type);
+    field(created, "at", position);
+    return docFields(created, doc);
 }
 
 /** A method signature, as the constructor's metadata records it. */
 fn classMethodSig(name: string, ret: TypeRef, isAsync: bool, params: array): Node {
-  let created = node("ClassMethodSig");
-  field(created, "name", name);
-  field(created, "ret", ret);
-  field(created, "async", isAsync);
-  var index = 0;
-  while (index < len(params)) {
-    listChild(created, "param", index, params[index]);
-    index = index + 1;
-  }
-  return created;
+    let created = node("ClassMethodSig");
+    field(created, "name", name);
+    field(created, "ret", ret);
+    field(created, "async", isAsync);
+    var index = 0;
+    while (index < len(params)) {
+        listChild(created, "param", index, params[index]);
+        index = index + 1;
+    }
+    return created;
 }
 
 /** A declared method: its body and the two facts `init` is checked against. */
 fn classMethodInfo(position: Pos, name: string, ret: TypeRef, owner: string, isAsync: bool,
 isOverride: bool, callsSuperInit: bool, params: array, body: Node, doc: map): Node {
-  let created = node("ClassMethodInfo");
-  field(created, "name", name);
-  field(created, "ret", ret);
-  field(created, "owner", owner);
-  field(created, "async", isAsync);
-  field(created, "override", isOverride);
-  field(created, "callsSuperInit", callsSuperInit);
-  field(created, "at", position);
-  docFields(created, doc);
-  var index = 0;
-  while (index < len(params)) {
-    listChild(created, "param", index, params[index]);
-    index = index + 1;
-  }
-  return child(created, "body", body);
+    let created = node("ClassMethodInfo");
+    field(created, "name", name);
+    field(created, "ret", ret);
+    field(created, "owner", owner);
+    field(created, "async", isAsync);
+    field(created, "override", isOverride);
+    field(created, "callsSuperInit", callsSuperInit);
+    field(created, "at", position);
+    docFields(created, doc);
+    var index = 0;
+    while (index < len(params)) {
+        listChild(created, "param", index, params[index]);
+        index = index + 1;
+    }
+    return child(created, "body", body);
 }
 
 /** `doc`/`docAt` on a node that carries a documentation comment, when it has one. */
 fn docFields(created: Node, doc: map): Node {
-  if (doc["text"] != "") {
-    field(created, "doc", doc["text"]);
-    field(created, "docAt", Pos(doc["line"], doc["col"]));
-  }
-  return created;
+    if (doc["text"] != "") {
+        field(created, "doc", doc["text"]);
+        field(created, "docAt", Pos(doc["line"], doc["col"]));
+    }
+    return created;
 }
 
 /** The resolved shape of a class: what the constructor's metadata carries. */
 fn classInfo(position: Pos, name: string, parent: string, interfaces: array, ancestors: array,
 resolved: bool, fields: array, methods: array): Node {
-  let created = node("ClassInfo");
-  field(created, "name", name);
-  field(created, "parent", parent);
-  field(created, "interfaces", _joined(interfaces));
-  field(created, "ancestors", _joined(ancestors));
-  field(created, "resolved", resolved);
-  field(created, "at", position);
-  var index = 0;
-  while (index < len(fields)) {
-    listChild(created, "field", index, fields[index]);
-    index = index + 1;
-  }
-  index = 0;
-  while (index < len(methods)) {
-    listChild(created, "method", index, methods[index]);
-    index = index + 1;
-  }
-  return created;
+    let created = node("ClassInfo");
+    field(created, "name", name);
+    field(created, "parent", parent);
+    field(created, "interfaces", _joined(interfaces));
+    field(created, "ancestors", _joined(ancestors));
+    field(created, "resolved", resolved);
+    field(created, "at", position);
+    var index = 0;
+    while (index < len(fields)) {
+        listChild(created, "field", index, fields[index]);
+        index = index + 1;
+    }
+    index = 0;
+    while (index < len(methods)) {
+        listChild(created, "method", index, methods[index]);
+        index = index + 1;
+    }
+    return created;
 }
 
 /** A map literal entry whose key is a literal: the key is the text it stores. */
 fn mapEntryLiteral(key: string, value: Node): Node {
-  let created = node("MapEntry");
-  field(created, "kind", "literal");
-  field(created, "key", key);
-  return child(created, "value", value);
+    let created = node("MapEntry");
+    field(created, "kind", "literal");
+    field(created, "key", key);
+    return child(created, "value", value);
 }
 
 /** A map literal entry whose key is computed: `[expr]`. */
 fn mapEntryComputed(key: Node, value: Node): Node {
-  let created = node("MapEntry");
-  field(created, "kind", "computed");
-  child(created, "key", key);
-  return child(created, "value", value);
+    let created = node("MapEntry");
+    field(created, "kind", "computed");
+    child(created, "key", key);
+    return child(created, "value", value);
 }
 
 /** A map literal: its entries, in source order. */
 fn mapExpr(position: Pos, entries: array): Node {
-  let created = at(node("MapExpr"), position);
-  var index = 0;
-  for entry in entries {
-    listChild(created, "entry", index, entry);
-    index = index + 1;
-  }
-  return created;
+    let created = at(node("MapExpr"), position);
+    var index = 0;
+    for entry in entries {
+        listChild(created, "entry", index, entry);
+        index = index + 1;
+    }
+    return created;
 }
 
 /**
@@ -627,79 +627,79 @@ fn mapExpr(position: Pos, entries: array): Node {
  * source did not write is absent from the tree, never a zero.
  */
 fn sliceExpr(position: Pos, object: Node, start: any, end: any, step: any): Node {
-  let created = at(node("SliceExpr"), position);
-  child(created, "object", object);
-  if (start != nil) {
-    child(created, "start", start);
-  }
-  if (end != nil) {
-    child(created, "end", end);
-  }
-  if (step != nil) {
-    child(created, "step", step);
-  }
-  return created;
+    let created = at(node("SliceExpr"), position);
+    child(created, "object", object);
+    if (start != nil) {
+        child(created, "start", start);
+    }
+    if (end != nil) {
+        child(created, "end", end);
+    }
+    if (step != nil) {
+        child(created, "step", step);
+    }
+    return created;
 }
 
 /** `object[index]`: `at` is the `[`. */
 fn indexExpr(position: Pos, object: Node, index: Node): Node {
-  let created = at(node("IndexExpr"), position);
-  child(created, "object", object);
-  return child(created, "index", index);
+    let created = at(node("IndexExpr"), position);
+    child(created, "object", object);
+    return child(created, "index", index);
 }
 
 /** A prefix operator: `at` is the operator's own position. */
 fn unaryExpr(position: Pos, op: string, operand: Node): Node {
-  let created = at(node("UnaryExpr"), position);
-  field(created, "op", op);
-  field(created, "opAt", position);
-  return child(created, "operand", operand);
+    let created = at(node("UnaryExpr"), position);
+    field(created, "op", op);
+    field(created, "opAt", position);
+    return child(created, "operand", operand);
 }
 
 /** A binary operator: `at` and `opAt` are the operator's position. */
 fn binaryExpr(position: Pos, op: string, lhs: Node, rhs: Node): Node {
-  let created = at(node("BinaryExpr"), position);
-  field(created, "op", op);
-  field(created, "opAt", position);
-  child(created, "lhs", lhs);
-  return child(created, "rhs", rhs);
+    let created = at(node("BinaryExpr"), position);
+    field(created, "op", op);
+    field(created, "opAt", position);
+    child(created, "lhs", lhs);
+    return child(created, "rhs", rhs);
 }
 
 /** `cond ? then : else`: `at` is where the condition starts. */
 fn ternaryExpr(position: Pos, cond: Node, thenBranch: Node, elseBranch: Node): Node {
-  let created = at(node("TernaryExpr"), position);
-  child(created, "cond", cond);
-  child(created, "then", thenBranch);
-  return child(created, "else", elseBranch);
+    let created = at(node("TernaryExpr"), position);
+    child(created, "cond", cond);
+    child(created, "then", thenBranch);
+    return child(created, "else", elseBranch);
 }
 
 /** `start..end` / `start..=end`: `at` is where the start operand begins. */
 fn rangeExpr(position: Pos, inclusive: bool, start: Node, end: Node): Node {
-  let created = at(node("RangeExpr"), position);
-  field(created, "inclusive", inclusive);
-  child(created, "start", start);
-  return child(created, "end", end);
+    let created = at(node("RangeExpr"), position);
+    field(created, "inclusive", inclusive);
+    child(created, "start", start);
+    return child(created, "end", end);
 }
 
 /** An interpolated string; one `InterpPart` child per piece the lexer kept. */
 fn interpExpr(position: Pos, parts: array): Node {
-  let created = at(node("InterpExpr"), position);
-  field(created, "parts", len(parts));
-  var index = 0;
-  for piece in parts {
-    listChild(created, "part", index, piece);
-    index = index + 1;
-  }
-  return created;
+    let created = at(node("InterpExpr"), position);
+    field(created, "parts", len(parts));
+    var index = 0;
+    for piece in parts {
+        listChild(created, "part", index, piece);
+        index = index + 1;
+    }
+    return created;
 }
 
 /** A literal piece prints its text; an expression piece prints its tree. */
 fn interpPart(position: Pos, kind: string, text: array, expression: any): Node {
-  let created = node("InterpPart");
-  field(created, "kind", kind);
-  at(created, position);
-  if (kind == "lit") {
-    return field(created, "text", text);
-  }
-  return child(created, "expr", expression);
+    let created = node("InterpPart");
+    field(created, "kind", kind);
+    at(created, position);
+    if (kind == "lit") {
+        return field(created, "text", text);
+    }
+    return child(created, "expr", expression);
 }
