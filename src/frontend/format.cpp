@@ -395,14 +395,15 @@ void emitTrivia(Emitter& emitter, const LexedSource& lexed, const Trivia& trivia
 
 }  // namespace
 
-// A `{` opens a *block* where a statement body is expected and a map literal
-// everywhere else. The formatter has no grammar, so the decision reads the two
+// What a `{` opens. The formatter has no grammar, so the decision reads the two
 // tokens before the brace and the brace that encloses it, and a literal is the
 // default: a brace wrongly called a block is code reflowed around a map, while
 // one wrongly called a literal keeps the layout the author already wrote.
-enum class BraceKind { Block, Switch, Literal };
+// `Members` is the declaration list of an enum, struct, interface or trait: its
+// `,` and `;` end a member, so each starts a line of its own.
+enum class BraceKind { Block, Switch, Members, Literal };
 
-bool opensBlock(Tok previous, Tok beforePrevious, bool ternaryQuestion, bool inSwitch) {
+BraceKind braceKindFor(Tok previous, Tok beforePrevious, bool ternaryQuestion, bool inSwitch) {
   switch (previous) {
     // A header: `fn f(...)`, `if (...)`, `while (...)`, `for (...)`,
     // `switch (...)`, `catch (...)`.
@@ -413,38 +414,39 @@ bool opensBlock(Tok previous, Tok beforePrevious, bool ternaryQuestion, bool inS
     case Tok::Defer:
     // A lambda body, `xs.map(x => { ... })`.
     case Tok::Arrow:
-      return true;
+      return BraceKind::Block;
     // `case 1: { ... }` is a body; `{a: { ... }}` is a nested literal, and only
     // a switch puts a `:` directly before a block.
     case Tok::Colon:
-      return inSwitch;
+      return inSwitch ? BraceKind::Block : BraceKind::Literal;
     // `fn f(): int? {` is a body. A ternary's `?` is followed by an expression,
     // so the flag the spacing already decided is what separates the two.
     case Tok::Question:
-      return !ternaryQuestion;
+      return ternaryQuestion ? BraceKind::Literal : BraceKind::Block;
     // `fn f(): int {`, `class Foo {`, `class Foo extends Bar {`, `match x {`.
     case Tok::Ident:
       switch (beforePrevious) {
-        case Tok::Colon:
-        case Tok::Class:
         case Tok::Struct:
         case Tok::Interface:
         case Tok::Trait:
         case Tok::Enum:
+          return BraceKind::Members;
+        case Tok::Colon:
+        case Tok::Class:
         case Tok::Extends:
         case Tok::Match:
         case Tok::Switch:
-          return true;
+          return BraceKind::Block;
         default:
-          return false;
+          return BraceKind::Literal;
       }
     // `fn f(): array<int> {`, `fn f(): int[] {`. Nothing else can put a brace
     // after a type's closing bracket.
     case Tok::Gt:
     case Tok::RBracket:
-      return true;
+      return BraceKind::Block;
     default:
-      return false;
+      return BraceKind::Literal;
   }
 }
 
@@ -461,7 +463,7 @@ std::string formatSource(const std::string& source) {
   bool previousTernaryQuestion = false;
   std::vector<BraceKind> braces;
   bool pendingSwitch = false;
-  bool breakAfterBrace = false;
+  bool breakBeforeNext = false;
 
   for (size_t index = 0; index < lexed.tokens.size(); ++index) {
     const Token& token = lexed.tokens[index];
@@ -494,9 +496,9 @@ std::string formatSource(const std::string& source) {
     // A block's body starts on its own line whatever the author wrote: that is
     // what keeps `fn init() {}` from staying inline and what gives an empty
     // block its two lines. A map literal keeps the layout it has.
-    if (breakAfterBrace) {
+    if (breakBeforeNext) {
       if (!emitter.lineStart()) emitter.lineBreak();
-      breakAfterBrace = false;
+      breakBeforeNext = false;
       spaceBefore = false;
     }
     if (token.type == Tok::RBrace && !emitter.lineStart() && !braces.empty() &&
@@ -521,17 +523,20 @@ std::string formatSource(const std::string& source) {
 
     if (token.type == Tok::LBrace) {
       const bool inSwitch = !braces.empty() && braces.back() == BraceKind::Switch;
-      BraceKind kind = BraceKind::Literal;
-      if (opensBlock(previous, beforePrevious, previousTernaryQuestion, inSwitch)) {
-        kind = pendingSwitch ? BraceKind::Switch : BraceKind::Block;
-        breakAfterBrace = true;
-      }
+      BraceKind kind = braceKindFor(previous, beforePrevious, previousTernaryQuestion, inSwitch);
+      if (kind == BraceKind::Block && pendingSwitch) kind = BraceKind::Switch;
       pendingSwitch = false;
+      if (kind != BraceKind::Literal) breakBeforeNext = true;
       braces.push_back(kind);
       emitter.openBrace();
     } else if (token.type == Tok::RBrace) {
       if (!braces.empty()) braces.pop_back();
       emitter.closeBrace();
+    } else if ((token.type == Tok::Comma || token.type == Tok::Semicolon) && !braces.empty() &&
+               braces.back() == BraceKind::Members) {
+      // A member of an enum/struct/interface ends here, so the next one starts a
+      // line. A `;` inside a body is just a statement and is left alone.
+      breakBeforeNext = true;
     }
     if (token.type == Tok::Switch) pendingSwitch = true;
     previousTernaryQuestion = ternaryQuestion;

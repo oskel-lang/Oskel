@@ -53,8 +53,10 @@ let _arenaRelease = arenaRelease;
 interface ByteView {
     fn length(): int;
     fn at(index: int): int;
-    fn setAt(index: int, value: int);
-    fn _checkRange(index: int, width: int);
+    fn setAt(index: int,
+    value: int);
+    fn _checkRange(index: int,
+    width: int);
 
     fn _checkByte(value: int): void {
         if (value < 0 || value > 255) {
@@ -176,12 +178,14 @@ interface ByteView {
     // --- unsigned writes ------------------------------------------------------
 
     /** Writes an unsigned 8-bit integer at `index`. */
-    fn setU8(index: int, value: int): void {
+    fn setU8(index: int,
+    value: int): void {
         self.setAt(index, value);
     }
 
     /** Writes an unsigned 16-bit integer, little-endian at `index`. */
-    fn setU16LE(index: int, value: int): void {
+    fn setU16LE(index: int,
+    value: int): void {
         self._checkRange(index, 2);
         if (value < 0 || value > 0xFFFF) {
             panic("mem: value " + str(value) + " is out of range for u16");
@@ -191,7 +195,8 @@ interface ByteView {
     }
 
     /** Writes an unsigned 16-bit integer, big-endian at `index`. */
-    fn setU16BE(index: int, value: int): void {
+    fn setU16BE(index: int,
+    value: int): void {
         self._checkRange(index, 2);
         if (value < 0 || value > 0xFFFF) {
             panic("mem: value " + str(value) + " is out of range for u16");
@@ -201,7 +206,8 @@ interface ByteView {
     }
 
     /** Writes an unsigned 32-bit integer, little-endian at `index`. */
-    fn setU32LE(index: int, value: int): void {
+    fn setU32LE(index: int,
+    value: int): void {
         self._checkRange(index, 4);
         if (value < 0 || value > 0xFFFFFFFF) {
             panic("mem: value " + str(value) + " is out of range for u32");
@@ -213,7 +219,8 @@ interface ByteView {
     }
 
     /** Writes an unsigned 32-bit integer, big-endian at `index`. */
-    fn setU32BE(index: int, value: int): void {
+    fn setU32BE(index: int,
+    value: int): void {
         self._checkRange(index, 4);
         if (value < 0 || value > 0xFFFFFFFF) {
             panic("mem: value " + str(value) + " is out of range for u32");
@@ -225,7 +232,8 @@ interface ByteView {
     }
 
     /** Writes an unsigned 64-bit integer, little-endian at `index`. */
-    fn setU64LE(index: int, value: int): void {
+    fn setU64LE(index: int,
+    value: int): void {
         self._checkRange(index, 8);
         self.setAt(index, value & 0xFF);
         self.setAt(index + 1, (value >> 8) & 0xFF);
@@ -238,7 +246,8 @@ interface ByteView {
     }
 
     /** Writes an unsigned 64-bit integer, big-endian at `index`. */
-    fn setU64BE(index: int, value: int): void {
+    fn setU64BE(index: int,
+    value: int): void {
         self._checkRange(index, 8);
         self.setAt(index, (value >> 56) & 0xFF);
         self.setAt(index + 1, (value >> 48) & 0xFF);
@@ -253,7 +262,8 @@ interface ByteView {
     // --- signed writes --------------------------------------------------------
 
     /** Writes a signed 8-bit integer at `index`. */
-    fn setI8(index: int, value: int): void {
+    fn setI8(index: int,
+    value: int): void {
         self._checkRange(index, 1);
         if (value < -0x80 || value > 0x7F) {
             panic("mem: value " + str(value) + " is out of range for i8");
@@ -262,7 +272,8 @@ interface ByteView {
     }
 
     /** Writes a signed 16-bit integer, little-endian at `index`. */
-    fn setI16LE(index: int, value: int): void {
+    fn setI16LE(index: int,
+    value: int): void {
         if (value < -0x8000 || value > 0x7FFF) {
             panic("mem: value " + str(value) + " is out of range for i16");
         }
@@ -270,7 +281,8 @@ interface ByteView {
     }
 
     /** Writes a signed 16-bit integer, big-endian at `index`. */
-    fn setI16BE(index: int, value: int): void {
+    fn setI16BE(index: int,
+    value: int): void {
         if (value < -0x8000 || value > 0x7FFF) {
             panic("mem: value " + str(value) + " is out of range for i16");
         }
@@ -278,7 +290,8 @@ interface ByteView {
     }
 
     /** Writes a signed 32-bit integer, little-endian at `index`. */
-    fn setI32LE(index: int, value: int): void {
+    fn setI32LE(index: int,
+    value: int): void {
         if (value < -0x80000000 || value > 0x7FFFFFFF) {
             panic("mem: value " + str(value) + " is out of range for i32");
         }
@@ -286,7 +299,8 @@ interface ByteView {
     }
 
     /** Writes a signed 32-bit integer, big-endian at `index`. */
-    fn setI32BE(index: int, value: int): void {
+    fn setI32BE(index: int,
+    value: int): void {
         if (value < -0x80000000 || value > 0x7FFFFFFF) {
             panic("mem: value " + str(value) + " is out of range for i32");
         }
@@ -297,12 +311,14 @@ interface ByteView {
      * A signed 64-bit value already has its two's-complement bytes, so the
      * unsigned writer is the signed writer.
      */
-    fn setI64LE(index: int, value: int): void {
+    fn setI64LE(index: int,
+    value: int): void {
         self.setU64LE(index, value);
     }
 
     /** Writes a signed 64-bit integer, big-endian at `index`. */
-    fn setI64BE(index: int, value: int): void {
+    fn setI64BE(index: int,
+    value: int): void {
         self.setU64BE(index, value);
     }
 
@@ -337,25 +353,29 @@ interface ByteView {
     }
 
     /** Writes an IEEE-754 binary32, little-endian at `index`. */
-    fn setF32LE(index: int, value: double): void {
+    fn setF32LE(index: int,
+    value: double): void {
         self._checkRange(index, 4);
         self.setU32LE(index, _floatBits(value));
     }
 
     /** Writes an IEEE-754 binary32, big-endian at `index`. */
-    fn setF32BE(index: int, value: double): void {
+    fn setF32BE(index: int,
+    value: double): void {
         self._checkRange(index, 4);
         self.setU32BE(index, _floatBits(value));
     }
 
     /** Writes an IEEE-754 binary64, little-endian at `index`. */
-    fn setF64LE(index: int, value: double): void {
+    fn setF64LE(index: int,
+    value: double): void {
         self._checkRange(index, 8);
         self.setU64LE(index, _doubleBits(value));
     }
 
     /** Writes an IEEE-754 binary64, big-endian at `index`. */
-    fn setF64BE(index: int, value: double): void {
+    fn setF64BE(index: int,
+    value: double): void {
         self._checkRange(index, 8);
         self.setU64BE(index, _doubleBits(value));
     }
