@@ -394,9 +394,17 @@ its own dump and its own differential gate:
   than shape its tree, so every program that compiles matches, and one that the
   reference rejects is reported later (BACKLOG §20 item 77 tracks the set). `struct`/`enum`/`interface`,
   `@interface` with the user annotations that need one, `async`/`export`/
-  `native`/`extern` modifiers and `defer` are still refused by name. Next comes
-  the declaration keyword set, then the checker's diagnostics against
-  `tests/errors/`.
+  `native` modifiers and `defer` are still refused by name.
+  `extern` landed as a declaration: the block, the implicit-ABI single form and
+  the deprecated `extern "C" fn` all produce one `ExternBlockStmt` whose entries
+  are bodyless `native` `FnDeclStmt`s, each printed at the **block's** position
+  because that is what the reference stamps it with. The ABI must be a plain
+  string literal and only `"C"` is accepted, a bare trailing `...` is the C
+  variadic (`cVariadic=1`, and no parameter is added for it) while a Oskel
+  `rest...` is refused by name, and the three shapes that are metadata rather
+  than code -- the block, `struct` and `native fn` -- stay top level only. Next
+  comes the rest of the declaration keyword set, then the checker's diagnostics
+  against `tests/errors/`.
 - **17.4 checker/bytecode** -- `--emit` compared image to image, which is the
   point where the self-hosted compiler can compile itself.
 - **17.5 bootstrap** -- the self-hosted compiler builds itself twice and the two
