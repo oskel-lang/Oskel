@@ -1740,6 +1740,168 @@ static void testPie() {
   // hand-built fixture here would need a symbol this file does not have.
 }
 
+// The SysV `.hash` function, so the lookup below is the loader's own.
+static std::uint32_t sysvHash(const std::string& name) {
+  std::uint32_t hash = 0;
+  for (const char c : name) {
+    hash = (hash << 4) + static_cast<std::uint8_t>(c);
+    const std::uint32_t high = hash & 0xF0000000u;
+    if (high != 0) hash ^= high >> 24;
+    hash &= ~high;
+  }
+  return hash;
+}
+
+// The `.dynsym` index `dlsym` would answer for `name`: the loader hashes the
+// name, takes the bucket and walks the chain, which is exactly what a shared
+// library's consumer does.
+[[maybe_unused]] static std::uint32_t hashLookup(const std::vector<std::uint8_t>& image,
+                                                 const SectionView& hash, const SectionView& dynsym,
+                                                 const SectionView& dynstr,
+                                                 const std::string& name) {
+  const std::uint32_t buckets = read32(image, hash.offset);
+  const std::uint32_t chainCount = read32(image, hash.offset + 4);
+  const std::uint64_t bucketTable = hash.offset + 8;
+  const std::uint64_t chainTable = bucketTable + 4 * static_cast<std::uint64_t>(buckets);
+  std::uint32_t index = read32(image, bucketTable + 4 * (sysvHash(name) % buckets));
+  while (index != 0 && index < chainCount) {
+    const std::uint64_t entry = dynsym.offset + index * 24;
+    if (readString(image, dynstr.offset + read32(image, entry)) == name) return index;
+    index = read32(image, chainTable + 4 * static_cast<std::uint64_t>(index));
+  }
+  return 0;
+}
+
+// `--emit-shared` through the own linker (PHASE 10.6): an `ET_DYN` with no
+// entry point, no `PT_INTERP`, the export defined in `.dynsym` and reachable
+// through `.hash`, a `DT_SONAME`, and `DF_1_NOW` instead of `DF_1_PIE`.
+// `oskel.build_library_shared_own` runs the same shape against a real C caller.
+static void testSharedLibrary() {
+  const std::vector<std::uint8_t> text = {0x8D, 0x04, 0x37, 0xC3};  // lea eax,[rdi+rsi]; ret
+  const std::vector<std::uint8_t> object = makeObject(text, {}, {{"add", 0}});
+  LinkOptions options;
+  options.shared = true;
+  options.exports = {"add"};
+  options.soname = "libadd.so";
+  std::vector<std::uint8_t> image;
+  try {
+    image = linkHostedExecutable(std::vector<LinkInput>{{"add.o", object}}, options);
+  } catch (const LinkError& error) {
+    std::printf("link error: %s\n", error.what());
+  }
+  check(!image.empty(), "the linker writes a shared library");
+  if (image.empty()) return;
+
+  check(read16(image, 16) == 3, "a shared library is `ET_DYN`");
+  check(read64(image, 24) == 0, "a shared library has no entry point");
+  bool hasInterp = false;
+  std::size_t loadCount = 0;
+  for (const PhdrView& phdr : readPhdrs(image)) {
+    if (phdr.type == 3) hasInterp = true;  // PT_INTERP
+    if (phdr.type == 1) ++loadCount;
+  }
+  check(!hasInterp, "a shared library has no `PT_INTERP`");
+  check(loadCount >= 3, "a shared library keeps its loadable segments");
+
+  const std::vector<SectionView> sections = readSections(image);
+  check(findSection(sections, ".interp") == nullptr, "there is no `.interp` section");
+  check(findSection(sections, ".text.start") == nullptr, "there is no `_start`");
+
+  const SectionView* dynamic = findSection(sections, ".dynamic");
+  const SectionView* dynstr = findSection(sections, ".dynstr");
+  const SectionView* dynsym = findSection(sections, ".dynsym");
+  const SectionView* hash = findSection(sections, ".hash");
+  const SectionView* textSection = findSection(sections, ".text");
+  check(dynamic != nullptr && dynstr != nullptr && dynsym != nullptr && hash != nullptr &&
+            textSection != nullptr,
+        "the image keeps its dynamic tables");
+  if (dynamic == nullptr || dynstr == nullptr || dynsym == nullptr || hash == nullptr ||
+      textSection == nullptr) {
+    return;
+  }
+
+  bool hasSoname = false;
+  bool hasPie = false;
+  bool hasNow = false;
+  for (const auto& tag : readDynamic(image, *dynamic)) {
+    if (tag.first == 14) hasSoname = readString(image, dynstr->offset + tag.second) == "libadd.so";
+    if (tag.first == 0x6ffffffb) {
+      hasPie = (tag.second & 0x08000000) != 0;
+      hasNow = (tag.second & 0x1) != 0;
+    }
+  }
+  check(hasSoname, "`DT_SONAME` names the library");
+  check(hasNow && !hasPie, "`DT_FLAGS_1` says `DF_1_NOW`, never `DF_1_PIE`");
+
+  const std::uint32_t index = hashLookup(image, *hash, *dynsym, *dynstr, "add");
+  check(index != 0, "`.hash` finds the exported name");
+  if (index != 0) {
+    const std::uint64_t entry = dynsym->offset + index * 24;
+    const std::uint8_t info = image[entry + 4];
+    check((info & 0x0F) == 2, "the export is a `STT_FUNC`");
+    check((info >> 4) == 1, "the export is `STB_GLOBAL`");
+    check(read16(image, entry + 6) != 0, "the export is defined, not `SHN_UNDEF`");
+    check(read64(image, entry + 8) >= textSection->addr &&
+              read64(image, entry + 8) < textSection->addr + textSection->size,
+          "the export points into `.text`");
+  }
+  check(hashLookup(image, *hash, *dynsym, *dynstr, "main") == 0,
+        "a name the library does not define is not in `.hash`");
+
+  // The surface is what the caller asked for: an export nobody listed stays
+  // local, which is the difference between a library and an executable.
+  LinkOptions unlisted = options;
+  unlisted.exports = {"missing"};
+  bool rejected = false;
+  try {
+    linkHostedExecutable(std::vector<LinkInput>{{"add.o", object}}, unlisted);
+  } catch (const LinkError& error) {
+    rejected = std::string(error.what()).find("exported symbol 'missing'") != std::string::npos;
+  }
+  check(rejected, "an export the inputs do not define is reported by name");
+
+  // A shared library cannot carry a copy relocation, so a data import is
+  // refused instead of silently made private.
+  ExternalRef data;
+  data.patchAt = 1;
+  data.symbol = "stdout";
+  data.call = false;
+  const std::vector<std::uint8_t> withData =
+      makeObject({0x48, 0x8B, 0x05, 0, 0, 0, 0, 0xC3}, {data}, {{"peek", 0}});
+  LinkOptions dataOptions = options;
+  dataOptions.exports = {"peek"};
+  bool dataRejected = false;
+  try {
+    linkHostedExecutable(std::vector<LinkInput>{{"data.o", withData}}, dataOptions);
+  } catch (const LinkError& error) {
+    dataRejected = std::string(error.what()).find("cannot copy it") != std::string::npos;
+  }
+  check(dataRejected, "a data import is refused for a shared library");
+
+  // The PE and Mach-O writers have no shared-library container yet, so they say
+  // so instead of writing a library no consumer can link against.
+  bool windowsRejected = false;
+  try {
+    LinkOptions windows = options;
+    windows.target = Target::winX64();
+    linkHostedExecutable(std::vector<LinkInput>{{"add.o", object}}, windows);
+  } catch (const LinkError& error) {
+    windowsRejected = std::string(error.what()).find("x86_64-linux-sysv only") != std::string::npos;
+  }
+  check(windowsRejected, "a Windows shared library is refused by name");
+
+  // `--pie` and a library are different artefacts: one has an entry point.
+  bool pieRejected = false;
+  try {
+    LinkOptions both = options;
+    both.pie = true;
+    linkHostedExecutable(std::vector<LinkInput>{{"add.o", object}}, both);
+  } catch (const LinkError& error) {
+    pieRejected = std::string(error.what()).find("--pie") != std::string::npos;
+  }
+  check(pieRejected, "`--pie` and a shared library are mutually exclusive");
+}
+
 #endif  // __linux__
 
 int main() {
@@ -1754,6 +1916,7 @@ int main() {
   testTls();
   testTlsDynamic();
   testPie();
+  testSharedLibrary();
   testExcept();
   testArchive();
   testRelocatable();

@@ -319,10 +319,22 @@ run_oskelp("${WORK_DIR}/demo" build --emit-object --emit-shared)
 require_failure("two artifact kinds" 64)
 require_contains("two artifact kinds" "${run_err}"
                  "'--emit-object' and '--emit-shared' are mutually exclusive")
-run_oskelp("${WORK_DIR}/demo" build --emit-shared --linker own)
-require_failure("the own linker with a shared library" 64)
-require_contains("the own linker with a shared library" "${run_err}"
-                 "'--emit-shared' requires the host linker")
+# The project's own linker writes the shared library itself on x86-64 Linux
+# (PHASE 10.6), so a library build needs no C toolchain there; every other
+# target still needs the host linker and says so by name.
+if(OSKELP_OWN_SHARED)
+  file(REMOVE "${WORK_DIR}/demo/target/demo${shared_suffix}")
+  run_oskelp("${WORK_DIR}/demo" build --emit-shared --linker own)
+  require_success("the own linker with a shared library")
+  if(NOT EXISTS "${WORK_DIR}/demo/target/demo${shared_suffix}")
+    message(FATAL_ERROR "oskelp build --emit-shared --linker own wrote no shared library")
+  endif()
+else()
+  run_oskelp("${WORK_DIR}/demo" build --emit-shared --linker own)
+  require_failure("the own linker with a shared library" 64)
+  require_contains("the own linker with a shared library" "${run_err}"
+                   "writes a shared library for")
+endif()
 run_oskelp("${WORK_DIR}/demo" build --emit-shared --mode freestanding)
 require_failure("a freestanding shared library" 64)
 require_contains("a freestanding shared library" "${run_err}"

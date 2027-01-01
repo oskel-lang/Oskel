@@ -2778,10 +2778,18 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `_DllMainCRTStartup` the CRT is never initialized — `oskel_init_arena` calls
   `_setmode(1/2, _O_BINARY)` and the arena calls `malloc`, and both read tables
   only `_CRT_INIT` fills, so the caller died with an access violation before
-  the module body ran (`oskel.build_library_shared_windows`). The own
-  linker has no `ET_DYN` writer, so `--emit-shared --linker own` is rejected
-  with exit 64; `--emit-object` and `--emit-shared` are mutually exclusive.
+  the module body ran (`oskel.build_library_shared_windows`). `--emit-shared`
+  and `--emit-object` are mutually exclusive. `--emit-shared --linker own`
+  writes the ELF shared library itself on `x86_64-linux-sysv` (PHASE 10.6): the
+  same `ET_DYN` `--pie` builds, minus `_start`, `PT_INTERP` and the entry point,
+  with `DF_1_NOW` instead of `DF_1_PIE`, the `export fn` names defined in
+  `.dynsym` and `.hash` indexing only what the library defines -- a consumer
+  asking for a name the library *imports* must not be handed the import. A copy
+  relocation has no meaning in a library, so a data import is refused by name,
+  and macOS/Windows still refuse `--linker own` here by name. A library build
+  with `--linker own` needs no C toolchain; the caller still does.
   Tests: `oskel.build_library_shared` (Linux, the execution gate),
+  `oskel.build_library_shared_own` (x86-64 Linux, the own writer),
   `oskel.build_library_shared_macos` (links, skips the run on arm64) and
   `oskel.build_library_shared_windows`.
 - `--emit-header <file>` writes the C header of a library build: one prototype

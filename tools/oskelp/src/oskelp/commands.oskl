@@ -816,7 +816,9 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
         ownLink = false;
     }
     if (!ownLink && mode == "hosted" && emit != "object") {
-        _progress(request.quiet, "linking ${path.relative(ws.rootDir, binary)} (host linker)");
+        // The compiler closed the image; the label names which writer it used.
+        let how = emit == "shared" && linker == "own" ? "own linker" : "host linker";
+        _progress(request.quiet, "linking ${path.relative(ws.rootDir, binary)} (${how})");
     }
     let published = pcall(() => fsStat(binary));
     if (!published.ok) {

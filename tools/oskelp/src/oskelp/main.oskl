@@ -244,11 +244,9 @@ fn _emit(command: string, parsed: map, linker: string): string {
         + "it cannot be combined with '--linker own'");
         exit(64);
     }
-    if (emit == "shared" && linker == "own") {
-        eprint("oskelp ${command}: '--emit-shared' requires the host linker; "
-        + "remove '--linker own'");
-        exit(64);
-    }
+    // `--emit-shared --linker own` is accepted: the own linker writes the ELF
+    // shared library itself on x86-64 Linux, and reports the targets it cannot
+    // write for by name, so the compiler is the one that decides.
     return emit;
 }
 
