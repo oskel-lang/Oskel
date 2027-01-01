@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 7 | 2 | 35 | 9 |
-| | **Total** | **0** | **12** | **31** | **17** | **242** | **60** |
+| 20 | Tooling and project | 0 | 0 | 7 | 3 | 35 | 10 |
+| | **Total** | **0** | **12** | **31** | **18** | **242** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2426,3 +2426,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     faithful, not less. That is a slice of its own because every `ord`/slice in
     `lexer.oskl` moves from code points to bytes and the literal text has to be
     built from a byte range.
+
+80. **[P3] Oskel is not in GitHub Linguist, so an `.oskl` file is shown as
+    plain text on github.com.** `.gitattributes` pins `*.oskl` to the
+    JavaScript grammar with `linguist-detectable=false`, which colours the files
+    and keeps the repository reporting itself as the C++ engine it is;
+    `docs/linguist.md` is the submission, written out so that it is one change
+    to apply.
+    Linguist takes a new extension once it is used widely enough to matter:
+    2000 indexed files per extension, spread across owners, with the language
+    owner's own repositories filtered out of that assessment. Measured on
+    2027-01-01 through the code-search API, `extension:oskl` answers 1316 files,
+    1294 of them under `oskel-lang` and 31 outside the organisation, so a pull
+    request today is closed as a hobby language. `docs/linguist.md` records the
+    measurement, the `languages.yml` entry (`tm_scope` from the grammar's own
+    `scopeName`, a badge colour from `assets/make-icons.py`, the `language_id`
+    `script/update-ids` generates) and the four tables that list the language.
+    **What unblocks it is third-party adoption, not work:** re-measure the
+    extension, and when the count outside `oskel-lang` carries the threshold,
+    submit the page's change, delete the `.gitattributes` line, close this item
+    and add the language to the editor and packaging tables. Until then the
+    grammar's `syntaxes/oskel.tmLanguage.json` (MIT, `source.oskl`) is what the
+    editors already use, so nothing else waits on it.
