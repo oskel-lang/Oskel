@@ -1,0 +1,280 @@
+/**
+ * `std.lang.String` is a class wrapper around Oskel's primitive `string`.
+ *
+ *   import std.lang.String;
+ *   let s = String("hello");
+ *   s.upper().value()   // "HELLO"
+ *
+ * It is portable over the primitive string surface and delegates the larger
+ * text helpers to `std.strings`.
+ */
+
+import std.strings as _strings;
+
+/** An immutable string value with a Java/Python-style method API. */
+class String {
+    /** The underlying primitive text. */
+    text: string;
+
+    /** Creates a string. Non-string values are converted with `str`. */
+    fn init(value: any): void {
+        self.text = type(value) == "string" ? value : str(value);
+    }
+
+    /** Returns the underlying primitive text. */
+    fn value(): string {
+        return self.text;
+    }
+
+    /** Alias for `value`. */
+    fn toString(): string {
+        return self.text;
+    }
+
+    /** Returns the number of Unicode code points. */
+    fn length(): int {
+        return len(self.text);
+    }
+
+    /** Returns the number of UTF-8 bytes. */
+    fn byteLength(): int {
+        return self.text.byteLength;
+    }
+
+    /** Returns true when the text is empty. */
+    fn isEmpty(): bool {
+        return self.text == "";
+    }
+
+    /** Returns true when the text is empty or contains only whitespace. */
+    fn isBlank(): bool {
+        return _strings.isBlank(self.text);
+    }
+
+    /** Returns the character at `index`, counting from the end for negatives. */
+    fn charAt(index: int): string {
+        return self.text[index];
+    }
+
+    /** Returns the Unicode code point at `index`. */
+    fn codePointAt(index: int): int {
+        return ord(self.text[index]);
+    }
+
+    /** Returns the text in upper case. */
+    fn upper(): String {
+        return String(self.text.upper());
+    }
+
+    /** Returns the text in lower case. */
+    fn lower(): String {
+        return String(self.text.lower());
+    }
+
+    /** Trims Unicode whitespace at both ends. */
+    fn trim(): String {
+        return String(self.text.trim());
+    }
+
+    /** Trims Unicode whitespace at the start. */
+    fn trimStart(): String {
+        return String(self.text.trimStart());
+    }
+
+    /** Trims Unicode whitespace at the end. */
+    fn trimEnd(): String {
+        return String(self.text.trimEnd());
+    }
+
+    /** Trims every character in `chars` at both ends. */
+    fn trimChars(chars: string): String {
+        return String(_strings.trimChars(self.text, chars));
+    }
+
+    /** Returns true when this text contains `needle`. */
+    fn contains(needle: string): bool {
+        return self.text.contains(needle);
+    }
+
+    /** Returns true when this text starts with `prefix`. */
+    fn startsWith(prefix: string): bool {
+        return self.text.startsWith(prefix);
+    }
+
+    /** Returns true when this text ends with `suffix`. */
+    fn endsWith(suffix: string): bool {
+        return self.text.endsWith(suffix);
+    }
+
+    /** Returns the first code-point index of `needle`, or `-1`. */
+    fn indexOf(needle: string): int {
+        return self.text.indexOf(needle);
+    }
+
+    /** Returns the last code-point index of `needle`, or `-1`. */
+    fn lastIndexOf(needle: string): int {
+        if (needle == "") {
+            return len(self.text);
+        }
+        let n = len(needle);
+        var i = len(self.text) - n;
+        while (i >= 0) {
+            if (self.text[i: i + n] == needle) {
+                return i;
+            }
+            i = i - 1;
+        }
+        return -1;
+    }
+
+    /** Returns every non-overlapping occurrence start. */
+    fn indexOfAll(needle: string): array {
+        return _strings.indexOfAll(self.text, needle);
+    }
+
+    /** Counts non-overlapping occurrences of `needle`. */
+    fn countOf(needle: string): int {
+        return _strings.countOf(self.text, needle);
+    }
+
+    /** Concatenates another value. */
+    fn concat(value: any): String {
+        return String(self.text + str(value));
+    }
+
+    /** Replaces every occurrence of `oldText`. */
+    fn replace(oldText: string, newText: string): String {
+        return String(self.text.replace(oldText, newText));
+    }
+
+    /** Replaces the first occurrence of `oldText`. */
+    fn replaceFirst(oldText: string, newText: string): String {
+        return String(self.text.replaceFirst(oldText, newText));
+    }
+
+    /** Reverses the text by Unicode code point. */
+    fn reversed(): String {
+        return String(self.text.reversed());
+    }
+
+    /** Returns `count` repetitions. */
+    fn repeat(count: int): String {
+        return String(self.text.repeat(count));
+    }
+
+    /** Returns a substring by code-point range. */
+    fn substring(start: int, end: int): String {
+        return String(self.text[start: end]);
+    }
+
+    /** Returns a substring by code-point range. */
+    fn slice(start: int, end: int): String {
+        return String(self.text[start: end]);
+    }
+
+    /** Splits on `separator`; omits separator to split whitespace. */
+    fn split(separator: any): array {
+        if (separator == nil) {
+            return self.text.split();
+        }
+        if (type(separator) != "string") {
+            panic("String.split() separator must be a string or nil");
+        }
+        return self.text.split(separator);
+    }
+
+    /** Splits whitespace runs and returns a new array of strings. */
+    fn words(): array {
+        return _strings.words(self.text);
+    }
+
+    /** Returns the text split at line boundaries. */
+    fn lines(): array {
+        return self.text.lines();
+    }
+
+    /** Returns the characters as an array of strings. */
+    fn chars(): array {
+        return self.text.chars();
+    }
+
+    /** Pads the start to `width` code points. */
+    fn padStart(width: int, fill: string): String {
+        return String(self.text.padStart(width, fill));
+    }
+
+    /** Pads the end to `width` code points. */
+    fn padEnd(width: int, fill: string): String {
+        return String(self.text.padEnd(width, fill));
+    }
+
+    /** Pads both sides to `width` code points. */
+    fn padBoth(width: int, fill: string): String {
+        return String(_strings.padBoth(self.text, width, fill));
+    }
+
+    /** Truncates the text with `ellipsis`. */
+    fn truncate(width: int, ellipsis: string): String {
+        return String(_strings.truncate(self.text, width, ellipsis));
+    }
+
+    /** Removes `prefix` when present. */
+    fn stripPrefix(prefix: string): String {
+        return String(_strings.stripPrefix(self.text, prefix));
+    }
+
+    /** Removes `suffix` when present. */
+    fn stripSuffix(suffix: string): String {
+        return String(_strings.stripSuffix(self.text, suffix));
+    }
+
+    /** Upper-cases the first character. */
+    fn capitalize(): String {
+        return String(_strings.capitalize(self.text));
+    }
+
+    /** Applies title case to whitespace-separated words. */
+    fn title(): String {
+        return String(_strings.title(self.text));
+    }
+
+    /** Joins `parts` with this text as the separator. */
+    fn join(parts: array): string {
+        return parts.join(self.text);
+    }
+
+    /** Compares exactly with another value. */
+    fn equals(other: any): bool {
+        if (type(other) == "String") {
+            return self.text == other.text;
+        }
+        if (type(other) == "string") {
+            return self.text == other;
+        }
+        return false;
+    }
+
+    /** Compares by lexicographic code-point order. */
+    fn compare(other: String): int {
+        if (self.text < other.text) {
+            return -1;
+        }
+        if (self.text > other.text) {
+            return 1;
+        }
+        return 0;
+    }
+
+    /** Compares after Unicode case folding. */
+    fn compareIgnoreCase(other: String): int {
+        let a = self.text.lower();
+        let b = other.text.lower();
+        if (a < b) {
+            return -1;
+        }
+        if (a > b) {
+            return 1;
+        }
+        return 0;
+    }
+}

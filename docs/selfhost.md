@@ -125,8 +125,9 @@ way the build resolves it -- and writes one line per node:
   parser is not supposed to leave one; naming it is what makes a port reproduce
   the list the compiler actually compiles instead of a shorter one that happens
   to match.
-- `--dump-tokens` and `--dump-ast` accept several inputs per process for the
-  same reason: a CI command line cannot name the whole corpus.
+- `--dump-tokens` and `--dump-ast` accept several inputs per process so the
+  harness can name a chunk of the corpus per command line; the whole list does
+  not fit one (see the gate below).
 
 The AST dump is `src/frontend/dump.cpp` -- one branch per node kind, driven by
 `std::visit` over the variant, so a node added to the AST is one branch and the
@@ -228,11 +229,12 @@ lines, doubles by bit pattern, Unicode literals by byte;
 `std/collections/key.oskl` among them) and nothing else is claimed.
 
 The whole list is compared, but not in one command line: a dump is per file, so
-the harness runs both sides over batches of 150 files in list order and compares
-each batch before starting the next. Windows refuses a command line past 32 KiB
-and the list is 27 000 characters of paths before the repository prefix is added
--- naming it in one process is what turned the gate red on `windows-latest`
-alone -- and a batched comparison reports the range a divergence starts in.
+the harness runs both sides over chunks of 64 files in list order, compares each
+chunk as it is produced and appends it to the two dumps the final comparison
+reads. Windows caps a command line at 32 767 characters and the list is 27 000
+characters of paths before the repository prefix is added to each one -- naming
+it in one process is what turned the gate red on `windows-latest` alone -- and
+the per-chunk comparison reports the file a divergence starts at.
 
 A construct the port has not reached is **refused by name**:
 

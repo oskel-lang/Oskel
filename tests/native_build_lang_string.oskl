@@ -1,0 +1,18 @@
+import std.lang.String;
+
+let s = String("  Hello, World!  ");
+print("value", s.value(), s.length(), s.byteLength(), s.isBlank());
+print("case", s.trim().upper().value(), s.trim().lower().value());
+
+let hello = String("Hello");
+print("search", hello.contains("ell"), hello.indexOf("l"), hello.lastIndexOf("l"));
+print("counts", hello.countOf("l"), hello.indexOfAll("l"));
+print("replace", hello.replace("l", "r").value(), hello.replaceFirst("l", "r").value());
+print("range", hello.substring(1, 4).value(), hello.slice(-2, 5).value());
+print("chars", hello.chars(), hello.reversed().value(), hello.repeat(2).value());
+print("split", String("a,b,,c").split(","), String("  a  b\tc  ").split(nil));
+print("pad", String("ab").padStart(5, "-").value(), String("ab").padBoth(6, "-").value());
+print("strip", String("out/main.oskl").stripPrefix("out/").value(), String("main.oskl").stripSuffix(".oskl").value());
+print("casehelpers", String("hello wORLD").capitalize().value(), String("hello wORLD").title().value());
+print("join", String("-").join(["a", "b", "c"]));
+print("compare", hello.equals(String("Hello")), hello.compare(String("Zoo")), String("Hello").compareIgnoreCase(String("hello")));
