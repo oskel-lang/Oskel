@@ -2135,6 +2135,22 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_std_docs.cmake"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+  # The same render, asking `oskeldoc --strict` instead of comparing pages: a
+  # `@param` that names no parameter, or a `@return` on a void function, fails
+  # here. The suite used to exercise `--strict` only on a synthetic file, so
+  # `std/jwt.oskl`'s two `@param options` tags -- on functions whose signature
+  # is `(token, secret, algorithm, rest...)` -- went unnoticed until
+  # `oskeldoc --strict std` was run by hand (issue #1641). A tag that names
+  # nothing is a doc defect the reader cannot see, because the rendered page
+  # simply drops it.
+  add_test(NAME std_docs_strict
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/std-docs-strict"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_std_docs_strict.cmake"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
   # The whole standard library rendered by the hosted image, repeated. Rendering
   # it once is what `std_docs` used to do; the fault is intermittent, so one
   # pass separates nothing, and without this test the image's only whole-tree
@@ -9663,7 +9679,7 @@ endif()
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
-      oskel.build_wasm_ui_virtual_views std_docs backlog_numbers
+      oskel.build_wasm_ui_virtual_views std_docs std_docs_strict backlog_numbers
       unicode_case_tables selfhost_ast_parity
       oskel.json_large)
     if(TEST "${gc_stress_slow_test}")
