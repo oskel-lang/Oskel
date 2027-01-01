@@ -1531,11 +1531,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     adapter lists a directory on every platform. Unblocked by uvwasi
     implementing `fd_readdir` for Windows (or by a WASI host that does); then
     the test leaves the `NOT WIN32` guard in `CMakeLists.txt`.
-69. **[P1] The AOT backend has no IR, so every optimization is an ad-hoc pass
-    over bytecode.** The design record is `docs/aot-ir.md`; this item tracks
-    the work it describes. The backend already carries a partial SSA written by
-    hand -- `RegisterPlan` (one interval per definition), `slotTypes` (a lattice
-    per program point), `PromotedLoop` (local renaming) -- plus a dozen
+69. **[P1] The IR is the default emitter; what remains is its slot homes and
+    the runtime profile.** The design record is `docs/aot-ir.md`; this item
+    tracks the work it describes, and the history below is kept in order
+    because each slice closed a defect the previous one exposed. The IR emitter
+    has been the default since `docs/aot-ir.md` §13.10 (`$OSKEL_BYTECODE_EMIT=1`
+    is the escape, and the phase plan deletes the bytecode path), so the
+    opening this item used to carry -- "the AOT backend has no IR, so every
+    optimization is an ad-hoc pass over bytecode" -- no longer describes the
+    tree: `emitBodies` builds every body from the IR. Before the IR existed the
+    backend carried a partial SSA written by hand -- `RegisterPlan` (one
+    interval per definition), `slotTypes` (a lattice per program point),
+    `PromotedLoop` (local renaming) -- plus a dozen
     whole-proto scans with their own opcode whitelists, and the cost shows up
     as three things the repo already recorded: compare-branch fusion was
     reverted because it "needs the JIT's real liveness" and a merge point
