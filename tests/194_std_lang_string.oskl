@@ -1,0 +1,61 @@
+// std.lang.String class module.
+import std.lang.String;
+
+let s = String("  Hello, World!  ");
+assertEq(s.value(), "  Hello, World!  ");
+assertEq(s.toString(), s.value());
+assertEq(s.length(), 17);
+assertEq(s.byteLength(), 17);
+assertEq(s.isEmpty(), false);
+assertEq(s.isBlank(), false);
+assertEq(String(" \t\n ").isBlank(), true);
+assertEq(s.charAt(-1), " ");
+assertEq(s.codePointAt(2), 72);
+
+let hello = String("Hello");
+assertEq(hello.upper().value(), "HELLO");
+assertEq(hello.lower().value(), "hello");
+assertEq(hello.concat("!").value(), "Hello!");
+assertEq(hello.repeat(2).value(), "HelloHello");
+assertEq(hello.reversed().value(), "olleH");
+assertEq(hello.substring(1, 4).value(), "ell");
+assertEq(hello.slice(-2, 5).value(), "lo");
+assertEq(hello.contains("ell"), true);
+assertEq(hello.startsWith("He"), true);
+assertEq(hello.endsWith("lo"), true);
+assertEq(hello.indexOf("l"), 2);
+assertEq(hello.lastIndexOf("l"), 3);
+assertEq(hello.countOf("l"), 2);
+assertEq(hello.indexOfAll("l"), [2, 3]);
+assertEq(hello.replace("l", "r").value(), "Herro");
+assertEq(hello.replaceFirst("l", "r").value(), "Herlo");
+
+let csv = String("a,b,,c");
+assertEq(csv.split(","), ["a", "b", "", "c"]);
+assertEq(String("  a  b\tc  ").split(nil), ["a", "b", "c"]);
+assertEq(hello.chars(), ["H", "e", "l", "l", "o"]);
+assertEq(String("a\nb").lines(), ["a", "b"]);
+assertEq(String("  hello  world  ").words(), ["hello", "world"]);
+
+assertEq(String("  hi  ").trim().value(), "hi");
+assertEq(String("  hi  ").trimStart().value(), "hi  ");
+assertEq(String("  hi  ").trimEnd().value(), "  hi");
+assertEq(String("abhelloab").trimChars("ab").value(), "hello");
+assertEq(String("ab").padStart(5, "-").value(), "---ab");
+assertEq(String("ab").padEnd(5, "-").value(), "ab---");
+assertEq(String("ab").padBoth(6, "-").value(), "--ab--");
+assertEq(String("abcdef").truncate(4, "...").value(), "a...");
+assertEq(String("out/main.oskl").stripPrefix("out/").value(), "main.oskl");
+assertEq(String("main.oskl").stripSuffix(".oskl").value(), "main");
+assertEq(String("hello wORLD").capitalize().value(), "Hello wORLD");
+assertEq(String("hello wORLD").title().value(), "Hello World");
+assertEq(String("-").join(["a", "b", "c"]), "a-b-c");
+
+assertEq(hello.equals(String("Hello")), true);
+assertEq(hello.equals("Hello"), true);
+assertEq(hello.equals("hello"), false);
+assertEq(hello.compare(String("Hello")), 0);
+assertEq(hello.compare(String("Zoo")), -1);
+assertEq(String("Hello").compareIgnoreCase(String("hello")), 0);
+
+print("std.lang.String ok");

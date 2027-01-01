@@ -10,6 +10,19 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.lang.String`: a class wrapper over the primitive `string`.** The module
+  fills the placeholder `std/lang/String.oskl` left empty by the algorithmic
+  standard-library change. `String(value)` converts any value with `str`, and
+  the methods answer the code-point surface (`length`, `byteLength`, `charAt`,
+  `codePointAt`, `indexOf`, `lastIndexOf`, `indexOfAll`, `countOf`), the case
+  and trim family, the slice and split family (`substring`, `slice`, `split`,
+  `words`, `lines`, `chars`), padding and truncation, the prefix/suffix strip,
+  `capitalize`/`title`, `join` and the comparison trio (`equals`, `compare`,
+  `compareIgnoreCase`). Every call that changes the text answers a fresh
+  `String`, so the wrapper stays immutable, and the larger helpers delegate to
+  `std.strings`. `tests/194_std_lang_string.oskl` is the VM half and
+  `tests/native_build_lang_string.oskl` runs on the VM, under `oskel build` and
+  on the WebAssembly module.
 - **`std.hash`: BLAKE2b and BLAKE2s (RFC 7693).** `blake2b`/`blake2s` (with the
   `...Hex` forms) take an optional options map: `key` (up to 64/32 bytes) makes
   the call a keyed MAC in one pass, `digestSize` picks the output width,
