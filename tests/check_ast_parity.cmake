@@ -54,6 +54,25 @@ if(file_count LESS 652)
     "and never shrinks")
 endif()
 
+# A dump of one chunk is a megabyte and the whole list is nineteen, so a
+# divergence is reported as the first four thousand characters of the diff: the
+# run that produced it already names where to look.
+function(oskel_parity_report first_file second_file where)
+  execute_process(
+    COMMAND diff -u "${first_file}" "${second_file}"
+    OUTPUT_VARIABLE difference
+    ERROR_QUIET)
+  if(difference STREQUAL "")
+    set(difference "(the two files differ; run the two dump commands by hand)")
+  endif()
+  string(LENGTH "${difference}" length)
+  if(length GREATER 4000)
+    string(SUBSTRING "${difference}" 0 4000 difference)
+    string(APPEND difference "\n... (truncated)")
+  endif()
+  message(FATAL_ERROR "check_ast_parity: the dumps differ on ${where}:\n${difference}")
+endfunction()
+
 file(MAKE_DIRECTORY "${WORK_DIR}/${OSKEL_MAIN}")
 
 # Windows caps a command line at 32 767 characters, and 652 absolute paths are
@@ -85,7 +104,8 @@ while(index LESS file_count)
     RESULT_VARIABLE reference_status)
   if(NOT reference_status EQUAL 0 AND NOT reference_status EQUAL 65)
     message(FATAL_ERROR
-      "check_ast_parity: the reference exited ${reference_status}\n${reference_errors}")
+      "check_ast_parity: the reference exited ${reference_status} on the chunk "
+      "starting at ${one}\n${reference_errors}")
   endif()
 
   execute_process(
@@ -97,12 +117,26 @@ while(index LESS file_count)
     RESULT_VARIABLE selfhost_status)
   if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
     message(FATAL_ERROR
-      "check_ast_parity: the self-hosted parser exited ${selfhost_status}\n${selfhost_errors}")
+      "check_ast_parity: the self-hosted parser exited ${selfhost_status} on the "
+      "chunk starting at ${one}\n${selfhost_errors}")
   endif()
   if(NOT reference_status EQUAL selfhost_status)
     message(FATAL_ERROR
       "check_ast_parity: the exit status disagrees on the chunk starting at "
       "${one} (${reference_status} against ${selfhost_status})")
+  endif()
+
+  # Compare the chunk as it is produced: the whole-list comparison at the end is
+  # what decides, but a divergence is reported here with the file it starts at
+  # instead of as one nineteen-megabyte diff.
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E compare_files
+      "${WORK_DIR}/reference.chunk" "${WORK_DIR}/selfhost.chunk"
+    RESULT_VARIABLE chunk_status)
+  if(NOT chunk_status EQUAL 0)
+    oskel_parity_report(
+      "${WORK_DIR}/reference.chunk" "${WORK_DIR}/selfhost.chunk"
+      "the chunk starting at ${one}")
   endif()
 
   file(READ "${WORK_DIR}/reference.chunk" reference_text)
@@ -115,24 +149,13 @@ while(index LESS file_count)
   math(EXPR batches "${batches} + 1")
 endwhile()
 
-# The two dumps are compared once, after every chunk has been appended: a chunk
-# that parses on both sides says nothing on its own, and the merge that put the
-# chunk loop beside the batch loop left this step out entirely, so the gate was
-# writing two files and reading neither.
 execute_process(
   COMMAND ${CMAKE_COMMAND} -E compare_files
     "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
   RESULT_VARIABLE compare_status)
 if(NOT compare_status EQUAL 0)
-  execute_process(
-    COMMAND diff -u "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
-    OUTPUT_VARIABLE difference
-    ERROR_QUIET)
-  if(difference STREQUAL "")
-    set(difference "(the two files differ; run the two dump commands by hand)")
-  endif()
-  message(FATAL_ERROR
-    "check_ast_parity: the dumps differ over the ${file_count} files:\n${difference}")
+  oskel_parity_report(
+    "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump" "the whole list")
 endif()
 
 message(STATUS "check_ast_parity: ${file_count} files identical in ${batches} chunks")
