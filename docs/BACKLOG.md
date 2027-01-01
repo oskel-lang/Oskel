@@ -189,14 +189,22 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `oskel.build_library_shared_own` builds the library with the own linker and
     runs a C caller against its soname, and `link_test`'s `testSharedLibrary`
     pins the header, the missing `PT_INTERP`, `DT_SONAME`, `DF_1_NOW`, the
-    export entry and the `.hash` walk the loader performs. What remains of the
-    slice is the same artefact for the other two writers: a `MH_DYLIB` with
-    `LC_ID_DYLIB` and an export trie (Mach-O) and a PE image with an
-    `IMAGE_EXPORT_DIRECTORY` (Windows), each of which
-    `--emit-shared --linker own` refuses by name today. Neither can be executed
-    on the Linux development host, so each is unblocked by a structural
-    `link_*_test` case plus its platform's runner -- the shape PHASE 10.3's
-    containers already follow.
+    export entry and the `.hash` walk the loader performs.
+    Windows has the same writer (PHASE 10.3f): `IMAGE_FILE_DLL` and no entry
+    point, a `.reloc` table with `IMAGE_FILE_RELOCS_STRIPPED` cleared (a DLL is
+    mapped wherever the loader has room, an executable is not), and an
+    `IMAGE_EXPORT_DIRECTORY` whose name pointer table is sorted because
+    `GetProcAddress` binary-searches it. The own linker writes no import
+    library, so a consumer opens the DLL by path (`LoadLibraryA`) -- the shape
+    `tests/hosted/export_fn_loader.c` follows and
+    `oskel.build_library_shared_own_windows` runs. `link_pe_test`'s
+    `testSharedLibrary` pins the header, the export directory and the ordinal
+    pairing that a table written in declaration order would get wrong. What
+    remains of the slice is the Mach-O half: a `MH_DYLIB` with `LC_ID_DYLIB`
+    and an export trie, which `--emit-shared --linker own` refuses by name
+    today. It cannot be executed on the Linux development host, so it is
+    unblocked by a structural `link_macho_test` case plus the `macos-15-intel`
+    runner -- the shape PHASE 10.3's containers already follow.
     Remaining gaps, and what unblocks each. The `gnu2` **TLSDESC** dialect
     (`GOTPC32_TLSDESC`/`TLSDESC`/`TLSDESC_CALL`) is refused by name, because its
     descriptor is a pair of words the loader's resolver authors at run time and

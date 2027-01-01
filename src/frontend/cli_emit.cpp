@@ -1954,14 +1954,17 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
               << "'\n";
     return 64;
   }
-  // A shared library is the one hosted artefact the own linker writes for
-  // Linux only: the PE writer would have to build a DLL export table and the
-  // Mach-O writer a `MH_DYLIB` with an export trie, and neither exists yet
+  // A shared library is the one hosted artefact the own linker writes, and it
+  // writes it for the two containers whose export table is a list this tree can
+  // emit: ELF's `.dynsym` and a PE `IMAGE_EXPORT_DIRECTORY`. The Mach-O writer
+  // would need a `MH_DYLIB` with an export trie, which does not exist yet
   // (BACKLOG §6 item 30). Refusing by name beats emitting a library a consumer
   // cannot link against.
-  if (buildEmitShared && buildLinker == Linker::Own && buildTarget.os != Os::Linux) {
+  if (buildEmitShared && buildLinker == Linker::Own && buildTarget.os != Os::Linux &&
+      buildTarget.os != Os::Windows) {
     std::cerr << tool << ": '--emit-shared --linker own' writes a shared library for "
-              << targetName(Target::linuxX64()) << " only\n";
+              << targetName(Target::linuxX64()) << " and " << targetName(Target::winX64())
+              << " only\n";
     return 64;
   }
   // The header declares the `export fn` entry points, which only a library

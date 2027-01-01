@@ -2786,10 +2786,25 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `.dynsym` and `.hash` indexing only what the library defines -- a consumer
   asking for a name the library *imports* must not be handed the import. A copy
   relocation has no meaning in a library, so a data import is refused by name,
-  and macOS/Windows still refuse `--linker own` here by name. A library build
-  with `--linker own` needs no C toolchain; the caller still does.
-  Tests: `oskel.build_library_shared` (Linux, the execution gate),
+  and macOS still refuses `--linker own` here by name. On
+  `x86_64-windows-win64` the own linker writes the DLL (PHASE 10.3f):
+  `IMAGE_FILE_DLL`, no entry point, a `.reloc` section with
+  `IMAGE_FILE_RELOCS_STRIPPED` cleared -- an executable is mapped at
+  `0x140000000`, a DLL wherever the loader has room, so every absolute word the
+  patches wrote needs a `DIR64`/`HIGHLOW` entry -- and an
+  `IMAGE_EXPORT_DIRECTORY` whose name pointer table is **sorted** because
+  `GetProcAddress` binary-searches it, with the ordinal table pairing each name
+  with its own address entry. The export addresses are section RVAs the layout
+  has not chosen when the table is built, so they are patched afterwards, like
+  the ELF writer's patches. The own linker writes **no import library**, so a
+  consumer opens the DLL by path (`LoadLibraryA` + `GetProcAddress`) --
+  `tests/hosted/export_fn_loader.c` is that consumer, and it also works on
+  POSIX through `dlopen`, which is what `-DOSKEL_LOADER` selects in
+  `tests/build_library_shared.cmake`. A library build with `--linker own` needs
+  no C toolchain; the caller still does. Tests:
+  `oskel.build_library_shared` (Linux, the execution gate),
   `oskel.build_library_shared_own` (x86-64 Linux, the own writer),
+  `oskel.build_library_shared_own_windows` (the own DLL, opened by path),
   `oskel.build_library_shared_macos` (links, skips the run on arm64) and
   `oskel.build_library_shared_windows`.
 - `--emit-header <file>` writes the C header of a library build: one prototype

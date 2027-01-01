@@ -4870,6 +4870,22 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      # The same DLL written by the project's own linker (PHASE 10.3f), so the
+      # library build needs no `cl /LD` at all: the object goes in and an
+      # `IMAGE_EXPORT_DIRECTORY` comes out. It writes no import library, so the
+      # caller opens the DLL by path (`LoadLibraryA`) and resolves the exports
+      # itself -- which is also the only way a host without a C toolchain can
+      # use the library.
+      add_test(NAME oskel.build_library_shared_own_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_shared_own_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_LOADER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_loader.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          "-DOSKEL_LINKER=own"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
       # The generated header (PHASE 10.5): the C caller includes it instead of
       # restating the prototypes, so a type the generator mapped wrongly fails
       # to compile and the literal check names the missing line.

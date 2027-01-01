@@ -96,14 +96,23 @@ On `x86_64-linux-sysv` the library is closed by the **own linker** with
 in and an `ET_DYN` comes out with no entry point, no `PT_INTERP`, one `.dynsym`
 entry per `export fn` (typed, defined in the section it lives in), a `.hash`
 that indexes the exports and nothing else, a `DT_SONAME` and `DF_1_NOW`. A
-consumer links against the soname and `dlsym` reaches the same names. macOS
-(`MH_DYLIB` plus an export trie) and Windows (a DLL export table) still need the
-host linker and say so by name (BACKLOG §6 item 30).
+consumer links against the soname and `dlsym` reaches the same names.
+
+On `x86_64-windows-win64` the own linker writes the DLL: `IMAGE_FILE_DLL`, no
+entry point, a `.reloc` table (a DLL is mapped wherever the loader has room) and
+an `IMAGE_EXPORT_DIRECTORY` naming the output file as the module, with one entry
+per `export fn` plus `oskel_module_init`. It writes no import library, so a
+consumer opens the DLL by path -- `LoadLibraryA` + `GetProcAddress` -- which is
+also what a host without a C toolchain does. macOS (`MH_DYLIB` plus an export
+trie) still needs the host linker and says so by name (BACKLOG §6 item 30).
 
 `oskel.build_library_shared` (Linux), `oskel.build_library_shared_macos` and
 `oskel.build_library_shared_windows` build the library, link the C caller
 against it and run it, so the PIC object, the soname, the export table and the
-C ABI are covered end to end.
+C ABI are covered end to end. `oskel.build_library_shared_own` (Linux) and
+`oskel.build_library_shared_own_windows` build the same library with the own
+linker and run a caller that resolves the entry points itself, because no import
+library is written.
 
 ## The generated header
 

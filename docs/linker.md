@@ -234,10 +234,38 @@ differences a library needs:
 A copy relocation has no meaning in a library -- the data belongs to the
 consumer -- so a data import (`stdout`, `environ`) is refused by name instead of
 being made private. The `-fPIC`/`-fPIE` refusal of a 32-bit absolute reference
-applies here too, for the same reason. Only `x86_64-linux-sysv` has this
-writer; `--emit-shared --linker own` on Windows or macOS is a usage error
-(exit 64) naming the target, because a `MH_DYLIB` needs an export trie and a
-DLL an export table, and neither exists yet.
+applies here too, for the same reason.
+
+On Windows the same command writes a DLL (`x86_64-windows-win64`). The
+differences from the executable are the ones the loader checks:
+
+- **`IMAGE_FILE_DLL`** in the COFF characteristics, and **no entry point**
+  (`AddressOfEntryPoint` 0): a library has no `DllMain` and no `_start`, so it
+  imports neither `ExitProcess` nor `__getmainargs` unless the program itself
+  referenced them.
+- **A base relocation table** (`.reloc`, data directory 5) and *not*
+  `IMAGE_FILE_RELOCS_STRIPPED`. An executable is non-PIE and is always mapped
+  at `0x140000000`; a DLL is mapped wherever the loader has room, so every
+  absolute address the patches wrote needs a `DIR64`/`HIGHLOW` entry for the
+  loader to add the delta to. A page holds one block (`{page RVA, block size}`
+  then 2-byte `(type << 12) | offset` entries, padded to 4 bytes). The AOT
+  image is fully RIP-relative today, so the table usually carries only its
+  terminator -- which is what says the image may be mapped anywhere.
+- **An export table** (data directory 0, `IMAGE_EXPORT_DIRECTORY`): the module
+  name from `--emit-shared`'s output file, ordinal base 1, and one entry per
+  `export fn` plus `oskel_module_init` in the address table, the name pointer
+  table and the ordinal table. `GetProcAddress` binary-searches the name table,
+  so the names are sorted and the ordinal table is what keeps each one pointing
+  at its own address.
+
+The own linker writes **no import library** (`.lib`), so a C consumer opens the
+DLL by path -- `LoadLibraryA` + `GetProcAddress` -- instead of linking against
+it. `tests/hosted/export_fn_loader.c` is that consumer and
+`oskel.build_library_shared_own_windows` runs it.
+
+macOS is the one target left: `--emit-shared --linker own` there is a usage
+error (exit 64) naming the target, because a `MH_DYLIB` needs an export trie
+(BACKLOG §6 item 30).
 
 ## PE32+ (Windows)
 
@@ -348,6 +376,11 @@ lowering/link messages and never writes a mis-compiled binary.
   against its soname and runs it. `link_test`'s `testSharedLibrary` checks the
   header, the missing `PT_INTERP`, `DT_SONAME`, `DF_1_NOW`, the export entry and
   the `.hash` lookup the loader performs.
+- `oskel.build_library_shared_own_windows` — the same on
+  `x86_64-windows-win64`: the caller opens the DLL by path, because the own
+  linker writes no import library. `link_pe_test`'s `testSharedLibrary` and
+  `testSharedLibraryRelocations` check the header, the export directory and the
+  `.reloc` block.
 
 ## Limitations
 

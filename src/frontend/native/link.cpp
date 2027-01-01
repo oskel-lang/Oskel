@@ -1343,8 +1343,10 @@ bool isOwnLinkerTarget(const Target& target) {
 
 std::vector<std::uint8_t> linkHostedExecutable(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
-  if (options.shared && options.target.os != Os::Linux) {
-    throw LinkError("the own linker writes a shared library for x86_64-linux-sysv only");
+  if (options.shared && options.target.os != Os::Linux && options.target.os != Os::Windows) {
+    throw LinkError(
+        "the own linker writes a shared library for x86_64-linux-sysv and "
+        "x86_64-windows-win64 only");
   }
   if (options.shared && options.pie) {
     throw LinkError(
