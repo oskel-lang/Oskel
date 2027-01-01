@@ -75,3 +75,4 @@
 | [Backlog](BACKLOG.md) | Open defects, divergences and hardening gaps grouped by area. |
 | [Closed backlog](BACKLOG_CLOSED.md) | Completed and out-of-scope items under their original numbers. |
 | [Releasing](RELEASING.md) | Checklist for publishing a release with a version tag. |
+| [GitHub highlighting](linguist.md) | The Linguist submission that gives `.oskl` files their own label and grammar on github.com. |
