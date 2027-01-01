@@ -888,6 +888,33 @@ the ones that only ever had a one-line record.
    worker runs. `oskel.build_hosted_thread_gc` runs it as a hosted image, whose
    arena has no collector, so the totals are the contract both engines share.
 
+81. **[P2]** A map literal cost one `map.set` call per entry. `{a: 1, b: 2}`
+    emitted a `NEWTABLE` and one `SETTABLE` each, and every store is
+    `oskel_member_set`: a call, a key canonicalisation, a name scan and a growth
+    check, 19 ns per entry against the 3 a store costs. The literal is the same
+    *shape* a `$class$fields$Name` builder has -- a fresh map, then one
+    `LOADK` + `SETTABLE` pair per entry with constant values -- so
+    `analyzeMapLiteral` (beside `analyzeFieldBuilder`, whose `FieldBuilderShape`
+    it reuses) matches it and both emitters run the one
+    `emitFieldBuilderBody`: one allocation, then the entries in declaration
+    order, which is exactly what the helper would insert.
+
+    The refusals are the contract. A value that is not a constant (a variable, a
+    container, an expression), a computed key, an entry count that disagrees
+    with the pairs, a duplicated key -- the helper keeps the last value and the
+    fill would write both entries -- and any `$class$fields$` proto (the class
+    path owns those, and its counters keep their meaning) all keep their calls.
+    The instruction loop records the pair indices it consumed in the set the
+    concat chain already uses, and the IR skips the `MemberSet` rows by their
+    bytecode position, the same set the class fill consults.
+    `LoweredChunk::mapLiteralsFilled` is what `lower_test` asserts, in both
+    emitters, and `tests/native_build_map_literal.oskl` pins the values, the
+    entry order, the duplicate rule and every refused shape against the VM
+    (PHASE 14.26).
+
+    Measured on a 200 000-iteration loop building `{x: 1, y: 2}` and reading one
+    field: 13 -> 7 ms, the IR and the bytecode emitter equal to the millisecond.
+
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 12. **[P2]** An abandoned chunk is never unmapped, and it is what a growing

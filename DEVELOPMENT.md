@@ -4372,6 +4372,28 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   one-argument `push`, none for a two-argument one or for a method read as a
   value.
 
+- **14.26 (done) — a map literal is filled in place.** `{a: 1, b: 2}` emitted a
+  `NEWTABLE` and then one `SETTABLE` per entry, and each store is
+  `oskel_member_set`: a call, a key canonicalisation, a scan and a growth check
+  -- 19 ns per entry against the 3 a store costs. A literal whose entries are
+  all constants is the *same* shape a `$class$fields$Name` builder has, so
+  `analyzeMapLiteral` (beside `analyzeFieldBuilder`, which it shares
+  `FieldBuilderShape` with) matches it and both emitters run the one
+  `emitFieldBuilderBody`: one allocation, then the entries in declaration order.
+  The instruction loop records the `LOADK`/`SETTABLE` pair indices it consumed
+  (`rootSkipped`/`fnSkipped`, the set the concat chain already uses) and the IR
+  skips the `MemberSet` rows by their bytecode position, the same
+  `inPlaceStores` set the class fill uses.
+  The refusals are the contract: a computed key, a value that is not a constant
+  (a variable, a container, an expression), an entry count that disagrees with
+  the pairs, and a **duplicated key** -- the helper keeps one entry and a fill
+  would write both -- all keep their calls, and a `$class$fields$` proto stays
+  the class path's. `LoweredChunk::mapLiteralsFilled` is what `lower_test` asks,
+  in both emitters, and `tests/native_build_map_literal.oskl` pins the values,
+  the entry order, the duplicate rule and every refused shape against the VM.
+  Measured on a 200 000-iteration loop building `{x: 1, y: 2}` and reading one
+  field: 13 -> 7 ms, both emitters equal.
+
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
 `async fn` stays the cooperative layer: one interpreter thread, tasks that
