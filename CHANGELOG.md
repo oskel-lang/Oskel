@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.lang.String`: a class wrapper over the primitive `string`.** The module
+  turns the free functions of `std.strings` into a method API --
+  `String("  hi  ").trim().upper().value()`, `s.split(",")`, `s.padBoth(6, "-")`,
+  `s.equals(other)` -- so text operations chain without threading the value
+  through every call. It is pure Oskel over the portable string surface, so the
+  VM, both AOT emitters and WebAssembly answer byte for byte.
 - **`std.hash`: BLAKE2b and BLAKE2s (RFC 7693).** `blake2b`/`blake2s` (with the
   `...Hex` forms) take an optional options map: `key` (up to 64/32 bytes) makes
   the call a keyed MAC in one pass, `digestSize` picks the output width,

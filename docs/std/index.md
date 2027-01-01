@@ -126,7 +126,7 @@
 - [std.itertools](std.itertools.md) — Standard library: iterator-building blocks over arrays.
 - [std.json](std.json.md) — Standard library: JSON.
 - [std.jwt](std.jwt.md) — JSON Web Tokens (RFC 7519) over the HMAC algorithms of std.hash: `HS256`, `HS384` and `HS512`.
-- [std.lang.String](std.lang.String.md)
+- [std.lang.String](std.lang.String.md) — `std.lang.String` is a class wrapper around Oskel's primitive `string`.
 - [std.log](std.log.md) — Standard library: leveled logging.
 - [std.log.file](std.log.file.md) — Standard library: file appenders for `std.log`.
 - [std.math](std.math.md) — Standard library: math.
