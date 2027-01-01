@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 10 | 8 | 1 | 60 | 19 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 8 | 1 | 60 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 6 | 5 | 9 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 7 | 2 | 35 | 9 |
-| | **Total** | **0** | **11** | **31** | **17** | **240** | **59** |
+| 20 | Tooling and project | 0 | 0 | 7 | 3 | 35 | 10 |
+| | **Total** | **0** | **12** | **31** | **18** | **242** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2396,3 +2396,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     faithful, not less. That is a slice of its own because every `ord`/slice in
     `lexer.oskl` moves from code points to bytes and the literal text has to be
     built from a byte range.
+
+80. **[P3] Oskel is not in GitHub Linguist, so an `.oskl` blob is plain text.**
+    `.gitattributes` pins `*.oskl` to the JavaScript grammar with
+    `linguist-detectable=false` as an interim measure: the files are coloured,
+    and the repository still reports itself as the C++ engine it is.
+    `docs/linguist.md` is the submission written out in full -- the
+    `lib/linguist/languages.yml` entry, the vendored grammar, the samples and
+    the `rake test` gate -- so applying it is one change when the requirement
+    is met. What unblocks it is third-party adoption, not work: Linguist
+    indexes 2000 files per extension before it accepts one, filters the
+    language owner's own repositories out of that count, and the measurement
+    of 2027-01-01 found 1316 `.oskl` files indexed, 1294 of them under
+    `oskel-lang`. A submission now is closed as a hobby language. When it
+    lands, the `.gitattributes` line goes, this item closes, and the language
+    joins the tables that list what the editors and the packaging support.
