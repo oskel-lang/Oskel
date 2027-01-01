@@ -113,17 +113,21 @@ while(index LESS file_count)
   math(EXPR index "${last} + 1")
 endwhile()
 
-  execute_process(
-    COMMAND ${CMAKE_COMMAND} -E env
-      "OSKEL_MODULE_ROOT=${OSKEL_SOURCE}/compiler/src"
-      "${OSKEL_EXE}" "${entry}" --dump-ast ${batch}
-    OUTPUT_FILE "${WORK_DIR}/selfhost.dump"
-    ERROR_VARIABLE selfhost_errors
-    RESULT_VARIABLE selfhost_status)
-  if(NOT selfhost_status EQUAL 0 AND NOT selfhost_status EQUAL 65)
-    message(FATAL_ERROR
-      "check_ast_parity: the self-hosted parser exited ${selfhost_status} "
-      "on files ${first}..${last}\n${selfhost_errors}")
-  endif()
+# The two dumps the chunks appended to are the gate: byte for byte, over the
+# whole corpus. A line-by-line report is deliberately not built here -- a dump
+# line may contain a `;`, which CMake would read as a list separator and report
+# a difference that is not one -- so a mismatch names the two files to diff.
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E compare_files
+    "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump"
+  RESULT_VARIABLE compare_status)
+if(NOT compare_status EQUAL 0)
+  file(SIZE "${WORK_DIR}/reference.dump" reference_size)
+  file(SIZE "${WORK_DIR}/selfhost.dump" selfhost_size)
+  message(FATAL_ERROR
+    "check_ast_parity: the dumps differ (${reference_size} and ${selfhost_size} bytes)\n"
+    "  reference:   ${WORK_DIR}/reference.dump\n"
+    "  self-hosted: ${WORK_DIR}/selfhost.dump")
+endif()
 
 message(STATUS "check_ast_parity: ${file_count} files identical")
