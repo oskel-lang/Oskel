@@ -85,6 +85,7 @@ file(MAKE_DIRECTORY "${WORK_DIR}/${OSKEL_MAIN}")
 set(chunk_size 64)
 file(REMOVE "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump")
 set(index 0)
+set(batches 0)
 while(index LESS file_count)
   math(EXPR last "${index} + ${chunk_size} - 1")
   if(last GREATER_EQUAL file_count)
@@ -145,6 +146,7 @@ while(index LESS file_count)
   file(REMOVE "${WORK_DIR}/reference.chunk" "${WORK_DIR}/selfhost.chunk")
 
   math(EXPR index "${last} + 1")
+  math(EXPR batches "${batches} + 1")
 endwhile()
 
 execute_process(
@@ -156,4 +158,4 @@ if(NOT compare_status EQUAL 0)
     "${WORK_DIR}/reference.dump" "${WORK_DIR}/selfhost.dump" "the whole list")
 endif()
 
-message(STATUS "check_ast_parity: ${file_count} files identical")
+message(STATUS "check_ast_parity: ${file_count} files identical in ${batches} chunks")
