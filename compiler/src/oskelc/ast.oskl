@@ -252,6 +252,22 @@ fn blockStmt(position: Pos): Node {
 }
 
 /**
+ * An `extern "C" { ... }` declaration (PHASE 6.6): the ABI it names and the
+ * bodyless `native` declarations it holds. Both spellings -- the block and the
+ * one-entry `extern fn ...;` -- produce this node, so nothing downstream reads
+ * two shapes.
+ */
+fn externBlockStmt(position: Pos, abi: string, doc: string, docPos: Pos): Node {
+    let created = at(node("ExternBlockStmt"), position);
+    field(created, "abi", abi);
+    if (doc != "") {
+        field(created, "doc", doc);
+        field(created, "docAt", docPos);
+    }
+    return created;
+}
+
+/**
  * An import declaration: the path it names, how it binds (`Qualified`,
  * `Wildcard` or `Selective`) and the alias or names it introduced.
  */

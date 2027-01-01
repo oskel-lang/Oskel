@@ -751,6 +751,52 @@ run(SUITE, () => {
         assertFalse(lineAt(text, "-.stmt.1").contains("doc="));
     });
 
+    test("an 'extern' block declares its functions as natives", () => {
+        let lines = dumpLines("extern \"C\" {\n  fn abs(x: int): int;\n  fn free(p: ptr);\n}\n");
+        // The block carries the ABI; each entry is a bodyless `native` declaration
+        // printed at the block's position, which is the position the reference
+        // stamps it with.
+        assertTrue(hasLine(lines, "ExternBlockStmt\tat=1:1\tabi=C"));
+        assertTrue(hasLine(lines, "decl.0\tFnDeclStmt\tat=1:1"));
+        assertTrue(hasLine(lines, "name=abs"));
+        assertTrue(hasLine(lines, "ret=int\tnative=1"));
+        assertTrue(hasLine(lines, "decl.1\tFnDeclStmt\tat=1:1"));
+        assertTrue(hasLine(lines, "name=free"));
+        // No body: a declaration has nothing to run.
+        assertFalse(hasLine(lines, "body"));
+    });
+
+    test("the implicit-ABI and single-entry spellings desugar to the same block", () => {
+        let lines = dumpLines("extern fn sqrt(x: double): double;\n");
+        assertTrue(hasLine(lines, "ExternBlockStmt\tat=1:1\tabi=C"));
+        assertTrue(hasLine(lines, "name=sqrt"));
+        let explicit = dumpLines("extern \"C\" fn putchar(c: int): int;\n");
+        assertTrue(hasLine(explicit, "ExternBlockStmt\tat=1:1"));
+        assertTrue(hasLine(explicit, "name=putchar"));
+    });
+
+    test("a bare '...' is the C variadic tail, not a collected array", () => {
+        let lines = dumpLines("extern \"C\" {\n  fn printf(fmt: cstring, ...): int;\n}\n");
+        assertTrue(hasLine(lines, "cVariadic=1"));
+        // The tail is not a parameter, so only the format string is one.
+        assertFalse(hasLine(lines, "param.1"));
+        assertEqual("'x...' collects arguments into an array; a C variadic is written as a trailing '...'",
+        failure("extern \"C\" {\n  fn f(x...): int;\n}\n").message);
+    });
+
+    test("'extern' refuses what the reference refuses", () => {
+        assertEqual("unknown ABI 'X'; only \"C\" is supported",
+        failure("extern \"X\" {\n  fn a(): int;\n}\n").message);
+        assertEqual("only 'fn' declarations are allowed inside an 'extern' block, found 'let'",
+        failure("extern \"C\" {\n  let x: int = 1;\n}\n").message);
+        assertEqual("an 'extern' declaration has no body; it declares a C function",
+        failure("extern \"C\" {\n  fn f(): int { return 1; }\n}\n").message);
+        assertEqual("'extern' is only allowed at the top level of a module",
+        failure("fn g() {\n  extern fn abs(x: int): int;\n}\n").message);
+        assertEqual("'...' must be the last parameter of an 'extern' declaration, found 'b'",
+        failure("extern \"C\" {\n  fn f(a: int, ..., b: int): int;\n}\n").message);
+    });
+
     test("a class member carries the doc comment above it", () => {
         let lines = dumpLines("class P {\n  /** The text read. */\n  text: string = \"\";\n" +
         "  /** Advances. */\n  fn tick(): int { return 1; }\n}\n");
