@@ -734,10 +734,11 @@ header target/hello.h
 hosted image, so an unspecified `--mode` becomes `hosted`; a named freestanding
 mode is a usage error. `--emit-header` requires one of the two, because a header
 beside an executable would declare symbols the image does not export.
-`--emit-shared` needs the host linker, so it is rejected with `--linker own`
-(the own linker has no shared-library writer). `--linker own` and
-`--emit-object` are mutually exclusive for the same reason: the first stops at
-the object, the second closes an executable.
+`--emit-shared --linker own` is accepted: on x86-64 Linux the own linker
+writes the ELF shared library itself, and every other target refuses by name, so
+the compiler is the one that decides. `--linker own` and `--emit-object` are
+mutually exclusive: the first stops at the object, the second closes an
+executable.
 
 There is one build profile -- no `--release` and no `--debug`; see
 [Build profiles](#build-profiles).

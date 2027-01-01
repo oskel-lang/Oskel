@@ -108,6 +108,22 @@ struct LinkOptions {
    * 32-bit absolute reference cannot be relocated at a random base.
    */
   bool pie = false;
+  /**
+   * `--emit-shared` closes the inputs into a shared library instead of an
+   * executable (PHASE 10.6): `ET_DYN` with no `PT_INTERP`, no `_start` and no
+   * entry point, the names in `exports` defined in `.dynsym` and indexed by
+   * `.hash` so a consumer's relocation and `dlsym` find them, and a
+   * `DT_SONAME` of `soname`. Every absolute word the image stores is an
+   * `R_X86_64_RELATIVE`, exactly like `--pie`, and a data import is refused
+   * because a shared library cannot carry a copy relocation. Only the
+   * x86-64 Linux writer implements it; the PE and Mach-O writers refuse it by
+   * name.
+   */
+  bool shared = false;
+  /** The names a shared library defines for its consumer (`export fn`). */
+  std::vector<std::string> exports;
+  /** The `DT_SONAME` a shared library records; empty records none. */
+  std::string soname;
 };
 
 /**

@@ -2025,6 +2025,15 @@ if(BUILD_TESTING)
   else()
     set(OSKELP_AOT_RUNNABLE OFF)
   endif()
+  # The own linker writes a shared library for x86-64 Linux alone, so the e2e
+  # case that closes one with `--linker own` expects a library there and a
+  # refusal everywhere else.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    set(OSKELP_OWN_SHARED ON)
+  else()
+    set(OSKELP_OWN_SHARED OFF)
+  endif()
   add_test(NAME oskelp.end_to_end
     COMMAND ${CMAKE_COMMAND}
       "-DOSKELP_EXE=${oskelp_EXE}"
@@ -2034,6 +2043,7 @@ if(BUILD_TESTING)
       "-DOSKEL_TEST_NAME=oskelp.end_to_end"
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
       "-DOSKELP_OWN_LINKER=${OSKELP_AOT_RUNNABLE}"
+      "-DOSKELP_OWN_SHARED=${OSKELP_OWN_SHARED}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
 
@@ -4590,6 +4600,23 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      # The same library closed by the project's own linker (PHASE 10.6), so
+      # the library build needs no C toolchain at all: the object goes in and an
+      # `ET_DYN` with the exports in `.dynsym` comes out. The C caller is the
+      # same one, linked against the same soname, so a wrong export, a missing
+      # `.hash` entry or a bad `.rela.dyn` fails the run. Only x86-64 has the
+      # writer, so an arm64 Linux host keeps the host-linker test above.
+      if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+        add_test(NAME oskel.build_library_shared_own
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_library_shared_own"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+            "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+            "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+            "-DOSKEL_LINKER=own"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      endif()
       # The generated header (PHASE 10.5): the C caller includes it instead of
       # restating the prototypes, so a type the generator mapped wrongly fails
       # to compile and the literal check names the missing line.

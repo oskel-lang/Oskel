@@ -54,6 +54,7 @@ constexpr std::uint8_t kStbGlobal = 1;
 constexpr std::uint8_t kStbWeak = 2;
 constexpr std::uint8_t kSttNotype = 0;
 constexpr std::uint8_t kSttObject = 1;
+constexpr std::uint8_t kSttFunc = 2;
 constexpr std::uint8_t kSttSection = 3;
 constexpr std::uint8_t kSttFile = 4;
 constexpr std::uint16_t kShnUndef = 0;
@@ -120,6 +121,7 @@ constexpr std::int64_t kDtFiniArraySz = 28;
 constexpr std::int64_t kDtFlags = 30;
 constexpr std::uint64_t kDfBindNow = 0x8;
 constexpr std::int64_t kDtFlags1 = 0x6ffffffb;
+constexpr std::uint64_t kDf1Now = 0x1;
 constexpr std::uint64_t kDf1Pie = 0x08000000;
 
 constexpr std::uint64_t kEhdrSize = 64;
@@ -327,6 +329,7 @@ struct ObjectSymbol {
   std::uint8_t info = 0;
   std::uint16_t shndx = kShnUndef;
   std::uint64_t value = 0;
+  std::uint64_t size = 0;
 };
 
 struct Rela {
@@ -341,11 +344,16 @@ struct Rela {
 
 // Where a defined symbol lives in the output image. `offset` is relative to
 // `.text` or `.rodata`; the executable link adds the section's file offset and
-// the base address, and a relocatable link keeps the offset as-is.
+// the base address, and a relocatable link keeps the offset as-is. `type` and
+// `size` are what a shared library publishes in `.dynsym`: a consumer reads a
+// function's name and address, and `st_size` is part of the contract even when
+// nothing in this tree measures it.
 struct Definition {
   std::uint64_t offset = 0;
   SectionKind section = SectionKind::Text;
   std::uint8_t binding = kStbGlobal;
+  std::uint8_t type = kSttNotype;
+  std::uint64_t size = 0;
 };
 
 struct ObjectFile {
@@ -534,6 +542,7 @@ ObjectFile parseObject(const std::vector<std::uint8_t>& bytes,
     symbol.info = reader.u8(base + 4);
     symbol.shndx = reader.u16(base + 6);
     symbol.value = reader.u64(base + 8);
+    symbol.size = reader.u64(base + 16);
     if (nameOffset != 0) {
       if (nameOffset >= strtab->size) {
         throw LinkError("object has a symbol name outside .strtab");
@@ -831,6 +840,8 @@ std::unordered_map<std::string, Definition> buildDefinitions(
         definition.offset += object.bssOffset;
       }
       definition.binding = static_cast<std::uint8_t>(symbol.info >> 4);
+      definition.type = static_cast<std::uint8_t>(symbol.info & 0x0F);
+      definition.size = symbol.size;
       object.definitions.emplace(symbol.name, definition);
       if (definition.binding != kStbGlobal && definition.binding != kStbWeak) {
         continue;
@@ -1332,6 +1343,13 @@ bool isOwnLinkerTarget(const Target& target) {
 
 std::vector<std::uint8_t> linkHostedExecutable(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
+  if (options.shared && options.target.os != Os::Linux) {
+    throw LinkError("the own linker writes a shared library for x86_64-linux-sysv only");
+  }
+  if (options.shared && options.pie) {
+    throw LinkError(
+        "'--pie' writes an executable; a shared library is position independent already");
+  }
   if (options.target.os == Os::MacOs) {
     return linkMachOExecutable(inputs, options);
   }
@@ -1349,8 +1367,16 @@ std::vector<std::uint8_t> linkHostedExecutable(
   if (options.pie && options.target.os != Os::Linux) {
     throw LinkError("--pie writes a position-independent image for x86_64-linux-sysv only");
   }
-  const std::uint64_t imageBase = options.pie ? 0 : kBaseAddress;
-  std::vector<ObjectFile> objects = resolveInputs(inputs, {"main"});
+  // A shared library is position independent for the same reason and by the
+  // same machinery: base 0, `ET_DYN`, and an `R_X86_64_RELATIVE` for every
+  // absolute word the image stores.
+  const bool positionIndependent = options.pie || options.shared;
+  const std::uint64_t imageBase = positionIndependent ? 0 : kBaseAddress;
+  // An executable is seeded with `main`, because the `_start` this linker writes
+  // calls it. A shared library has no entry point and no `_start`, so a consumer
+  // reference is the only thing that can pull a member out of an archive.
+  std::vector<ObjectFile> objects = resolveInputs(
+      inputs, options.shared ? std::vector<std::string>{} : std::vector<std::string>{"main"});
   if (objects.empty()) throw LinkError("no input objects");
 
   std::uint64_t textSize = 0;
@@ -1404,12 +1430,17 @@ std::vector<std::uint8_t> linkHostedExecutable(
 
   const std::unordered_map<std::string, Definition> definitions =
       buildDefinitions(objects);
+  // An executable's `_start` calls `main`, so the link needs it. A shared
+  // library defines no `main`: its surface is the `export fn` list, checked
+  // below.
   const auto mainDefinition = definitions.find("main");
-  if (mainDefinition == definitions.end()) {
-    throw LinkError("the inputs do not export 'main'");
-  }
-  if (mainDefinition->second.section != SectionKind::Text) {
-    throw LinkError("'main' is not in .text");
+  if (!options.shared) {
+    if (mainDefinition == definitions.end()) {
+      throw LinkError("the inputs do not export 'main'");
+    }
+    if (mainDefinition->second.section != SectionKind::Text) {
+      throw LinkError("'main' is not in .text");
+    }
   }
 
   // --- Relocations, and the PLT/GOT slots they need ---
@@ -1784,6 +1815,16 @@ std::vector<std::uint8_t> linkHostedExecutable(
       addPlt(patch.symbol);
       continue;
     }
+    // A shared library cannot define a copy of the data it imports: the copy is
+    // what an executable does to give libc's own references one address, and a
+    // library has no business owning a variable another object defines. The
+    // reference has to read the address out of the GOT instead, which is the
+    // shape a `-fPIC` object emits.
+    if (options.shared) {
+      throw LinkError("'" + patch.symbol +
+                      "' is a data symbol; a shared library cannot copy it -- reference it "
+                      "through the GOT (-fPIC)");
+    }
     if (copyIndex.count(patch.symbol) != 0) continue;
     copyIndex.emplace(patch.symbol, copySymbols.size());
     CopySymbol copy;
@@ -1805,8 +1846,9 @@ std::vector<std::uint8_t> linkHostedExecutable(
 
   // `_start` calls libc's entry point, which the program itself never names.
   // It is added here, after the program's own references, so the PLT order --
-  // and with it the image bytes -- depends only on the object.
-  addPlt("__libc_start_main");
+  // and with it the image bytes -- depends only on the object. A shared library
+  // has no `_start` and therefore no reason to import it.
+  if (!options.shared) addPlt("__libc_start_main");
 
   // --- Dynamic symbols (PLT order, then GOT-only order, then copies) ---
   std::vector<std::string> dynSymbols = pltSymbols;
@@ -1825,9 +1867,51 @@ std::vector<std::uint8_t> linkHostedExecutable(
     dynSymbols.push_back(copy.name);
   }
 
+  // --- The library's own surface ---
+  //
+  // A shared library is only useful through the names it defines, so each one
+  // the caller asked for becomes a *defined* entry in `.dynsym`: the consumer's
+  // relocation and `dlsym` both find it there, through `.hash`. They come after
+  // the imports so every PLT/GOT index above stays where it was.
+  struct ExportSymbol {
+    std::string name;
+    Definition definition;
+    std::uint8_t type = kSttFunc;
+    std::uint64_t size = 0;
+  };
+  std::vector<ExportSymbol> exportSymbols;
+  std::unordered_map<std::string, std::size_t> exportIndex;
+  for (const std::string& name : options.exports) {
+    const auto found = definitions.find(name);
+    if (found == definitions.end()) {
+      throw LinkError("the inputs do not define exported symbol '" + name + "'");
+    }
+    if (found->second.section == SectionKind::Tdata || found->second.section == SectionKind::Tbss) {
+      throw LinkError("exported symbol '" + name +
+                      "' is thread-local, which a shared library cannot export");
+    }
+    if (dynIndex.count(name) != 0) {
+      // The same name both imported and exported is a re-export this writer
+      // does not implement; naming it beats silently publishing the import.
+      throw LinkError("exported symbol '" + name +
+                      "' is also imported, which this linker does not support");
+    }
+    ExportSymbol entry;
+    entry.name = name;
+    entry.definition = found->second;
+    entry.type = found->second.type == kSttObject ? kSttObject : kSttFunc;
+    entry.size = found->second.size;
+    exportIndex.emplace(name, exportSymbols.size());
+    exportSymbols.push_back(std::move(entry));
+    dynIndex.emplace(name, static_cast<std::uint32_t>(dynSymbols.size() + 1));
+    dynSymbols.push_back(name);
+  }
+
   // --- Validate every dynamic symbol and decide whether libm is needed ---
   bool needLibm = false;
   for (const std::string& name : dynSymbols) {
+    // An export is defined by this image, so no library has to provide it.
+    if (exportIndex.count(name) != 0) continue;
     if (libc.exports.count(name) != 0) continue;
     ensureLibm();
     if (libm.exports.count(name) != 0) {
@@ -1865,8 +1949,14 @@ std::vector<std::uint8_t> linkHostedExecutable(
   for (const std::string& name : dynSymbols) dynstr.add(name);
   std::vector<std::uint32_t> neededOffsets;
   for (const std::string& name : needed) neededOffsets.push_back(dynstr.add(name));
+  // The name a consumer records in its own `DT_NEEDED`, and what `ldd` reports.
+  const std::uint32_t sonameOffset =
+      options.shared && !options.soname.empty() ? dynstr.add(options.soname) : 0;
 
-  const std::uint64_t interpSize = std::strlen(kInterpreter) + 1;
+  // A shared library has no `PT_INTERP` (the program that loads it does) and no
+  // `_start` (the loader calls nothing: a consumer calls the exports).
+  const std::uint64_t interpSize = options.shared ? 0 : std::strlen(kInterpreter) + 1;
+  const std::uint64_t startSize = options.shared ? 0 : kStartSize;
   const std::uint64_t dynstrSize = dynstr.data.size();
   const std::uint64_t dynsymSize = (1 + dynSymbols.size()) * kSymSize;
   const std::uint64_t chainCount = 1 + dynSymbols.size();
@@ -1879,7 +1969,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   // value already in the field, so the layout stays identical and only the
   // loader's arithmetic differs.
   std::uint64_t relativeCount = 0;
-  if (options.pie) {
+  if (positionIndependent) {
     relativeCount = 1 + localGotSymbols.size();
     for (const Patch& patch : patches) {
       if (patch.type == kR_x86_64_64) ++relativeCount;
@@ -1899,7 +1989,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
       8 * (3 + pltSymbols.size() + gotSymbols.size() + localGotSymbols.size() + tlsGotWords);
   const std::uint64_t dynamicEntries = needed.size() + 12 + (relaDynSize == 0 ? 0 : 3) +
                                        (initArraySize == 0 ? 0 : 2) + (finiArraySize == 0 ? 0 : 2) +
-                                       (options.pie ? 1 : 0);
+                                       (positionIndependent ? 1 : 0) + (sonameOffset != 0 ? 1 : 0);
   const std::uint64_t dynamicSize = (dynamicEntries + 1) * kDynSize;
   const bool hasRodata = rodataSize != 0;
   const bool hasData = dataSize != 0;
@@ -1918,7 +2008,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
       hasEhFrame ? readEhFrame(mergeEhFrame(objects, ehFrameSize), 0).size() : 0;
   const std::uint64_t ehFrameHdrSize = hasEhFrame ? 12 + 8 * fdeCount : 0;
   const bool hasRoSection = hasRodata || hasEhFrame;
-  const std::uint64_t phnum = 7 + (hasRoSection ? 1 : 0) + (hasTls ? 1 : 0) + (hasEhFrame ? 1 : 0);
+  const std::uint64_t phnum = 6 + (options.shared ? 0 : 1) + (hasRoSection ? 1 : 0) +
+                              (hasTls ? 1 : 0) + (hasEhFrame ? 1 : 0);
 
   // --- Layout. `vaddr(offset) == imageBase + offset` for every allocated
   // block, because each segment starts page-aligned with p_offset == p_vaddr -
@@ -1949,7 +2040,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   const std::uint64_t pltOff = offset;
   offset += pltSize;
   const std::uint64_t startOff = offset;
-  offset += kStartSize;
+  offset += startSize;
   const std::uint64_t rxEnd = offset;
 
   const std::uint64_t roStart = alignUp(rxEnd, kPageSize);
@@ -2041,7 +2132,9 @@ std::vector<std::uint8_t> linkHostedExecutable(
     return static_cast<std::uint32_t>(sections.size() - 1);
   };
 
-  addSection(".interp", kShtProgbits, kShfAlloc, interpOff, interpSize, 1, 0);
+  if (!options.shared) {
+    addSection(".interp", kShtProgbits, kShfAlloc, interpOff, interpSize, 1, 0);
+  }
   const std::uint32_t dynstrSection =
       addSection(".dynstr", kShtStrtab, kShfAlloc, dynstrOff, dynstrSize, 1, 0);
   const std::uint32_t dynsymSection =
@@ -2055,16 +2148,20 @@ std::vector<std::uint8_t> linkHostedExecutable(
     relaDynSection =
         addSection(".rela.dyn", kShtRela, kShfAlloc, relaDynOff, relaDynSize, 8, kRelaSize);
   }
-  addSection(".text", kShtProgbits, kShfAlloc | kShfExecInstr, textOff, textSize, 16, 0);
+  const std::uint32_t textSection =
+      addSection(".text", kShtProgbits, kShfAlloc | kShfExecInstr, textOff, textSize, 16, 0);
   addSection(".plt", kShtProgbits, kShfAlloc | kShfExecInstr, pltOff, pltSize, 16, 16);
-  addSection(".text.start", kShtProgbits, kShfAlloc | kShfExecInstr, startOff,
-             kStartSize, 16, 0);
-  if (hasRodata) {
-    addSection(".rodata", kShtProgbits, kShfAlloc, rodataOff, rodataSize, 8, 0);
+  if (!options.shared) {
+    addSection(".text.start", kShtProgbits, kShfAlloc | kShfExecInstr, startOff, startSize, 16, 0);
   }
+  std::uint32_t rodataSection = 0;
+  if (hasRodata) {
+    rodataSection = addSection(".rodata", kShtProgbits, kShfAlloc, rodataOff, rodataSize, 8, 0);
+  }
+  std::uint32_t dataSection = 0;
   if (hasData) {
-    addSection(".data", kShtProgbits, kShfAlloc | kShfWrite, dataOff, dataSize, 16,
-               0);
+    dataSection =
+        addSection(".data", kShtProgbits, kShfAlloc | kShfWrite, dataOff, dataSize, 16, 0);
   }
   std::uint32_t initArraySection = 0;
   if (hasInitArray) {
@@ -2133,11 +2230,12 @@ std::vector<std::uint8_t> linkHostedExecutable(
   put8(out, 7, 0);
   // `ET_DYN` with a base of 0 is what makes the image position independent: the
   // loader picks where it lands and `DF_1_PIE` says the entry point is an
-  // offset, not an address.
-  put16(out, 16, options.pie ? kEtDyn : kEtExec);
+  // offset, not an address. A shared library is `ET_DYN` for the same reason and
+  // has no entry point at all -- the loader never calls it.
+  put16(out, 16, positionIndependent ? kEtDyn : kEtExec);
   put16(out, 18, kEmX86_64);
   put32(out, 20, kEvCurrent);
-  put64(out, 24, imageBase + startOff);     // e_entry
+  put64(out, 24, options.shared ? 0 : imageBase + startOff);  // e_entry
   put64(out, 32, kEhdrSize);                // e_phoff
   put64(out, 40, shoff);                    // e_shoff
   put32(out, 48, 0);                        // e_flags
@@ -2165,7 +2263,9 @@ std::vector<std::uint8_t> linkHostedExecutable(
     ph += kPhdrSize;
   };
   phdr(kPtPhdr, kPfR, kEhdrSize, imageBase + kEhdrSize, phnum * kPhdrSize, phnum * kPhdrSize, 8);
-  phdr(kPtInterp, kPfR, interpOff, imageBase + interpOff, interpSize, interpSize, 1);
+  if (!options.shared) {
+    phdr(kPtInterp, kPfR, interpOff, imageBase + interpOff, interpSize, interpSize, 1);
+  }
   phdr(kPtLoad, kPfR, 0, imageBase, readOnlyEnd, readOnlyEnd, kPageSize);
   phdr(kPtLoad, kPfR | kPfX, rxStart, imageBase + rxStart, rxEnd - rxStart, rxEnd - rxStart,
        kPageSize);
@@ -2190,23 +2290,80 @@ std::vector<std::uint8_t> linkHostedExecutable(
   phdr(kPtGnuStack, kPfR | kPfW, 0, 0, 0, 0, 0x10);
 
   // .interp
-  std::memcpy(out.data() + interpOff, kInterpreter, interpSize - 1);
+  if (!options.shared) std::memcpy(out.data() + interpOff, kInterpreter, interpSize - 1);
 
   // .dynstr
   std::memcpy(out.data() + dynstrOff, dynstr.data.data(), dynstr.data.size());
 
+  // Where each kind of loaded block begins in the file. Every allocated block's
+  // address is `imageBase + file offset`, because each segment starts
+  // page-aligned with `p_offset == p_vaddr - imageBase`.
+  const auto sectionBase = [&](SectionKind kind) -> std::uint64_t {
+    switch (kind) {
+      case SectionKind::Text:
+        return textOff;
+      case SectionKind::Rodata:
+        return rodataOff;
+      case SectionKind::Data:
+        return dataOff;
+      case SectionKind::Bss:
+        return bssOff;
+      case SectionKind::InitArray:
+        return initArrayOff;
+      case SectionKind::FiniArray:
+        return finiArrayOff;
+      case SectionKind::Tdata:
+        return tdataOff;
+      case SectionKind::Tbss:
+        return tbssOff;
+      case SectionKind::EhFrame:
+        return ehFrameOff;
+      default:
+        return 0;
+    }
+  };
+
   // .dynsym. A symbol with a copy relocation is defined here, in `.bss`: that
-  // is what makes libc's own reference resolve to the executable's copy.
+  // is what makes libc's own reference resolve to the executable's copy. An
+  // exported name is defined in the section its object put it in, at the offset
+  // the layout gave it, which is the address a consumer and `dlsym` receive.
+  const auto exportSection = [&](SectionKind kind) -> std::uint16_t {
+    switch (kind) {
+      case SectionKind::Text:
+        return static_cast<std::uint16_t>(textSection);
+      case SectionKind::Rodata:
+        return static_cast<std::uint16_t>(rodataSection);
+      case SectionKind::Data:
+        return static_cast<std::uint16_t>(dataSection);
+      case SectionKind::Bss:
+        return static_cast<std::uint16_t>(bssSection);
+      case SectionKind::InitArray:
+        return static_cast<std::uint16_t>(initArraySection);
+      case SectionKind::FiniArray:
+        return static_cast<std::uint16_t>(finiArraySection);
+      default:
+        return kShnUndef;
+    }
+  };
   std::uint64_t sym = dynsymOff + kSymSize;
   for (const std::string& name : dynSymbols) {
     put32(out, sym, dynstr.offsets.at(name));
     const auto copy = copyIndex.find(name);
+    const auto exported = exportIndex.find(name);
     if (copy != copyIndex.end()) {
       const CopySymbol& entry = copySymbols[copy->second];
       put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | kSttObject));
       put8(out, sym + 5, 0);
       put16(out, sym + 6, static_cast<std::uint16_t>(bssSection));
       put64(out, sym + 8, imageBase + bssOff + entry.offset);
+      put64(out, sym + 16, entry.size);
+    } else if (exported != exportIndex.end()) {
+      const ExportSymbol& entry = exportSymbols[exported->second];
+      put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | entry.type));
+      put8(out, sym + 5, 0);
+      put16(out, sym + 6, exportSection(entry.definition.section));
+      put64(out, sym + 8,
+            imageBase + sectionBase(entry.definition.section) + entry.definition.offset);
       put64(out, sym + 16, entry.size);
     } else {
       put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | kSttNotype));
@@ -2218,10 +2375,14 @@ std::vector<std::uint8_t> linkHostedExecutable(
     sym += kSymSize;
   }
 
-  // .hash
+  // .hash. The loader looks a name up here, so an executable indexes every
+  // entry (its own undefined names included, which is harmless) while a shared
+  // library indexes only what it defines: a consumer asking for a name this
+  // image imports must not be handed the import.
   std::vector<std::uint32_t> buckets(bucketCount, 0);
   std::vector<std::uint32_t> chain(chainCount, 0);
   for (std::uint32_t i = 1; i <= static_cast<std::uint32_t>(dynSymbols.size()); ++i) {
+    if (options.shared && exportIndex.count(dynSymbols[i - 1]) == 0) continue;
     const std::uint32_t bucket =
         elfHash(dynSymbols[i - 1]) % static_cast<std::uint32_t>(bucketCount);
     chain[i] = buckets[bucket];
@@ -2298,25 +2459,6 @@ std::vector<std::uint8_t> linkHostedExecutable(
                   object.ehFrame.size());
     }
   }
-  const auto sectionBase = [&](SectionKind kind) -> std::uint64_t {
-    switch (kind) {
-      case SectionKind::Text: return textOff;
-      case SectionKind::Rodata: return rodataOff;
-      case SectionKind::Data: return dataOff;
-      case SectionKind::Bss: return bssOff;
-      case SectionKind::InitArray:
-        return initArrayOff;
-      case SectionKind::FiniArray:
-        return finiArrayOff;
-      case SectionKind::Tdata:
-        return tdataOff;
-      case SectionKind::Tbss:
-        return tbssOff;
-      case SectionKind::EhFrame:
-        return ehFrameOff;
-      default: return 0;
-    }
-  };
   const std::uint64_t tlsGotStart =
       gotOff + 8 * (3 + pltSymbols.size() + gotSymbols.size() + localGotSymbols.size());
   // Every absolute word this loop stores, plus GOT slot 0 and the local GOT
@@ -2325,7 +2467,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   // entry only records where the loader has to add its own.
   std::vector<std::pair<std::uint64_t, std::uint64_t>> relativeWrites;
   const auto recordRelative = [&](std::uint64_t at, std::uint64_t value) {
-    if (options.pie) relativeWrites.emplace_back(at, value);
+    if (positionIndependent) relativeWrites.emplace_back(at, value);
   };
   for (const Patch& patch : patches) {
     const std::uint64_t base = sectionBase(patch.writeSection);
@@ -2427,7 +2569,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
     const std::int64_t value =
         static_cast<std::int64_t>(target) + patch.addend -
         (pcRelative ? static_cast<std::int64_t>(place) : 0);
-    if (options.pie && (patch.type == kR_x86_64_32 || patch.type == kR_x86_64_32S)) {
+    if (positionIndependent && (patch.type == kR_x86_64_32 || patch.type == kR_x86_64_32S)) {
       throw LinkError("relocation for '" + patch.symbol +
                       "' is a 32-bit absolute address, which a position-independent image "
                       "cannot re-base; build the object with -fPIC or -fPIE");
@@ -2489,31 +2631,31 @@ std::vector<std::uint8_t> linkHostedExecutable(
   }
 
   // .text.start: the canonical crt1 `_start`, so libc is initialised before the
-  // program's `malloc` runs.
-  const std::uint64_t startVaddr = imageBase + startOff;
-  const std::uint64_t mainVaddr = imageBase + textOff + mainDefinition->second.offset;
-  const std::uint64_t startGot =
-      gotVaddr + 8 * (3 + static_cast<std::uint64_t>(pltIndex.at("__libc_start_main")));
-  const std::uint8_t startBytes[kStartSize] = {
-      0x31, 0xED,              // xor ebp, ebp
-      0x49, 0x89, 0xD1,        // mov r9, rdx
-      0x5E,                    // pop rsi
-      0x48, 0x89, 0xE2,        // mov rdx, rsp
-      0x48, 0x83, 0xE4, 0xF0,  // and rsp, -16
-      0x50,                    // push rax
-      0x54,                    // push rsp
-      0x45, 0x31, 0xC0,        // xor r8d, r8d
-      0x31, 0xC9,              // xor ecx, ecx
-      0x48, 0x8D, 0x3D, 0, 0, 0, 0,  // lea rdi, [rip + main]
-      0xFF, 0x15, 0, 0, 0, 0,        // call qword ptr [rip + __libc_start_main@got]
-      0xF4                           // hlt
-  };
-  std::memcpy(out.data() + startOff, startBytes, kStartSize);
-  put32(out, startOff + 23,
-        static_cast<std::uint32_t>(mainVaddr - (startVaddr + 27)));
-  put32(out, startOff + 29,
-        static_cast<std::uint32_t>(startGot - (startVaddr + 33)));
-
+  // program's `malloc` runs. A shared library has none: nothing calls it, and an
+  // entry point would make the image look like a program to the loader.
+  if (!options.shared) {
+    const std::uint64_t startVaddr = imageBase + startOff;
+    const std::uint64_t mainVaddr = imageBase + textOff + mainDefinition->second.offset;
+    const std::uint64_t startGot =
+        gotVaddr + 8 * (3 + static_cast<std::uint64_t>(pltIndex.at("__libc_start_main")));
+    const std::uint8_t startBytes[kStartSize] = {
+        0x31, 0xED,                       // xor ebp, ebp
+        0x49, 0x89, 0xD1,                 // mov r9, rdx
+        0x5E,                             // pop rsi
+        0x48, 0x89, 0xE2,                 // mov rdx, rsp
+        0x48, 0x83, 0xE4, 0xF0,           // and rsp, -16
+        0x50,                             // push rax
+        0x54,                             // push rsp
+        0x45, 0x31, 0xC0,                 // xor r8d, r8d
+        0x31, 0xC9,                       // xor ecx, ecx
+        0x48, 0x8D, 0x3D, 0,    0, 0, 0,  // lea rdi, [rip + main]
+        0xFF, 0x15, 0,    0,    0, 0,     // call qword ptr [rip + __libc_start_main@got]
+        0xF4                              // hlt
+    };
+    std::memcpy(out.data() + startOff, startBytes, kStartSize);
+    put32(out, startOff + 23, static_cast<std::uint32_t>(mainVaddr - (startVaddr + 27)));
+    put32(out, startOff + 29, static_cast<std::uint32_t>(startGot - (startVaddr + 33)));
+  }
 
   // .got.plt. Slot 0 is the address of `_DYNAMIC`; slots 1 and 2 are the
   // resolver's, filled by the loader. Binding is eager (`DT_BIND_NOW`), so the
@@ -2545,7 +2687,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   // The `.rela.dyn` entries for everything above that stores an absolute
   // address. They come last in the table, after the loader-resolved ones, so the
   // symbol index is 0 and the addend is the value already in the field.
-  if (options.pie) {
+  if (positionIndependent) {
     if (relativeWrites.size() != relativeCount) {
       throw LinkError("internal: `.rela.dyn` relative count changed after the layout");
     }
@@ -2568,6 +2710,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   for (const std::uint32_t neededOffset : neededOffsets) {
     dyn(kDtNeeded, neededOffset);
   }
+  if (sonameOffset != 0) dyn(kDtSoname, sonameOffset);
   dyn(kDtHash, imageBase + hashOff);
   dyn(kDtStrtab, imageBase + dynstrOff);
   dyn(kDtSymtab, imageBase + dynsymOff);
@@ -2592,7 +2735,11 @@ std::vector<std::uint8_t> linkHostedExecutable(
   }
   dyn(kDtBindNow, 0);
   dyn(kDtFlags, kDfBindNow);
+  // `DF_1_PIE` says the entry point is an offset the kernel may rebase; a
+  // library has no entry point and says instead that the loader must resolve
+  // every relocation before a consumer calls into it.
   if (options.pie) dyn(kDtFlags1, kDf1Pie);
+  if (options.shared) dyn(kDtFlags1, kDf1Now);
   dyn(kDtDebug, 0);
   dyn(kDtNull, 0);
 

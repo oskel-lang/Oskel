@@ -964,41 +964,62 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         }
         return 0;
       }
-      if (emitShared) {
-        // `--emit-shared` closes the same object into a shared library through
-        // the host C compiler (PHASE 10.5). The own linker has no `ET_DYN`
-        // output yet, so the option is rejected with it before this point.
-        const std::string objectPath =
-            output + (target.os == Os::Windows ? ".oskel.tmp.obj" : ".oskel.tmp.o");
-        if (!writeBinaryFile(objectPath, object)) {
-          std::string message = tool + ": cannot write temporary object '" + objectPath + "'\n";
-          platformPosix().writeErr(message.data(), message.size());
-          return 74;
-        }
-        std::vector<std::string> exported;
-        exported.reserve(exports.size());
-        for (const ExportedSymbol& symbol : exports) exported.push_back(symbol.name);
-        const int linkStatus =
-            linkHostedSharedObject(objectPath, output, target, tool, effectiveLinkLibs,
-                                   effectiveLibraryPaths, linkObjects, runPaths, exported);
-        std::remove(objectPath.c_str());
-        return linkStatus;
-      }
-      if (linker == Linker::Own) {
-        // The project's own linker closes the object itself (PHASE 10.1). It
-        // produces the image in memory, so the common write below still runs.
-        // Extra `--link-object` files may be objects or `ar` archives.
-        std::vector<LinkInput> inputs;
-        inputs.push_back({"<main>", object});
+      // Extra `--link-object` files may be objects or `ar` archives; they are
+      // inputs of either link, so the two paths read them the same way.
+      const auto collectLinkInputs = [&](std::vector<LinkInput>& inputs) {
         for (const std::string& path : linkObjects) {
           std::string bytes;
           if (!readSourceFile(path, bytes)) {
             std::string message = tool + ": cannot read link object '" + path + "'\n";
             platformPosix().writeErr(message.data(), message.size());
-            return 65;
+            return false;
           }
           inputs.push_back({path, std::vector<std::uint8_t>(bytes.begin(), bytes.end())});
         }
+        return true;
+      };
+      if (emitShared) {
+        std::vector<std::string> exported;
+        exported.reserve(exports.size());
+        for (const ExportedSymbol& symbol : exports) exported.push_back(symbol.name);
+        if (linker == Linker::Own) {
+          // The project's own linker writes the shared library itself
+          // (PHASE 10.6): `ET_DYN` with no entry point, the `export fn` names in
+          // `.dynsym` and a `DT_SONAME`, so a library build needs no C
+          // toolchain at all.
+          std::vector<LinkInput> inputs;
+          inputs.push_back({"<library>", object});
+          if (!collectLinkInputs(inputs)) return 65;
+          LinkOptions options;
+          options.target = target;
+          options.libraries = effectiveLinkLibs;
+          options.libraryPaths = effectiveLibraryPaths;
+          options.shared = true;
+          options.exports = std::move(exported);
+          options.soname = fileNameOfPath(output);
+          image = linkHostedExecutable(inputs, options);
+        } else {
+          // `--emit-shared` closes the same object into a shared library through
+          // the host C compiler (PHASE 10.5).
+          const std::string objectPath =
+              output + (target.os == Os::Windows ? ".oskel.tmp.obj" : ".oskel.tmp.o");
+          if (!writeBinaryFile(objectPath, object)) {
+            std::string message = tool + ": cannot write temporary object '" + objectPath + "'\n";
+            platformPosix().writeErr(message.data(), message.size());
+            return 74;
+          }
+          const int linkStatus =
+              linkHostedSharedObject(objectPath, output, target, tool, effectiveLinkLibs,
+                                     effectiveLibraryPaths, linkObjects, runPaths, exported);
+          std::remove(objectPath.c_str());
+          return linkStatus;
+        }
+      } else if (linker == Linker::Own) {
+        // The project's own linker closes the object itself (PHASE 10.1). It
+        // produces the image in memory, so the common write below still runs.
+        std::vector<LinkInput> inputs;
+        inputs.push_back({"<main>", object});
+        if (!collectLinkInputs(inputs)) return 65;
         LinkOptions options;
         options.target = target;
         options.libraries = effectiveLinkLibs;
@@ -1933,8 +1954,14 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
               << "'\n";
     return 64;
   }
-  if (buildEmitShared && buildLinker == Linker::Own) {
-    std::cerr << tool << ": '--emit-shared' requires the host linker; remove '--linker own'\n";
+  // A shared library is the one hosted artefact the own linker writes for
+  // Linux only: the PE writer would have to build a DLL export table and the
+  // Mach-O writer a `MH_DYLIB` with an export trie, and neither exists yet
+  // (BACKLOG §6 item 30). Refusing by name beats emitting a library a consumer
+  // cannot link against.
+  if (buildEmitShared && buildLinker == Linker::Own && buildTarget.os != Os::Linux) {
+    std::cerr << tool << ": '--emit-shared --linker own' writes a shared library for "
+              << targetName(Target::linuxX64()) << " only\n";
     return 64;
   }
   // The header declares the `export fn` entry points, which only a library

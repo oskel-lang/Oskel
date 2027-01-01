@@ -126,7 +126,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
-30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d/10.2e/10.2f/10.2g) closes one
+30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d/10.2e/10.2f/10.2g/10.6) closes one
     or more x86-64 Linux objects (and System V/GNU `ar` archives) into a dynamic
     ELF, and `-r` combines them into a new `ET_REL`. It loads `.text*`,
     `.rodata*`, `.data*`, `.bss*`, `.init_array`, `.fini_array`, `.tdata`,
@@ -173,6 +173,30 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and each `R_X86_64_64` -- becomes an `R_X86_64_RELATIVE`.
     `oskel.build_hosted_own_link_pie` runs the image twice and requires the two
     pages to differ, which is ASLR proven rather than assumed.
+    A **shared library** is the same `ET_DYN` layout (PHASE 10.6), so
+    `--emit-shared --linker own` no longer needs a C toolchain on
+    `x86_64-linux-sysv`: no `_start`, no `PT_INTERP` and `e_entry` 0, `DF_1_NOW`
+    instead of `DF_1_PIE`, `DT_SONAME` from the output's file name, and one
+    `STB_GLOBAL` symbol **defined** in `.dynsym` per `export fn` plus
+    `oskel_module_init` -- typed from the object's symbol table and placed in
+    the section and offset the layout gave it. `.hash` indexes the exports and
+    nothing else, because a consumer asking for a name the library only
+    *imports* must not be handed the import; that is the one place the
+    executable's table and the library's differ. A copy relocation has no
+    meaning in a library, so a data import (`stdout`, `environ`) is refused by
+    name instead of being made private, and the `-fPIC`/`-fPIE` refusal of a
+    32-bit absolute reference applies unchanged.
+    `oskel.build_library_shared_own` builds the library with the own linker and
+    runs a C caller against its soname, and `link_test`'s `testSharedLibrary`
+    pins the header, the missing `PT_INTERP`, `DT_SONAME`, `DF_1_NOW`, the
+    export entry and the `.hash` walk the loader performs. What remains of the
+    slice is the same artefact for the other two writers: a `MH_DYLIB` with
+    `LC_ID_DYLIB` and an export trie (Mach-O) and a PE image with an
+    `IMAGE_EXPORT_DIRECTORY` (Windows), each of which
+    `--emit-shared --linker own` refuses by name today. Neither can be executed
+    on the Linux development host, so each is unblocked by a structural
+    `link_*_test` case plus its platform's runner -- the shape PHASE 10.3's
+    containers already follow.
     Remaining gaps, and what unblocks each. The `gnu2` **TLSDESC** dialect
     (`GOTPC32_TLSDESC`/`TLSDESC`/`TLSDESC_CALL`) is refused by name, because its
     descriptor is a pair of words the loader's resolver authors at run time and
