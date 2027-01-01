@@ -1,0 +1,34 @@
+// The collection-forcing shape BACKLOG §6 #82 describes: a loop that builds
+// *throwaway* class instances (so the body is ineligible for the loop mark and
+// they become garbage), then an allocation that no longer fits and runs the
+// collector. It is the `$OSKEL_ARENA_DEBUG` fixture -- the dump is the only way
+// to see a sweep -- and an ordinary VM/AOT parity program otherwise.
+class P {
+    x: int;
+    y: int;
+}
+
+fn dropInstances(n: int): int {
+    var i = 0;
+    var acc = 0;
+    while (i < n) {
+        var r = P();
+        acc = acc + 1;
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn fill(n: int): int {
+    var out = [];
+    var i = 0;
+    while (i < n) {
+        out.push(i);
+        i = i + 1;
+    }
+    return len(out);
+}
+
+var dropped = dropInstances(20000);
+var filled = fill(20000);
+print(dropped + filled);

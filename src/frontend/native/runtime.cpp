@@ -2582,11 +2582,96 @@ void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
 // them would resurrect every free block. The hosted `pcall` handler needs no
 // root of its own: the closure the program passed is still in its caller's
 // frame, and TLS only holds a second reference to it.
+
+// The text `$OSKEL_ARENA_DEBUG` prints, interned once per build so the strings
+// reach the data section only when the switch is on.
+struct ArenaDebugText {
+  DataBlob head;     // "arena: base="
+  DataBlob length;   // " length="
+  DataBlob limit;    // " limit="
+  DataBlob freeTop;  // " freeTop="
+  DataBlob top;      // " top="
+  DataBlob prev;     // " prev="
+  DataBlob live;     // " live="
+  DataBlob first;    // " first="
+  DataBlob newline;  // "\n"
+};
+
+// `void oskel_arena_debug(void)`: one line on stderr per collection with the
+// chunk footer and the header of the chunk's first block (BACKLOG §6 #72 and
+// #82). The collector had no observability at all -- both items were found with
+// `ptrace` and `objdump` -- and a sweep that misbehaves is otherwise silent.
+// Emitted only for a build that asked for it, so an image that does not keeps
+// its bytes.
 //
+// The caller runs it at the collector's entry, before the state block replaces
+// the arena registers: r15 is the global table (the state block hangs off it)
+// and the footer is the fixed address the allocator owns.
+//
+// The numbers go through the image's own `writeInt` (value in rdi, fd in r10)
+// rather than `emitWriteUnsignedDecimal`, which builds its digits downward from
+// its caller's `[rbp-16]` -- the slot this helper's first saved register sits
+// in, so it would overwrite r12 with an ASCII digit.
+void emitArenaDebugDump(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
+                        CodeGen::Label writeInt, int gcStateSlot, const ArenaDebugText& text) {
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.push(R13);
+  cg.push(R14);
+  cg.push(R15);
+  // Five pushes leave rsp 8 mod 16, which is what the calls below need.
+  cg.subRegImm32(Rsp, 8);
+
+  auto writeText = [&](const DataBlob& blob) {
+    cg.leaRipLabel(Rdi, blob.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(blob.text.size()));
+    emitWriteToFd(cg, writeLabel, 2);
+  };
+  auto writeNumber = [&](X64Reg value) {
+    cg.movReg(Rdi, value);
+    cg.movImm(R10, 2);
+    cg.callLabel(writeInt);
+  };
+  auto writeField = [&](const DataBlob& blob, std::int64_t offset) {
+    writeText(blob);
+    cg.movFromMem(Rdi, kAotArenaEnd, offset);
+    writeNumber(Rdi);
+  };
+
+  writeText(text.head);
+  cg.movFromMem(Rdi, kAotArenaEnd, kAotArenaFooterBase);
+  writeNumber(Rdi);
+  writeField(text.length, kAotArenaFooterLength);
+  writeField(text.limit, kAotArenaFooterLimit);
+  writeField(text.freeTop, kAotArenaFooterFreeTop);
+  writeField(text.top, kAotArenaFooterTop);
+  writeField(text.prev, kAotArenaFooterPrev);
+  writeText(text.live);
+  cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);  // the state block pointer
+  cg.movFromMem(Rdi, R10, kGcLive);
+  writeNumber(Rdi);
+  writeText(text.first);
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterBase);
+  cg.movFromMem(Rdi, R10, kAotArenaFirstOffset);  // the first block's header
+  writeNumber(Rdi);
+  writeText(text.newline);
+
+  cg.addImm32(Rsp, 8);
+  cg.pop(R15);
+  cg.pop(R14);
+  cg.pop(R13);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 // A mark-stack overflow abandons the collection rather than growing it: an
 // incomplete mark must never reach the sweep, so the answer is 0 and the caller
 // maps a chunk instead.
-void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::Label freeChunk) {
+void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::Label freeChunk,
+                   CodeGen::Label debugDump = CodeGen::Label{}) {
   CodeGen::Label markWord = cg.newLabel();
   CodeGen::Label scanBlock = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
@@ -2657,6 +2742,14 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::
   cg.push(R13);
   cg.push(R14);
   cg.push(R15);
+  if (debugDump.id >= 0) {
+    // The thirteen pushes leave rsp 8 mod 16; the dump's own frame is aligned
+    // only after this pair, and it runs before the Windows stack probe below
+    // because that probe walks rsp down 512 KiB and would only move the window.
+    cg.subRegImm32(Rsp, 8);
+    cg.callLabel(debugDump);
+    cg.addImm32(Rsp, 8);
+  }
   // Windows commits a thread's stack page by page behind a guard page: one
   // 512 KiB `sub rsp` jumps over the guard and the first write below it faults.
   // Probe a page at a time, the way `_chkstk` does. The loop is bounded by the
@@ -26130,10 +26223,28 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
             handles.gcRegisterChunk, extras.threads);
   emitGcPrepareChunk(cg, handles.gcPrepare);
   if (extras.gcStateSlot >= 0) {
+    // `$OSKEL_ARENA_DEBUG=1` at build time: one line per collection on stderr
+    // with the chunk footer and the first block's header (BACKLOG §6 #72/#82).
+    // The switch is read here, in the compiler, so an image built without it
+    // keeps its bytes -- no branch is emitted into the program.
+    const char* arenaDebugEnv = std::getenv("OSKEL_ARENA_DEBUG");
+    const bool arenaDebug =
+        arenaDebugEnv != nullptr && arenaDebugEnv[0] != '\0' && std::string(arenaDebugEnv) != "0";
+    CodeGen::Label arenaDebugDump;
+    ArenaDebugText arenaDebugText;
+    if (arenaDebug) {
+      arenaDebugDump = cg.newLabel();
+      arenaDebugText = {addText("arena: base="), addText(" length="), addText(" limit="),
+                        addText(" freeTop="),    addText(" top="),    addText(" prev="),
+                        addText(" live="),       addText(" first="),  addText("\n")};
+    }
     emitGcRegisterChunk(cg, handles.gcRegisterChunk);
     emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
                extras.gcStateSlot);
-    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, entry.arenaFree);
+    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, entry.arenaFree, arenaDebugDump);
+    if (arenaDebug)
+      emitArenaDebugDump(cg, arenaDebugDump, entry.write, writeInt, extras.gcStateSlot,
+                         arenaDebugText);
   } else {
     // An image built without a state slot (the hand-built images in
     // `freestanding_test`) has no collector: `oskel_alloc` already takes the
