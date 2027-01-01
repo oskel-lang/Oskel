@@ -19,7 +19,8 @@ class Spinner extends Component {
     trackColor: int = 0xFFE5E7EB;
 
     /** Creates the widget. */
-    fn init() {}
+    fn init() {
+    }
 
     /** Returns the widget with its padding and font size set. */
     fn withSize(size: int) {

@@ -249,7 +249,9 @@ fn _uniqueDir(prefix: string): string {
     var attempt = 0;
     while (attempt < 10000) {
         let candidate = base + "-" + str(attempt);
-        let made = pcall(() => { _dir.makeDir(candidate); });
+        let made = pcall(() => {
+            _dir.makeDir(candidate);
+        });
         if (made.ok as bool) {
             return candidate;
         }

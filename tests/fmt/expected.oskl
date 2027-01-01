@@ -6,8 +6,12 @@ fn main(): void {
         print("a\nb ${xs[0]}");
     }
     switch (xs[0]) {
-        case 1: { print("one"); }
-        default: { print("other"); }
+        case 1: {
+            print("one");
+        }
+        default: {
+            print("other");
+        }
     }
 }
 

@@ -180,6 +180,79 @@ void testMatchExpressionKeepsArmsOnTheirLine() {
   assert(format(formatted) == formatted);
 }
 
+// A block's braces are deployed: the body never shares the line with `{` and
+// `}` starts its own, so an empty body is two lines. This is the rule the map
+// literal below is the exception to, and the two are decided by the token before
+// the brace -- `)` and a return type open a body, `=` and `:` a literal.
+void testBlockBracesAreDeployed() {
+  const std::string source =
+      "fn init() {}\n"
+      "fn typed(): int { return 1; }\n"
+      "fn body(x: int) {\n"
+      "if (x > 0) { return 1; } else { return 2; }\n"
+      "defer { print(x); }\n"
+      "let f = (y) => { return y; };\n"
+      "switch (x) {\n"
+      "case 1: { return 10; }\n"
+      "default: { return 20; }\n"
+      "}\n"
+      "}\n";
+  const std::string expected =
+      "fn init() {\n"
+      "}\n"
+      "fn typed(): int {\n"
+      "    return 1;\n"
+      "}\n"
+      "fn body(x: int) {\n"
+      "    if (x > 0) {\n"
+      "        return 1;\n"
+      "    } else {\n"
+      "        return 2;\n"
+      "    }\n"
+      "    defer {\n"
+      "        print(x);\n"
+      "    }\n"
+      "    let f = (y) => {\n"
+      "        return y;\n"
+      "    };\n"
+      "    switch (x) {\n"
+      "        case 1: {\n"
+      "            return 10;\n"
+      "        }\n"
+      "        default: {\n"
+      "            return 20;\n"
+      "        }\n"
+      "    }\n"
+      "}\n";
+  assert(format(source) == expected);
+  assertSameTokens(source, expected);
+  assert(format(expected) == expected);
+}
+
+// A map literal is an expression, not a body: `{}` stays `{}`, a one-line map
+// stays on its line and a nested one keeps its shape. The function around them
+// is still a block, which is what keeps the two rules from bleeding into each
+// other.
+void testMapLiteralsStayOnTheirLine() {
+  const std::string source =
+      "let a = {};\n"
+      "let b = {k: 1};\n"
+      "let c = {k: {}};\n"
+      "let d = flag ? {} : {k: 2};\n"
+      "fn e(): map { return {}; }\n";
+  const std::string expected =
+      "let a = {};\n"
+      "let b = {k: 1};\n"
+      "let c = {k: {}};\n"
+      "let d = flag ? {} : {k: 2};\n"
+      "fn e(): map {\n"
+      "    return {};\n"
+      "}\n";
+  assert(format(source) == expected);
+  assertSameTokens(source, expected);
+  assert(format(expected) == expected);
+}
+
 void testEmptyAndBlankSources() {
   assert(format("") == "");
   assert(format("\n\n\n") == "");
@@ -246,6 +319,8 @@ int main() {
   testOptionalTypeStaysTight();
   testSpreadAndVariadicStayTight();
   testMatchExpressionKeepsArmsOnTheirLine();
+  testBlockBracesAreDeployed();
+  testMapLiteralsStayOnTheirLine();
   testEmptyAndBlankSources();
   testInvalidSourceThrows();
   std::puts("format tests passed");

@@ -211,7 +211,9 @@ fn capture(root: string, buildDir: string, options: map): void {
         _kill(root, "xvfb");
         panic("capture_ui_screenshots: Xvfb did not start on " + display);
     }
-    defer { _kill(root, "xvfb"); }
+    defer {
+        _kill(root, "xvfb");
+    }
     for item in plan.selected(options) {
         let output = path.join(root, item.output);
         let directory = path.dirname(output);

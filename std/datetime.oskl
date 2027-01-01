@@ -178,10 +178,18 @@ fn datetime(year: int, month: int, day: int, rest: int...): DateTime {
     var minute = 0;
     var second = 0;
     var offset = 0;
-    if (len(rest) >= 1) { hour = rest[0]; }
-    if (len(rest) >= 2) { minute = rest[1]; }
-    if (len(rest) >= 3) { second = rest[2]; }
-    if (len(rest) >= 4) { offset = rest[3]; }
+    if (len(rest) >= 1) {
+        hour = rest[0];
+    }
+    if (len(rest) >= 2) {
+        minute = rest[1];
+    }
+    if (len(rest) >= 3) {
+        second = rest[2];
+    }
+    if (len(rest) >= 4) {
+        offset = rest[3];
+    }
     _checkDate(year, month, day);
     _checkTime(hour, minute, second);
     return DateTime {
@@ -230,7 +238,9 @@ fn toEpoch(dt: any): int {
 @MustUse
 fn fromEpoch(seconds: int, rest: int...): DateTime {
     var offset = 0;
-    if (len(rest) >= 1) { offset = rest[0]; }
+    if (len(rest) >= 1) {
+        offset = rest[0];
+    }
     let local = seconds + offset * _SECONDS_PER_MINUTE;
     let days = _floorDiv(local, _SECONDS_PER_DAY);
     var rem = _floorMod(local, _SECONDS_PER_DAY);
@@ -252,7 +262,9 @@ fn fromEpoch(seconds: int, rest: int...): DateTime {
 @MustUse
 fn now(rest: int...): DateTime {
     var offset = 0;
-    if (len(rest) >= 1) { offset = rest[0]; }
+    if (len(rest) >= 1) {
+        offset = rest[0];
+    }
     return fromEpoch(time(), offset);
 }
 
@@ -261,7 +273,9 @@ fn now(rest: int...): DateTime {
 @MustUse
 fn today(rest: int...): Date {
     var offset = 0;
-    if (len(rest) >= 1) { offset = rest[0]; }
+    if (len(rest) >= 1) {
+        offset = rest[0];
+    }
     let dt = fromEpoch(time(), offset);
     return Date { year: dt.year, month: dt.month, day: dt.day };
 }

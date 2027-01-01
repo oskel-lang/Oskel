@@ -36,7 +36,9 @@ fn open(path: string, mode: string): FileClass {
 @MustUse
 fn readText(path: string): string {
     let file = File(path, "r");
-    defer { file.close(); }
+    defer {
+        file.close();
+    }
     return file.readAll();
 }
 
@@ -68,7 +70,9 @@ fn readBytes(path: string): array {
 /** Writes `text` to `path`, creating or truncating it. */
 fn writeText(path: string, text: string): void {
     let file = File(path, "w");
-    defer { file.close(); }
+    defer {
+        file.close();
+    }
     file.write(text);
 }
 
@@ -76,7 +80,9 @@ fn writeText(path: string, text: string): void {
 /** Appends `text` to `path`, creating it when absent. */
 fn appendText(path: string, text: string): void {
     let file = File(path, "a");
-    defer { file.close(); }
+    defer {
+        file.close();
+    }
     file.write(text);
 }
 
@@ -102,7 +108,9 @@ fn writeLines(path: string, lines: array): void {
         }
     }
     let file = File(path, "w");
-    defer { file.close(); }
+    defer {
+        file.close();
+    }
     for line in lines {
         file.writeln(line);
     }
@@ -117,9 +125,13 @@ fn copyFile(from: string, to: string): void {
         panic("copyFile: source and destination are the same path");
     }
     let source = File(from, "r");
-    defer { source.close(); }
+    defer {
+        source.close();
+    }
     let target = File(to, "w");
-    defer { target.close(); }
+    defer {
+        target.close();
+    }
     while (true) {
         let chunk = source.read(65536);
         if (chunk == "") {

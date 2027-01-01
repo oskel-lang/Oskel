@@ -161,8 +161,12 @@ assertEq(sum, 55);
 
 sum = 0;
 for (var j = 0; j < 10; j += 1) {
-    if (j % 2 == 0) { continue; }
-    if (j > 7) { break; }
+    if (j % 2 == 0) {
+        continue;
+    }
+    if (j > 7) {
+        break;
+    }
     sum += j;
 }
 assertEq(sum, 16);
@@ -200,8 +204,12 @@ fn add(a: any, b: any): any {
 assertEq(add(2, 3), 5);
 
 fn sign(n: int): string {
-    if (n < 0) { return "neg"; }
-    if (n == 0) { return "zero"; }
+    if (n < 0) {
+        return "neg";
+    }
+    if (n == 0) {
+        return "zero";
+    }
     return "pos";
 }
 assertEq(sign(-5), "neg");
@@ -209,23 +217,31 @@ assertEq(sign(0), "zero");
 assertEq(sign(8), "pos");
 
 fn fact(n: int): int {
-    if (n <= 1) { return 1; }
+    if (n <= 1) {
+        return 1;
+    }
     return n * fact(n - 1);
 }
 assertEq(fact(5), 120);
 
 fn fib(n: int): int {
-    if (n < 2) { return n; }
+    if (n < 2) {
+        return n;
+    }
     return fib(n - 1) + fib(n - 2);
 }
 assertEq(fib(10), 55);
 
 fn isEven(n: int): bool {
-    if (n == 0) { return true; }
+    if (n == 0) {
+        return true;
+    }
     return isOdd(n - 1);
 }
 fn isOdd(n: int): bool {
-    if (n == 0) { return false; }
+    if (n == 0) {
+        return false;
+    }
     return isEven(n - 1);
 }
 assertEq(isEven(10), true);
@@ -333,7 +349,8 @@ assertEq(type(nil), "nil");
 assertEq(type(true), "bool");
 assertEq(type([]), "array");
 assertEq(type({}), "map");
-assertEq(type(() => {}), "function");
+assertEq(type(() => {
+}), "function");
 assertEq(type(0..1), "range");
 
 assertEq(int("42"), 42);
@@ -382,7 +399,9 @@ assertEq(readFile(path).startsWith("Hello from Oskel"), true);
 // 16. Error handling (no exceptions; use nil + panic)
 // ------------------------------------------------------------
 fn safeDivide(a: int, b: int): any {
-    if (b == 0) { return nil; }
+    if (b == 0) {
+        return nil;
+    }
     return a / b;
 }
 assertEq(safeDivide(10, 2), 5);

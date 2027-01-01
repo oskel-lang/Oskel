@@ -50,8 +50,12 @@ fn fileAppender(path: string, rest: any...): map {
     return {
         name: "file",
         level: level,
-        append: (record: any) => { file.writeln(encoder(record)); },
-        close: () => { file.close(); },
+        append: (record: any) => {
+            file.writeln(encoder(record));
+        },
+        close: () => {
+            file.close();
+        },
     };
 }
 
@@ -103,7 +107,9 @@ fn rollingFileAppender(path: string, rest: any...): map {
             state.file.write(line);
             state.size = state.size + length;
         },
-        close: () => { state.file.close(); },
+        close: () => {
+            state.file.close();
+        },
     };
 }
 

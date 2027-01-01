@@ -109,28 +109,70 @@ fn _knownFfiName(name: string): bool {
 /** Resolves a well-known `stdint.h`/`stddef.h` name without a typedef. */
 fn _resolveWellKnown(name: string): map {
     var oskel = "";
-    if (name == "int8_t") { oskel = "int8"; }
-    else if (name == "int16_t") { oskel = "int16"; }
-    else if (name == "int32_t") { oskel = "int32"; }
-    else if (name == "int64_t") { oskel = "int64"; }
-    else if (name == "uint8_t") { oskel = "uint8"; }
-    else if (name == "uint16_t") { oskel = "uint16"; }
-    else if (name == "uint32_t") { oskel = "uint32"; }
-    else if (name == "uint64_t") { oskel = "uint64"; }
-    else if (name == "intptr_t") { oskel = "int64"; }
-    else if (name == "uintptr_t") { oskel = "uint64"; }
-    else if (name == "intmax_t") { oskel = "int64"; }
-    else if (name == "uintmax_t") { oskel = "uint64"; }
-    else if (name == "size_t") { oskel = "size_t"; }
-    else if (name == "ssize_t") { oskel = "int64"; }
-    else if (name == "ptrdiff_t") { oskel = "int64"; }
-    else if (name == "unsigned") { oskel = "uint32"; }
-    else if (name == "signed") { oskel = "int32"; }
-    else { return {ok: false}; }
+    if (name == "int8_t") {
+        oskel = "int8";
+    }
+    else if (name == "int16_t") {
+        oskel = "int16";
+    }
+    else if (name == "int32_t") {
+        oskel = "int32";
+    }
+    else if (name == "int64_t") {
+        oskel = "int64";
+    }
+    else if (name == "uint8_t") {
+        oskel = "uint8";
+    }
+    else if (name == "uint16_t") {
+        oskel = "uint16";
+    }
+    else if (name == "uint32_t") {
+        oskel = "uint32";
+    }
+    else if (name == "uint64_t") {
+        oskel = "uint64";
+    }
+    else if (name == "intptr_t") {
+        oskel = "int64";
+    }
+    else if (name == "uintptr_t") {
+        oskel = "uint64";
+    }
+    else if (name == "intmax_t") {
+        oskel = "int64";
+    }
+    else if (name == "uintmax_t") {
+        oskel = "uint64";
+    }
+    else if (name == "size_t") {
+        oskel = "size_t";
+    }
+    else if (name == "ssize_t") {
+        oskel = "int64";
+    }
+    else if (name == "ptrdiff_t") {
+        oskel = "int64";
+    }
+    else if (name == "unsigned") {
+        oskel = "uint32";
+    }
+    else if (name == "signed") {
+        oskel = "int32";
+    }
+    else {
+        return {ok: false};
+    }
     var kind = KIND_INT;
-    if (oskel == "float") { kind = KIND_FLOAT; }
-    else if (oskel == "double") { kind = KIND_DOUBLE; }
-    else if (oskel == "bool") { kind = KIND_BOOL; }
+    if (oskel == "float") {
+        kind = KIND_FLOAT;
+    }
+    else if (oskel == "double") {
+        kind = KIND_DOUBLE;
+    }
+    else if (oskel == "bool") {
+        kind = KIND_BOOL;
+    }
     return {ok: true, oskel: oskel, kind: kind, spelling: name};
 }
 

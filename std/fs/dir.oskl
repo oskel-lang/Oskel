@@ -198,9 +198,13 @@ fn _copyTree(from: string, to: string, depth: int): void {
 
 fn _copyFile(from: string, to: string): void {
     let input = fsOpen(from, "r");
-    defer { fsClose(input); }
+    defer {
+        fsClose(input);
+    }
     let output = fsOpen(to, "w");
-    defer { fsClose(output); }
+    defer {
+        fsClose(output);
+    }
     while (true) {
         let chunk = fsRead(input, 65536);
         if (chunk == "") {

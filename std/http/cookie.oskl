@@ -49,11 +49,21 @@ fn _isToken(text: string): bool {
 fn _isCookieValue(text: string): bool {
     for c in text {
         let code = ord(c);
-        if (code == 0x21) { continue; }
-        if (code >= 0x23 && code <= 0x2B) { continue; }
-        if (code >= 0x2D && code <= 0x3A) { continue; }
-        if (code >= 0x3C && code <= 0x5B) { continue; }
-        if (code >= 0x5D && code <= 0x7E) { continue; }
+        if (code == 0x21) {
+            continue;
+        }
+        if (code >= 0x23 && code <= 0x2B) {
+            continue;
+        }
+        if (code >= 0x2D && code <= 0x3A) {
+            continue;
+        }
+        if (code >= 0x3C && code <= 0x5B) {
+            continue;
+        }
+        if (code >= 0x5D && code <= 0x7E) {
+            continue;
+        }
         return false;
     }
     return true;

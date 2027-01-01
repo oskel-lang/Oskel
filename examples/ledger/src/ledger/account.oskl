@@ -8,15 +8,27 @@
 
 import std.uuid;
 
-enum AccountType { Asset, Liability, Equity, Income, Expense }
+enum AccountType {
+    Asset, Liability, Equity, Income, Expense
+}
 
 fn typeName(kind: AccountType): string {
     switch (kind) {
-        case AccountType.Asset: { return "asset"; }
-        case AccountType.Liability: { return "liability"; }
-        case AccountType.Equity: { return "equity"; }
-        case AccountType.Income: { return "income"; }
-        case AccountType.Expense: { return "expense"; }
+        case AccountType.Asset: {
+            return "asset";
+        }
+        case AccountType.Liability: {
+            return "liability";
+        }
+        case AccountType.Equity: {
+            return "equity";
+        }
+        case AccountType.Income: {
+            return "income";
+        }
+        case AccountType.Expense: {
+            return "expense";
+        }
     }
     return "unknown";
 }

@@ -76,7 +76,8 @@ class Component implements contracts.Widget {
     visibleH: int = 0;
 
     /** Creates the component. */
-    fn init() {}
+    fn init() {
+    }
 
     // The rectangle a floating child must stay inside. Zero width or height
     // means unbounded, which keeps a standalone widget layout unchanged.
@@ -243,7 +244,8 @@ class Component implements contracts.Widget {
     }
 
     /** Appends the component's display-list commands to `out`; a plain component draws nothing. */
-    fn collect(out: array) {}
+    fn collect(out: array) {
+    }
 
     // The pointer kind for a point inside the widget. Empty means "no opinion":
     // `ui.cursorAt` then falls back to `cursorKind` and the accessibility role.
