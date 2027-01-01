@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 10 | 8 | 1 | 60 | 19 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 8 | 1 | 60 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 6 | 5 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 7 | 2 | 35 | 9 |
-| | **Total** | **0** | **11** | **31** | **17** | **240** | **59** |
+| | **Total** | **0** | **12** | **31** | **17** | **242** | **60** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2079,6 +2079,36 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     walk -- `mov (%rsi),%r11`, the block-header read -- with the rest spread
     over its page fill. `oskel_arena_rewind` is branch-free, and the allocator's
     free-list pop is not in the profile, so both of those are out.
+
+    **Two attempts, both reverted (2026-12-28), and what each broke.** The
+    proposed lever below -- drop the free lists on a rewind whose mark lies
+    under them -- was implemented and measured against the reproducer, which it
+    fixes: 10 000 iterations of the second loop go back to microseconds.
+
+    - *The drop on both arms of the clamp.* The in-chunk arm is the one the
+      hang needs. The restart arm -- for a mark that belongs to an *abandoned*
+      chunk -- then started the current chunk over at its first block, and
+      `oskelp` died with `cannot call a value of type 'nil'` at
+      `main.oskl:325`: the globals table is the first block of the chunk, and a
+      mark from an older chunk says nothing about what lives in this one.
+    - *The drop on the in-chunk arm only.* `oskelp.example_ledger` goes green
+      and the reproducer stays fixed, but `oskelp.end_to_end` dies with
+      `out of memory` in `_joinComponents` -> `copyTree`: the chunk then doubles
+      until a mapping fails. Both tests are green on the reverted tree, so each
+      failure is the change and not the fixture.
+
+    So the clamp is load-bearing for two invariants at once -- the abandoned
+    chunk's arm protects the current chunk's live blocks, and `freeTop` keeps
+    the bump and the free list disjoint -- and a rewind can cross them only once
+    the free list stops being a separate discipline. That is the redesign this
+    item is for, not a patch.
+
+    **The growth rule runs away on its own**, which the same runs showed: with a
+    marked loop failing every turn, `oskel_alloc` grows by `2 * previous` each
+    time, and a profile of the spinning process caught a chunk of **2 GiB**
+    whose `top` sat at its end -- 268 million 8-byte steps for the page-map walk
+    to cover, which is the "hang" as much as the loop is. A ceiling on that
+    doubling for a small request is worth having independently of the rest.
 
     What unblocks it: observability inside the emitted collector, which has
     none today -- that is why this had to be found with `ptrace` and
