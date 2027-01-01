@@ -190,8 +190,14 @@ source: string, output: string, options: map): void {
     let module = path.join(root, "build/ui-gallery-" + _stamp() + ".wasm");
     _buildModule(root, oskel, source, module);
     let listener = server.start(root);
-    defer { _ = server.stop(listener); }
-    defer { if (fs.exists(module)) { dir.remove(module); } }
+    defer {
+        _ = server.stop(listener);
+    }
+    defer {
+        if (fs.exists(module)) {
+            dir.remove(module);
+        }
+    }
     let url = server.pageUrl(listener.port, _moduleUrl(root, module));
     let status = proc.execArgs(chromium, ["--headless=new", "--no-sandbox",
     "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
@@ -208,24 +214,36 @@ fn _captureWindow(root: string, oskel: string, chromium: string,
 source: string, output: string, options: map): void {
     let module = path.join(root, "hosts/wasm/gallery-capture.wasm");
     _buildModule(root, oskel, source, module);
-    defer { if (fs.exists(module)) { dir.remove(module); } }
+    defer {
+        if (fs.exists(module)) {
+            dir.remove(module);
+        }
+    }
     let listener = server.start(root);
-    defer { _ = server.stop(listener); }
+    defer {
+        _ = server.stop(listener);
+    }
     let url = server.pageUrl(listener.port, _moduleUrl(root, module));
     let display = _freeDisplay();
     let profile = path.join(proc.tmpDir(), "oskel-chrome-" + _stamp());
     dir.makePath(profile);
-    defer { dir.removeTree(profile); }
+    defer {
+        dir.removeTree(profile);
+    }
 
     let xvfb = proc.spawnArgs("Xvfb", [display, "-screen", "0",
     str(options.width + 120) + "x" + str(options.height + 160) + "x24",
     "-nolisten", "tcp"]);
-    defer { _ = proc.terminate(xvfb); }
+    defer {
+        _ = proc.terminate(xvfb);
+    }
     _waitForFile(_displayPath(display), 10000,
     "capture_browser_screenshot: Xvfb did not start");
 
     let openbox = proc.spawnProcess(_shell(display, "openbox", []));
-    defer { _ = proc.terminate(openbox); }
+    defer {
+        _ = proc.terminate(openbox);
+    }
     thread.pause(500);
 
     let browser = proc.spawnProcess(_shell(display, chromium, ["--no-sandbox",
@@ -236,7 +254,9 @@ source: string, output: string, options: map): void {
     "--force-device-scale-factor=1",
     "--window-size=" + str(options.width) + "," + str(options.height),
     "--window-position=0,0", "--user-data-dir=" + profile, url]));
-    defer { _ = proc.terminate(browser); }
+    defer {
+        _ = proc.terminate(browser);
+    }
 
     let window = _waitForWindow(display, 20000);
     thread.pause(options.waitMs);

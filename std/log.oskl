@@ -84,12 +84,24 @@ fn levelOf(level: any): int {
     }
     if (type(level) == "string") {
         switch (level.lower()) {
-            case "trace": { return TRACE; }
-            case "debug": { return DEBUG; }
-            case "info": { return INFO; }
-            case "warn": case "warning": { return WARN; }
-            case "error": case "err": { return ERROR; }
-            case "off": case "none": { return OFF; }
+            case "trace": {
+                return TRACE;
+            }
+            case "debug": {
+                return DEBUG;
+            }
+            case "info": {
+                return INFO;
+            }
+            case "warn": case "warning": {
+                return WARN;
+            }
+            case "error": case "err": {
+                return ERROR;
+            }
+            case "off": case "none": {
+                return OFF;
+            }
         }
     }
     panic("std.log: unknown level '" + str(level) + "'");
@@ -100,13 +112,27 @@ fn levelOf(level: any): int {
 @MustUse
 fn levelName(level: int): string {
     switch (level) {
-        case TRACE: { return "trace"; }
-        case DEBUG: { return "debug"; }
-        case INFO: { return "info"; }
-        case WARN: { return "warn"; }
-        case ERROR: { return "error"; }
-        case OFF: { return "off"; }
-        default: { return "level(" + str(level) + ")"; }
+        case TRACE: {
+            return "trace";
+        }
+        case DEBUG: {
+            return "debug";
+        }
+        case INFO: {
+            return "info";
+        }
+        case WARN: {
+            return "warn";
+        }
+        case ERROR: {
+            return "error";
+        }
+        case OFF: {
+            return "off";
+        }
+        default: {
+            return "level(" + str(level) + ")";
+        }
     }
 }
 

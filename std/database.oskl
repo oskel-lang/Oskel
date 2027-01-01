@@ -1081,7 +1081,9 @@ class Connection {
             self._raise(r.error);
         }
         let result = r.value;
-        defer { result.close(); }
+        defer {
+            result.close();
+        }
         return result.rows();
     }
 
@@ -1108,7 +1110,9 @@ class Connection {
             return prepared;
         }
         let stmt = prepared.value;
-        defer { stmt.close(); }
+        defer {
+            stmt.close();
+        }
         let bound = stmt.tryBind(_sqlValues(sql, values));
         if (!bound.ok) {
             return bound;
@@ -1625,7 +1629,9 @@ fn tryConnect(text: string, options: any...): map {
 /** Opens a connection, runs `body` and closes it. */
 fn withConnection(text: string, body: function): any {
     let conn = connect(text);
-    defer { conn.close(); }
+    defer {
+        conn.close();
+    }
     return body(conn);
 }
 

@@ -16,7 +16,8 @@ class Divider extends Component {
     color: int = 0xFFE5E7EB;
 
     /** Creates the widget. */
-    fn init() {}
+    fn init() {
+    }
 
     /** Returns the widget vertical. */
     fn withVertical(enabled: bool) {

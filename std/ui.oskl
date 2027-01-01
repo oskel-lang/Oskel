@@ -334,7 +334,9 @@ naturalWidth: int, naturalHeight: int, fit: string): array {
 fn ConfirmDialog(title: string, message: string, confirmLabel: string,
 onConfirm: function, onClose: any): any {
     let dialog = Dialog(title, message, 380, 210, onClose);
-    let cancel = Button("Cancel", () => { _ = dialog.close(); });
+    let cancel = Button("Cancel", () => {
+        _ = dialog.close();
+    });
     let confirm = Button(confirmLabel, () => {
         onConfirm();
         _ = dialog.close();

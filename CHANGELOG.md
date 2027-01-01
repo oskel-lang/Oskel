@@ -165,6 +165,14 @@ may change between minor versions.
   Oskel module -- `bindgen` (its `extern "C"` block and the `--cxx` module) and
   `tools/gen_unicode_case` (the property tables) -- emit the new width too, so
   regenerating one does not reintroduce the old indentation.
+- **`oskel-fmt` deploys a block's braces.** A body never shares the line with
+  its `{` and its `}` starts one, so `fn init() {}` becomes two lines and a
+  one-liner such as `defer { file.close(); }` or `case 1: { return TRACE; }`
+  becomes three. A map literal is an expression and keeps the line it was
+  written on (`{}`, `{a: 1}`, `{k: {}}`), so the empty-map idiom is untouched;
+  the two are told apart by the token before the brace, and `docs/oskel-fmt.md`
+  lists the shapes. The corpus the gate owns is reformatted in the same change
+  (39 files, whitespace only, the same token stream everywhere).
 
 ### Fixed
 - **`selfhost_ast_parity` names the corpus in batches.** The gate handed all

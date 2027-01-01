@@ -133,7 +133,9 @@ fn makeParser(tokens: array): map {
         if (!atEnd() && peek().kind == "op" && (peek().text == "-" || peek().text == "+")) {
             let op = advance().text;
             let operand = parseUnary();
-            if (!operand.ok) { return operand; }
+            if (!operand.ok) {
+                return operand;
+            }
             return ok({"kind": "un", "op": op, "operand": operand.value});
         }
         return parsePrimary();
@@ -142,11 +144,15 @@ fn makeParser(tokens: array): map {
     // parsePower := parseUnary ('**' parsePower)?   -- right associative
     parsePower = () => {
         let base = parseUnary();
-        if (!base.ok) { return base; }
+        if (!base.ok) {
+            return base;
+        }
         if (!atEnd() && peek().kind == "op" && peek().text == "**") {
             advance();
             let exp = parsePower();
-            if (!exp.ok) { return exp; }
+            if (!exp.ok) {
+                return exp;
+            }
             return ok({"kind": "bin", "op": "**", "lhs": base.value, "rhs": exp.value});
         }
         return base;
@@ -155,12 +161,16 @@ fn makeParser(tokens: array): map {
     // parseTerm := parsePower (('*' | '/' | '%') parsePower)*
     parseTerm = () => {
         var left = parsePower();
-        if (!left.ok) { return left; }
+        if (!left.ok) {
+            return left;
+        }
         while (!atEnd() && peek().kind == "op" &&
         (peek().text == "*" || peek().text == "/" || peek().text == "%")) {
             let op = advance().text;
             let right = parsePower();
-            if (!right.ok) { return right; }
+            if (!right.ok) {
+                return right;
+            }
             left = ok({"kind": "bin", "op": op, "lhs": left.value, "rhs": right.value});
         }
         return left;
@@ -169,11 +179,15 @@ fn makeParser(tokens: array): map {
     // parseExpr := parseTerm (('+' | '-') parseTerm)*
     parseExpr = () => {
         var left = parseTerm();
-        if (!left.ok) { return left; }
+        if (!left.ok) {
+            return left;
+        }
         while (!atEnd() && peek().kind == "op" && (peek().text == "+" || peek().text == "-")) {
             let op = advance().text;
             let right = parseTerm();
-            if (!right.ok) { return right; }
+            if (!right.ok) {
+                return right;
+            }
             left = ok({"kind": "bin", "op": op, "lhs": left.value, "rhs": right.value});
         }
         return left;
@@ -192,7 +206,9 @@ fn makeParser(tokens: array): map {
         if (t.kind == "op" && t.text == "(") {
             advance();
             let inner = parseExpr();
-            if (!inner.ok) { return inner; }
+            if (!inner.ok) {
+                return inner;
+            }
             let close = advance();
             if (close.text != ")") {
                 return fail("expected ')', found '${close.text}'");
@@ -211,17 +227,39 @@ fn makeParser(tokens: array): map {
 // digit.
 fn digitValue(c: string): int {
     switch (c) {
-        case "0": { return 0; }
-        case "1": { return 1; }
-        case "2": { return 2; }
-        case "3": { return 3; }
-        case "4": { return 4; }
-        case "5": { return 5; }
-        case "6": { return 6; }
-        case "7": { return 7; }
-        case "8": { return 8; }
-        case "9": { return 9; }
-        default: { return -1; }
+        case "0": {
+            return 0;
+        }
+        case "1": {
+            return 1;
+        }
+        case "2": {
+            return 2;
+        }
+        case "3": {
+            return 3;
+        }
+        case "4": {
+            return 4;
+        }
+        case "5": {
+            return 5;
+        }
+        case "6": {
+            return 6;
+        }
+        case "7": {
+            return 7;
+        }
+        case "8": {
+            return 8;
+        }
+        case "9": {
+            return 9;
+        }
+        default: {
+            return -1;
+        }
     }
 }
 
@@ -300,22 +338,36 @@ fn sin(x: double): double {
 // Applies a binary operator to two numbers.
 fn applyBinary(op: string, a: double, b: double): map {
     switch (op) {
-        case "+": { return ok(a + b); }
-        case "-": { return ok(a - b); }
-        case "*": { return ok(a * b); }
+        case "+": {
+            return ok(a + b);
+        }
+        case "-": {
+            return ok(a - b);
+        }
+        case "*": {
+            return ok(a * b);
+        }
         case "/": {
-            if (b == 0) { return fail("division by zero"); }
+            if (b == 0) {
+                return fail("division by zero");
+            }
             return ok(a / b);
         }
         case "%": {
-            if (b == 0) { return fail("modulo by zero"); }
+            if (b == 0) {
+                return fail("modulo by zero");
+            }
             return ok(a % b);
         }
         case "**": {
-            if (b % 1 != 0) { return fail("the exponent must be a whole number"); }
+            if (b % 1 != 0) {
+                return fail("the exponent must be a whole number");
+            }
             return ok(power(a, b));
         }
-        default: { return fail("unknown operator '${op}'"); }
+        default: {
+            return fail("unknown operator '${op}'");
+        }
     }
 }
 
@@ -328,14 +380,22 @@ fn evalNode(node: map): map {
     }
     if (kind == "un") {
         let inner = evalNode(node.operand);
-        if (!inner.ok) { return inner; }
-        if (node.op == "-") { return ok(-inner.value); }
+        if (!inner.ok) {
+            return inner;
+        }
+        if (node.op == "-") {
+            return ok(-inner.value);
+        }
         return ok(inner.value);
     }
     let left = evalNode(node.lhs);
-    if (!left.ok) { return left; }
+    if (!left.ok) {
+        return left;
+    }
     let right = evalNode(node.rhs);
-    if (!right.ok) { return right; }
+    if (!right.ok) {
+        return right;
+    }
     return applyBinary(node.op, left.value, right.value);
 }
 
@@ -344,10 +404,14 @@ fn evalNode(node: map): map {
 // Evaluates one expression string end to end.
 fn evaluate(src: string): map {
     let lexed = tokenize(src);
-    if (!lexed.ok) { return lexed; }
+    if (!lexed.ok) {
+        return lexed;
+    }
     let parser = makeParser(lexed.value);
     let parsed = parser.parse();
-    if (!parsed.ok) { return parsed; }
+    if (!parsed.ok) {
+        return parsed;
+    }
     return evalNode(parsed.value);
 }
 

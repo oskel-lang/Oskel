@@ -108,21 +108,35 @@ fn _parseType(input: string): map {
         out["isRef"] = true;
         spelling = text.trim(spelling[0: len(spelling) - 1]);
     }
-    if (spelling == "void") { out["kind"] = KIND_VOID; return {ok: true, type: out}; }
-    if (spelling == "bool") { out["kind"] = KIND_BOOL; return {ok: true, type: out}; }
-    if (spelling == "int" || spelling == "int32") { out["kind"] = KIND_INT; return {ok: true, type: out}; }
+    if (spelling == "void") {
+        out["kind"] = KIND_VOID; return {ok: true, type: out};
+    }
+    if (spelling == "bool") {
+        out["kind"] = KIND_BOOL; return {ok: true, type: out};
+    }
+    if (spelling == "int" || spelling == "int32") {
+        out["kind"] = KIND_INT; return {ok: true, type: out};
+    }
     if (spelling == "int64" || spelling == "long" || spelling == "long long") {
         out["kind"] = KIND_INT64;
         return {ok: true, type: out};
     }
-    if (spelling == "uint32" || spelling == "unsigned") { out["kind"] = KIND_UINT32; return {ok: true, type: out}; }
+    if (spelling == "uint32" || spelling == "unsigned") {
+        out["kind"] = KIND_UINT32; return {ok: true, type: out};
+    }
     if (spelling == "uint64" || spelling == "unsigned long" || spelling == "unsigned long long") {
         out["kind"] = KIND_UINT64;
         return {ok: true, type: out};
     }
-    if (spelling == "float") { out["kind"] = KIND_FLOAT; return {ok: true, type: out}; }
-    if (spelling == "double") { out["kind"] = KIND_DOUBLE; return {ok: true, type: out}; }
-    if (spelling == "string" || spelling == "cstring") { out["kind"] = KIND_STRING; return {ok: true, type: out}; }
+    if (spelling == "float") {
+        out["kind"] = KIND_FLOAT; return {ok: true, type: out};
+    }
+    if (spelling == "double") {
+        out["kind"] = KIND_DOUBLE; return {ok: true, type: out};
+    }
+    if (spelling == "string" || spelling == "cstring") {
+        out["kind"] = KIND_STRING; return {ok: true, type: out};
+    }
     if (spelling == "ptr" || spelling == "void*" || spelling == "void *") {
         out["kind"] = KIND_PTR;
         return {ok: true, type: out};
@@ -902,53 +916,105 @@ fn _lastIndexOf(text: string, chars: string): int {
 /** The Oskel FFI type of `t`. */
 fn _ffiType(t: map): string {
     let kind = t["kind"];
-    if (kind == KIND_VOID) { return "void"; }
-    if (kind == KIND_BOOL) { return "bool"; }
-    if (kind == KIND_INT) { return "int32"; }
-    if (kind == KIND_INT64) { return "int64"; }
-    if (kind == KIND_UINT32) { return "uint32"; }
-    if (kind == KIND_UINT64) { return "uint64"; }
-    if (kind == KIND_FLOAT) { return "float"; }
-    if (kind == KIND_DOUBLE) { return "double"; }
-    if (kind == KIND_STRING) { return "cstring"; }
+    if (kind == KIND_VOID) {
+        return "void";
+    }
+    if (kind == KIND_BOOL) {
+        return "bool";
+    }
+    if (kind == KIND_INT) {
+        return "int32";
+    }
+    if (kind == KIND_INT64) {
+        return "int64";
+    }
+    if (kind == KIND_UINT32) {
+        return "uint32";
+    }
+    if (kind == KIND_UINT64) {
+        return "uint64";
+    }
+    if (kind == KIND_FLOAT) {
+        return "float";
+    }
+    if (kind == KIND_DOUBLE) {
+        return "double";
+    }
+    if (kind == KIND_STRING) {
+        return "cstring";
+    }
     return "ptr";
 }
 
 /** The C type of `t`. */
 fn _cType(t: map): string {
     let kind = t["kind"];
-    if (kind == KIND_VOID) { return "void"; }
-    if (kind == KIND_BOOL) { return "bool"; }
-    if (kind == KIND_INT) { return "int32_t"; }
-    if (kind == KIND_INT64) { return "int64_t"; }
-    if (kind == KIND_UINT32) { return "uint32_t"; }
-    if (kind == KIND_UINT64) { return "uint64_t"; }
-    if (kind == KIND_FLOAT) { return "float"; }
-    if (kind == KIND_DOUBLE) { return "double"; }
-    if (kind == KIND_STRING) { return "const char *"; }
+    if (kind == KIND_VOID) {
+        return "void";
+    }
+    if (kind == KIND_BOOL) {
+        return "bool";
+    }
+    if (kind == KIND_INT) {
+        return "int32_t";
+    }
+    if (kind == KIND_INT64) {
+        return "int64_t";
+    }
+    if (kind == KIND_UINT32) {
+        return "uint32_t";
+    }
+    if (kind == KIND_UINT64) {
+        return "uint64_t";
+    }
+    if (kind == KIND_FLOAT) {
+        return "float";
+    }
+    if (kind == KIND_DOUBLE) {
+        return "double";
+    }
+    if (kind == KIND_STRING) {
+        return "const char *";
+    }
     return "void *";
 }
 
 /** The Oskel type of `t`. */
 fn _oskelType(t: map): string {
     let kind = t["kind"];
-    if (kind == KIND_VOID) { return "void"; }
-    if (kind == KIND_BOOL) { return "bool"; }
+    if (kind == KIND_VOID) {
+        return "void";
+    }
+    if (kind == KIND_BOOL) {
+        return "bool";
+    }
     if (kind == KIND_INT || kind == KIND_INT64 || kind == KIND_UINT32 || kind == KIND_UINT64) {
         return "int";
     }
-    if (kind == KIND_FLOAT) { return "float"; }
-    if (kind == KIND_DOUBLE) { return "double"; }
-    if (kind == KIND_STRING) { return "string"; }
-    if (kind == KIND_PTR) { return "ptr"; }
-    if (kind == KIND_CLASS) { return t["name"]; }
+    if (kind == KIND_FLOAT) {
+        return "float";
+    }
+    if (kind == KIND_DOUBLE) {
+        return "double";
+    }
+    if (kind == KIND_STRING) {
+        return "string";
+    }
+    if (kind == KIND_PTR) {
+        return "ptr";
+    }
+    if (kind == KIND_CLASS) {
+        return t["name"];
+    }
     return "ptr";
 }
 
 /** The zero value of `t` the shim returns when C++ throws. */
 fn _defaultValue(t: map): string {
     let kind = t["kind"];
-    if (kind == KIND_BOOL) { return "false"; }
+    if (kind == KIND_BOOL) {
+        return "false";
+    }
     if (kind == KIND_INT || kind == KIND_INT64 || kind == KIND_UINT32 || kind == KIND_UINT64 ||
     kind == KIND_FLOAT || kind == KIND_DOUBLE) {
         return "0";
@@ -1054,8 +1120,12 @@ fn _newSymbol(prefix: string, cls: map): string {
 
 /** The generated C symbol of a class release policy ("" for none). */
 fn _releaseSymbol(prefix: string, cls: map): string {
-    if (cls["release"] == "delete") { return prefix + cls["name"] + "_delete"; }
-    if (cls["release"] == "unref") { return prefix + cls["name"] + "_unref"; }
+    if (cls["release"] == "delete") {
+        return prefix + cls["name"] + "_delete";
+    }
+    if (cls["release"] == "unref") {
+        return prefix + cls["name"] + "_unref";
+    }
     return "";
 }
 

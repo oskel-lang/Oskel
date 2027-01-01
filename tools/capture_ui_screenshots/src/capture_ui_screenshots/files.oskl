@@ -18,7 +18,9 @@ extern "C" {
 /** Writes `bytes` to `path`, replacing it. */
 fn writeBytes(path: string, bytes: array): void {
     let buffer = mem.fromBytes(bytes);
-    defer { buffer.close(); }
+    defer {
+        buffer.close();
+    }
     let file = fopen(path, "wb");
     if (file == nil) {
         panic("capture_ui_screenshots: cannot open " + path);

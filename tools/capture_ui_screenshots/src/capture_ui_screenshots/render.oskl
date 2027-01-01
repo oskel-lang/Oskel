@@ -22,7 +22,9 @@ fn render(document: map, scale: int): map {
         panic("capture_ui_screenshots: cannot create a " + str(width) + "x"
         + str(height) + " raster surface");
     }
-    defer { surface.close(); }
+    defer {
+        surface.close();
+    }
     let canvas = surface.getCanvas();
     if (scale != 1) {
         canvas.scale(float(scale), float(scale));
@@ -33,10 +35,14 @@ fn render(document: map, scale: int): map {
     if (!snapshot.valid()) {
         panic("capture_ui_screenshots: the surface produced no image");
     }
-    defer { snapshot.close(); }
+    defer {
+        snapshot.close();
+    }
     let rowBytes = width * 4;
     let pixels = mem.Buffer(rowBytes * height);
-    defer { pixels.close(); }
+    defer {
+        pixels.close();
+    }
     if (!skia.readPixels(snapshot, pixels.ptr(), rowBytes)) {
         panic("capture_ui_screenshots: the image readback failed");
     }

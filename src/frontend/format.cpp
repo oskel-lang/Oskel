@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 #include "frontend/lexer.h"
 
@@ -394,6 +395,59 @@ void emitTrivia(Emitter& emitter, const LexedSource& lexed, const Trivia& trivia
 
 }  // namespace
 
+// A `{` opens a *block* where a statement body is expected and a map literal
+// everywhere else. The formatter has no grammar, so the decision reads the two
+// tokens before the brace and the brace that encloses it, and a literal is the
+// default: a brace wrongly called a block is code reflowed around a map, while
+// one wrongly called a literal keeps the layout the author already wrote.
+enum class BraceKind { Block, Switch, Literal };
+
+bool opensBlock(Tok previous, Tok beforePrevious, bool ternaryQuestion, bool inSwitch) {
+  switch (previous) {
+    // A header: `fn f(...)`, `if (...)`, `while (...)`, `for (...)`,
+    // `switch (...)`, `catch (...)`.
+    case Tok::RParen:
+    case Tok::Else:
+    case Tok::Do:
+    case Tok::Try:
+    case Tok::Defer:
+    // A lambda body, `xs.map(x => { ... })`.
+    case Tok::Arrow:
+      return true;
+    // `case 1: { ... }` is a body; `{a: { ... }}` is a nested literal, and only
+    // a switch puts a `:` directly before a block.
+    case Tok::Colon:
+      return inSwitch;
+    // `fn f(): int? {` is a body. A ternary's `?` is followed by an expression,
+    // so the flag the spacing already decided is what separates the two.
+    case Tok::Question:
+      return !ternaryQuestion;
+    // `fn f(): int {`, `class Foo {`, `class Foo extends Bar {`, `match x {`.
+    case Tok::Ident:
+      switch (beforePrevious) {
+        case Tok::Colon:
+        case Tok::Class:
+        case Tok::Struct:
+        case Tok::Interface:
+        case Tok::Trait:
+        case Tok::Enum:
+        case Tok::Extends:
+        case Tok::Match:
+        case Tok::Switch:
+          return true;
+        default:
+          return false;
+      }
+    // `fn f(): array<int> {`, `fn f(): int[] {`. Nothing else can put a brace
+    // after a type's closing bracket.
+    case Tok::Gt:
+    case Tok::RBracket:
+      return true;
+    default:
+      return false;
+  }
+}
+
 std::string formatSource(const std::string& source) {
   const LexedSource lexed = lexWithTrivia(source);
   Emitter emitter;
@@ -404,6 +458,10 @@ std::string formatSource(const std::string& source) {
   bool hasBeforePrevious = false;
   bool spaceBefore = false;
   int ternaryDepth = 0;
+  bool previousTernaryQuestion = false;
+  std::vector<BraceKind> braces;
+  bool pendingSwitch = false;
+  bool breakAfterBrace = false;
 
   for (size_t index = 0; index < lexed.tokens.size(); ++index) {
     const Token& token = lexed.tokens[index];
@@ -433,6 +491,20 @@ std::string formatSource(const std::string& source) {
     const bool ternaryColon = token.type == Tok::Colon && ternaryDepth > 0;
     if (ternaryColon) --ternaryDepth;
 
+    // A block's body starts on its own line whatever the author wrote: that is
+    // what keeps `fn init() {}` from staying inline and what gives an empty
+    // block its two lines. A map literal keeps the layout it has.
+    if (breakAfterBrace) {
+      if (!emitter.lineStart()) emitter.lineBreak();
+      breakAfterBrace = false;
+      spaceBefore = false;
+    }
+    if (token.type == Tok::RBrace && !emitter.lineStart() && !braces.empty() &&
+        braces.back() != BraceKind::Literal) {
+      emitter.lineBreak();
+      spaceBefore = false;
+    }
+
     const std::string raw = lexed.source.substr(token.offset, token.length);
     if (emitter.lineStart()) {
       const int indent =
@@ -448,10 +520,21 @@ std::string formatSource(const std::string& source) {
     }
 
     if (token.type == Tok::LBrace) {
+      const bool inSwitch = !braces.empty() && braces.back() == BraceKind::Switch;
+      BraceKind kind = BraceKind::Literal;
+      if (opensBlock(previous, beforePrevious, previousTernaryQuestion, inSwitch)) {
+        kind = pendingSwitch ? BraceKind::Switch : BraceKind::Block;
+        breakAfterBrace = true;
+      }
+      pendingSwitch = false;
+      braces.push_back(kind);
       emitter.openBrace();
     } else if (token.type == Tok::RBrace) {
+      if (!braces.empty()) braces.pop_back();
       emitter.closeBrace();
     }
+    if (token.type == Tok::Switch) pendingSwitch = true;
+    previousTernaryQuestion = ternaryQuestion;
 
     beforePrevious = previous;
     hasBeforePrevious = hasPrevious;

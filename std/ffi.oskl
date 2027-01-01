@@ -81,7 +81,9 @@ fn open(path: string): ptr {
 /** Loads the shared library at `path`, or returns `nil` when it cannot. */
 fn openOrNil(path: string): ptr ? {
     let attempt = pcall(() => _dlopen(path));
-    if (attempt.ok) { return attempt.value; }
+    if (attempt.ok) {
+        return attempt.value;
+    }
     return nil;
 }
 
@@ -104,7 +106,9 @@ fn symbol(lib: ptr, name: string): ptr {
 /** Returns the address of `name`, or `nil` when it is missing. */
 fn symbolOrNil(lib: ptr, name: string): ptr ? {
     let attempt = pcall(() => _dlsym(lib, name));
-    if (attempt.ok) { return attempt.value; }
+    if (attempt.ok) {
+        return attempt.value;
+    }
     return nil;
 }
 
@@ -134,7 +138,9 @@ fn resolve(lib: ptr, name: string, signature: string): function {
 // shape that accepts both spellings.
 /** True when a pointer handle is null or `nil`. */
 fn isNull(value: ptr?): bool {
-    if (value == nil) { return true; }
+    if (value == nil) {
+        return true;
+    }
     return _ptrToInt(value) == 0;
 }
 
@@ -149,7 +155,9 @@ fn address(value: ptr): int {
 // `nil` here, so the result is nullable.
 /** Wraps an address as a `ptr`, or `nil` for zero. */
 fn pointer(value: int): ptr ? {
-    if (value == 0) { return nil; }
+    if (value == 0) {
+        return nil;
+    }
     return _intToPtr(value);
 }
 

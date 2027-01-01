@@ -14,8 +14,12 @@ let theme = ui.darkTheme();
 let dialog = ui.Dialog("Delete project?", "The project and every local change "
 + "will be removed. This cannot be undone.", 420, 220,
 () => nil);
-let cancel = ui.Button("Cancel", () => { _ = dialog.close(); });
-let remove = ui.Button("Delete", () => { _ = dialog.close(); })
+let cancel = ui.Button("Cancel", () => {
+    _ = dialog.close();
+});
+let remove = ui.Button("Delete", () => {
+    _ = dialog.close();
+})
 .withStyle(theme.danger, theme.onAccent);
 _ = dialog.withButtons([cancel, remove]);
 

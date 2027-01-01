@@ -39,14 +39,30 @@ fn code(name: any): string {
     }
     let key = name.lower();
     switch (key) {
-        case "bold": { return "1"; }
-        case "dim": { return "2"; }
-        case "italic": { return "3"; }
-        case "underline": { return "4"; }
-        case "blink": { return "5"; }
-        case "reverse": { return "7"; }
-        case "hidden": { return "8"; }
-        case "strike": { return "9"; }
+        case "bold": {
+            return "1";
+        }
+        case "dim": {
+            return "2";
+        }
+        case "italic": {
+            return "3";
+        }
+        case "underline": {
+            return "4";
+        }
+        case "blink": {
+            return "5";
+        }
+        case "reverse": {
+            return "7";
+        }
+        case "hidden": {
+            return "8";
+        }
+        case "strike": {
+            return "9";
+        }
     }
     var foreground = true;
     var color = key;
@@ -56,22 +72,54 @@ fn code(name: any): string {
     }
     var value = -1;
     switch (color) {
-        case "black": { value = 0; }
-        case "red": { value = 1; }
-        case "green": { value = 2; }
-        case "yellow": { value = 3; }
-        case "blue": { value = 4; }
-        case "magenta": { value = 5; }
-        case "cyan": { value = 6; }
-        case "white": { value = 7; }
-        case "gray": case "grey": case "brightblack": { value = 8; }
-        case "brightred": { value = 9; }
-        case "brightgreen": { value = 10; }
-        case "brightyellow": { value = 11; }
-        case "brightblue": { value = 12; }
-        case "brightmagenta": { value = 13; }
-        case "brightcyan": { value = 14; }
-        case "brightwhite": { value = 15; }
+        case "black": {
+            value = 0;
+        }
+        case "red": {
+            value = 1;
+        }
+        case "green": {
+            value = 2;
+        }
+        case "yellow": {
+            value = 3;
+        }
+        case "blue": {
+            value = 4;
+        }
+        case "magenta": {
+            value = 5;
+        }
+        case "cyan": {
+            value = 6;
+        }
+        case "white": {
+            value = 7;
+        }
+        case "gray": case "grey": case "brightblack": {
+            value = 8;
+        }
+        case "brightred": {
+            value = 9;
+        }
+        case "brightgreen": {
+            value = 10;
+        }
+        case "brightyellow": {
+            value = 11;
+        }
+        case "brightblue": {
+            value = 12;
+        }
+        case "brightmagenta": {
+            value = 13;
+        }
+        case "brightcyan": {
+            value = 14;
+        }
+        case "brightwhite": {
+            value = 15;
+        }
     }
     if (value < 0) {
         panic("std.terminal: unknown style '" + name + "'");

@@ -47,6 +47,25 @@ usage or I/O error, `65` the source does not lex, `74` the rewrite failed.
 
 - Indentation is four spaces per brace level. A `}` is placed at the level of
   its opening `{`.
+- A block's braces are deployed: its body never shares the line with the `{`
+  and its `}` starts a line of its own, so an empty body is two lines.
+
+  ```oskel
+  fn init() {
+  }
+
+  fn body(flag: bool): int {
+      if (flag) {
+          return 1;
+      } else {
+          return 2;
+      }
+  }
+  ```
+
+  A map literal is an expression, not a body, and keeps the line the author
+  wrote: `let empty = {};`, `let one = {a: 1};` and `{k: {}}` stay where they
+  are, however they are nested.
 - One space around the unambiguous binary operators (`=`, `+`, `-`, `*`, `/`,
   `%`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `&`, `|`, `^`, `<<`, `>>`, `**`,
   `??`, `=>` and the compound assignments).
@@ -86,8 +105,8 @@ moves -- the text after the `*` gutter is never touched, which is what keeps an
 indented code sample inside a doc block byte for byte -- and a trailing block
 comment, one that shares its first line with code, is left exactly as written.
 
-Three spellings are ambiguous without a parser, so the formatter keeps the
-author's spacing instead of guessing:
+Three spellings are ambiguous without a parser, so the formatter keeps what
+the author wrote instead of guessing:
 
 - **`<` and `>`** are both comparisons and generic delimiters. `f<T>(x)` is a
   generic call; `f < T > (x)` is two comparisons. The formatter preserves the
@@ -96,9 +115,15 @@ author's spacing instead of guessing:
   and its annotation colon. A `?` with a space before it, or followed by an
   expression, is treated as ternary (spaces around it and its `:`); `int?`
   stays tight and `x: int` keeps `x:` tight.
-- **Inline `{` and `}`** distinguish a map literal (`{a: 1}`) from a block
-  (`{ return 0; }`). The formatter preserves whether the author wrote a space
-  just inside the braces.
+- **A `{` opens a block or a map literal**, and there is no parser to ask. The
+  rule reads the two tokens before the brace. A `)` (the header of a `fn`,
+  `if`, `while`, `for`, `switch` or `catch`), `else`, `do`, `try`, `defer`,
+  `=>`, a return type (`fn f(): int {`), the head of a `class`/`struct`/
+  `interface`/`trait`/`enum`/`extends`/`match`, and the `:` of a `case` arm
+  inside a `switch` open a block. `=`, `return`, `,`, `(`, `[`, a ternary's `?`
+  and a map's own `:` open a literal. A brace neither rule places is left with
+  the layout the author wrote, so an unusual construct is preserved instead of
+  being reflowed by a guess.
 
 This is deliberately conservative: a formatter that changes how a program
 parses is worse than one that leaves a comparison unspaced.

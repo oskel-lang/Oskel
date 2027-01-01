@@ -162,7 +162,9 @@ class Database {
     /** Runs a query and returns its rows as maps. */
     fn query(sql: string, params...): array {
         let stmt = Statement(self, sql);
-        defer { stmt.finalize(); }
+        defer {
+            stmt.finalize();
+        }
         stmt.bind(params);
         let rows = [];
         while (true) {
@@ -182,7 +184,9 @@ class Database {
     /** Runs a statement and returns `{changes, lastInsertRowId}`. */
     fn run(sql: string, params...): map {
         let stmt = Statement(self, sql);
-        defer { stmt.finalize(); }
+        defer {
+            stmt.finalize();
+        }
         stmt.bind(params);
         let code = stmt.step();
         if (code != sqlite3.SQLITE_DONE) {

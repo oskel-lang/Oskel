@@ -251,7 +251,9 @@ fn listenIPv4(host: string, port: int, backlog: int): map {
 /** Writes all of `text` to `fd`. */
 fn sendAll(fd: int, text: string): int {
     let data = mem.fromString(text);
-    defer { data.close(); }
+    defer {
+        data.close();
+    }
     let size = data.length();
     var sent = 0;
     while (sent < size) {
@@ -269,7 +271,9 @@ fn sendAll(fd: int, text: string): int {
 /** Writes all of `bytes` to `fd`. */
 fn sendAllBytes(fd: int, values: array): int {
     let data = mem.fromBytes(values);
-    defer { data.close(); }
+    defer {
+        data.close();
+    }
     let size = data.length();
     var sent = 0;
     while (sent < size) {
