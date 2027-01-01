@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`Select.withSearchMode("fuzzy")`.** A searchable `Select` can now match
+  the query's characters in order instead of requiring a contiguous substring,
+  so `ape` finds `Apple`, `Grape` and `Pineapple` while the default substring
+  mode finds only `Grape`. Matching stays case-insensitive, the option order is
+  preserved, and an unknown mode keeps the substring filter. The example is
+  `examples/ui/select_fuzzy.oskl`; the VM, native and WebAssembly fixture is
+  `tests/native_build_ui_application.oskl`.
 - **`std.hash`: BLAKE2b and BLAKE2s (RFC 7693).** `blake2b`/`blake2s` (with the
   `...Hex` forms) take an optional options map: `key` (up to 64/32 bytes) makes
   the call a keyed MAC in one pass, `digestSize` picks the output width,

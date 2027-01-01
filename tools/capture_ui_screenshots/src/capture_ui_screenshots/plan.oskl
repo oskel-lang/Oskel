@@ -62,6 +62,9 @@ fn examples(): array {
         output: "examples/ui/screenshots/otp_input.png"},
     {name: "search_field", source: "examples/ui/search_field.oskl",
         title: "Oskel search", output: "examples/ui/screenshots/search_field.png"},
+    {name: "select_fuzzy", source: "examples/ui/select_fuzzy.oskl",
+        title: "Oskel fuzzy select",
+        output: "examples/ui/screenshots/select_fuzzy.png"},
     {name: "password_field", source: "examples/ui/password_field.oskl",
         title: "Oskel password field",
         output: "examples/ui/screenshots/password_field.png"},
@@ -170,6 +173,11 @@ fn gifs(): map {
         menu_typeahead: {
             source: "examples/ui/menu_typeahead.oskl",
             output: "examples/ui/screenshots/menu_typeahead.gif",
+            offsets: [0, 1, 2, 3, 2, 1, 0],
+        },
+        select_fuzzy: {
+            source: "examples/ui/select_fuzzy.oskl",
+            output: "examples/ui/screenshots/select_fuzzy.gif",
             offsets: [0, 1, 2, 3, 2, 1, 0],
         },
     };
