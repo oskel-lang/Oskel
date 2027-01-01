@@ -253,6 +253,40 @@ void testMapLiteralsStayOnTheirLine() {
   assert(format(expected) == expected);
 }
 
+// The body of an enum, struct, interface or trait is a declaration list, not a
+// statement body: its `,` and `;` end a member, so each starts a line. A struct
+// *literal* is an expression and keeps its line, which is the same split the
+// map literal follows.
+void testDeclarationMembersStartTheirOwnLine() {
+  const std::string source =
+      "enum Color { RED, GREEN }\n"
+      "enum E { A, B, }\n"
+      "struct Pair { first; second; }\n"
+      "interface I { fn a(); fn b(); }\n"
+      "let p = Pair { second: \"two\", first: 1 };\n";
+  const std::string expected =
+      "enum Color {\n"
+      "    RED,\n"
+      "    GREEN\n"
+      "}\n"
+      "enum E {\n"
+      "    A,\n"
+      "    B,\n"
+      "}\n"
+      "struct Pair {\n"
+      "    first;\n"
+      "    second;\n"
+      "}\n"
+      "interface I {\n"
+      "    fn a();\n"
+      "    fn b();\n"
+      "}\n"
+      "let p = Pair { second: \"two\", first: 1 };\n";
+  assert(format(source) == expected);
+  assertSameTokens(source, expected);
+  assert(format(expected) == expected);
+}
+
 void testEmptyAndBlankSources() {
   assert(format("") == "");
   assert(format("\n\n\n") == "");
@@ -321,6 +355,7 @@ int main() {
   testMatchExpressionKeepsArmsOnTheirLine();
   testBlockBracesAreDeployed();
   testMapLiteralsStayOnTheirLine();
+  testDeclarationMembersStartTheirOwnLine();
   testEmptyAndBlankSources();
   testInvalidSourceThrows();
   std::puts("format tests passed");
