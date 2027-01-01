@@ -64,46 +64,46 @@ let kTilde = 126;
 
 /** The number of bytes `code` takes in UTF-8. */
 fn utf8Width(code: int): int {
-  if (code < 0x80) {
-    return 1;
-  }
-  if (code < 0x800) {
-    return 2;
-  }
-  if (code < 0x10000) {
-    return 3;
-  }
-  return 4;
+    if (code < 0x80) {
+        return 1;
+    }
+    if (code < 0x800) {
+        return 2;
+    }
+    if (code < 0x10000) {
+        return 3;
+    }
+    return 4;
 }
 
 /** Appends `code`'s UTF-8 encoding to `bytes`. */
 fn appendUtf8(bytes: array, code: int): void {
-  if (code < 0x80) {
-    bytes.push(code);
-  } else if (code < 0x800) {
-    bytes.push(0xC0 | (code >> 6));
-    bytes.push(0x80 | (code & 0x3F));
-  } else if (code < 0x10000) {
-    bytes.push(0xE0 | (code >> 12));
-    bytes.push(0x80 | ((code >> 6) & 0x3F));
-    bytes.push(0x80 | (code & 0x3F));
-  } else {
-    bytes.push(0xF0 | (code >> 18));
-    bytes.push(0x80 | ((code >> 12) & 0x3F));
-    bytes.push(0x80 | ((code >> 6) & 0x3F));
-    bytes.push(0x80 | (code & 0x3F));
-  }
+    if (code < 0x80) {
+        bytes.push(code);
+    } else if (code < 0x800) {
+        bytes.push(0xC0 | (code >> 6));
+        bytes.push(0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        bytes.push(0xE0 | (code >> 12));
+        bytes.push(0x80 | ((code >> 6) & 0x3F));
+        bytes.push(0x80 | (code & 0x3F));
+    } else {
+        bytes.push(0xF0 | (code >> 18));
+        bytes.push(0x80 | ((code >> 12) & 0x3F));
+        bytes.push(0x80 | ((code >> 6) & 0x3F));
+        bytes.push(0x80 | (code & 0x3F));
+    }
 }
 
 /** The UTF-8 bytes of `text`, one entry per byte. */
 fn utf8Bytes(text: string): array {
-  let bytes = [];
-  var i = 0;
-  while (i < len(text)) {
-    appendUtf8(bytes, ord(text[i]));
-    i = i + 1;
-  }
-  return bytes;
+    let bytes = [];
+    var i = 0;
+    while (i < len(text)) {
+        appendUtf8(bytes, ord(text[i]));
+        i = i + 1;
+    }
+    return bytes;
 }
 
 /**
@@ -111,78 +111,78 @@ fn utf8Bytes(text: string): array {
  * multi-line string literal must not carry a platform's line ending.
  */
 fn normalizeNewlines(text: string): string {
-  if (!text.contains("\r")) {
-    return text;
-  }
-  let pieces = [];
-  var i = 0;
-  while (i < len(text)) {
-    let c = text[i];
-    if (c == "\r") {
-      pieces.push("\n");
-      if (i + 1 < len(text) && text[i + 1] == "\n") {
-        i = i + 1;
-      }
-    } else {
-      pieces.push(c);
+    if (!text.contains("\r")) {
+        return text;
     }
-    i = i + 1;
-  }
-  return pieces.join("");
+    let pieces = [];
+    var i = 0;
+    while (i < len(text)) {
+        let c = text[i];
+        if (c == "\r") {
+            pieces.push("\n");
+            if (i + 1 < len(text) && text[i + 1] == "\n") {
+                i = i + 1;
+            }
+        } else {
+            pieces.push(c);
+        }
+        i = i + 1;
+    }
+    return pieces.join("");
 }
 
 /** True for an ASCII letter or `_`: the first character of an identifier. */
 fn isIdentStart(code: int): bool {
-  if (code == kUnderscore) {
-    return true;
-  }
-  if (code >= 65 && code <= 90) {
-    return true;
-  }
-  return code >= 97 && code <= 122;
+    if (code == kUnderscore) {
+        return true;
+    }
+    if (code >= 65 && code <= 90) {
+        return true;
+    }
+    return code >= 97 && code <= 122;
 }
 
 /** True for an ASCII letter, digit or `_`: the rest of an identifier. */
 fn isIdentPart(code: int): bool {
-  if (isIdentStart(code)) {
-    return true;
-  }
-  return code >= kZero && code <= kNine;
+    if (isIdentStart(code)) {
+        return true;
+    }
+    return code >= kZero && code <= kNine;
 }
 
 /** True for an ASCII decimal digit. */
 fn isDigit(code: int): bool {
-  return code >= kZero && code <= kNine;
+    return code >= kZero && code <= kNine;
 }
 
 /** True for an ASCII hexadecimal digit. */
 fn isHexDigit(code: int): bool {
-  if (isDigit(code)) {
-    return true;
-  }
-  if (code >= 65 && code <= 70) {
-    return true;
-  }
-  return code >= 97 && code <= 102;
+    if (isDigit(code)) {
+        return true;
+    }
+    if (code >= 65 && code <= 70) {
+        return true;
+    }
+    return code >= 97 && code <= 102;
 }
 
 /** The value of an ASCII hexadecimal digit, or -1 when it is not one. */
 fn hexValue(code: int): int {
-  if (code >= kZero && code <= kNine) {
-    return code - kZero;
-  }
-  if (code >= 65 && code <= 70) {
-    return code - 65 + 10;
-  }
-  if (code >= 97 && code <= 102) {
-    return code - 97 + 10;
-  }
-  return -1;
+    if (code >= kZero && code <= kNine) {
+        return code - kZero;
+    }
+    if (code >= 65 && code <= 70) {
+        return code - 65 + 10;
+    }
+    if (code >= 97 && code <= 102) {
+        return code - 97 + 10;
+    }
+    return -1;
 }
 
 /** The value of a digit in `base`, or -1 when the character is not one. */
 fn digitValue(code: int): int {
-  return hexValue(code);
+    return hexValue(code);
 }
 
 /**
@@ -192,61 +192,61 @@ fn digitValue(code: int): int {
  * position, where `col` counts bytes.
  */
 class Source {
-  text: string;
-  index: int;
-  line: int;
-  col: int;
+    text: string;
+    index: int;
+    line: int;
+    col: int;
 
-  fn init(text: string, startLine: int, startCol: int) {
-    self.text = normalizeNewlines(text);
-    self.index = 0;
-    self.line = startLine;
-    self.col = startCol;
-  }
-
-  /** True when every character has been consumed. */
-  fn atEnd(): bool {
-    return self.index >= len(self.text);
-  }
-
-  /**
-   * The code point `ahead` characters from the cursor, or -1 past the end.
-   *
-   * A caller compares it with the `k...` constants; -1 matches none of them.
-   */
-  fn peek(ahead: int): int {
-    let at = self.index + ahead;
-    if (at < 0 || at >= len(self.text)) {
-      return -1;
+    fn init(text: string, startLine: int, startCol: int) {
+        self.text = normalizeNewlines(text);
+        self.index = 0;
+        self.line = startLine;
+        self.col = startCol;
     }
-    return ord(self.text[at]);
-  }
 
-  /** Consumes one character, moving the line and the byte column. */
-  fn advance(): int {
-    let code = ord(self.text[self.index]);
-    self.index = self.index + 1;
-    if (code == kLineFeed) {
-      self.line = self.line + 1;
-      self.col = 1;
-    } else {
-      self.col = self.col + utf8Width(code);
+    /** True when every character has been consumed. */
+    fn atEnd(): bool {
+        return self.index >= len(self.text);
     }
-    return code;
-  }
 
-  /** The cursor, to be handed back to `since`. */
-  fn mark(): int {
-    return self.index;
-  }
+    /**
+     * The code point `ahead` characters from the cursor, or -1 past the end.
+     *
+     * A caller compares it with the `k...` constants; -1 matches none of them.
+     */
+    fn peek(ahead: int): int {
+        let at = self.index + ahead;
+        if (at < 0 || at >= len(self.text)) {
+            return -1;
+        }
+        return ord(self.text[at]);
+    }
 
-  /** The source between `mark` and the cursor. */
-  fn since(mark: int): string {
-    return self.text[mark: self.index];
-  }
+    /** Consumes one character, moving the line and the byte column. */
+    fn advance(): int {
+        let code = ord(self.text[self.index]);
+        self.index = self.index + 1;
+        if (code == kLineFeed) {
+            self.line = self.line + 1;
+            self.col = 1;
+        } else {
+            self.col = self.col + utf8Width(code);
+        }
+        return code;
+    }
 
-  /** The `length` characters starting at `at`. */
-  fn slice(at: int, length: int): string {
-    return self.text[at: at + length];
-  }
+    /** The cursor, to be handed back to `since`. */
+    fn mark(): int {
+        return self.index;
+    }
+
+    /** The source between `mark` and the cursor. */
+    fn since(mark: int): string {
+        return self.text[mark: self.index];
+    }
+
+    /** The `length` characters starting at `at`. */
+    fn slice(at: int, length: int): string {
+        return self.text[at: at + length];
+    }
 }

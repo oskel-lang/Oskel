@@ -37,46 +37,46 @@ let kTokenKinds: array = [
 // The keyword spellings, mapped to the kind each one lexes to. The spellings
 // are the keys of `kKeywords` in `src/frontend/lexer.cpp`.
 let kKeywords: map = {
-  "let": "Let",
-  "var": "Var",
-  "const": "Const",
-  "fn": "Fn",
-  "async": "Async",
-  "await": "Await",
-  "spawn": "Spawn",
-  "yield": "Yield",
-  "if": "If",
-  "else": "Else",
-  "while": "While",
-  "do": "Do",
-  "for": "For",
-  "in": "In",
-  "break": "Break",
-  "continue": "Continue",
-  "return": "Return",
-  "import": "Import",
-  "switch": "Switch",
-  "match": "Match",
-  "case": "Case",
-  "default": "Default",
-  "defer": "Defer",
-  "struct": "Struct",
-  "class": "Class",
-  "extends": "Extends",
-  "super": "Super",
-  "interface": "Interface",
-  "trait": "Trait",
-  "implements": "Implements",
-  "enum": "Enum",
-  "native": "Native",
-  "export": "Export",
-  "extern": "Extern",
-  "asm": "Asm",
-  "try": "Try",
-  "catch": "Catch",
-  "true": "True",
-  "false": "False",
-  "nil": "Nil",
+    "let": "Let",
+    "var": "Var",
+    "const": "Const",
+    "fn": "Fn",
+    "async": "Async",
+    "await": "Await",
+    "spawn": "Spawn",
+    "yield": "Yield",
+    "if": "If",
+    "else": "Else",
+    "while": "While",
+    "do": "Do",
+    "for": "For",
+    "in": "In",
+    "break": "Break",
+    "continue": "Continue",
+    "return": "Return",
+    "import": "Import",
+    "switch": "Switch",
+    "match": "Match",
+    "case": "Case",
+    "default": "Default",
+    "defer": "Defer",
+    "struct": "Struct",
+    "class": "Class",
+    "extends": "Extends",
+    "super": "Super",
+    "interface": "Interface",
+    "trait": "Trait",
+    "implements": "Implements",
+    "enum": "Enum",
+    "native": "Native",
+    "export": "Export",
+    "extern": "Extern",
+    "asm": "Asm",
+    "try": "Try",
+    "catch": "Catch",
+    "true": "True",
+    "false": "False",
+    "nil": "Nil",
 };
 
 /**
@@ -87,17 +87,17 @@ let kKeywords: map = {
  * escape named. `line`/`col` are where the piece starts in the source.
  */
 class Part {
-  isExpr: bool;
-  bytes: array;
-  line: int;
-  col: int;
+    isExpr: bool;
+    bytes: array;
+    line: int;
+    col: int;
 
-  fn init(isExpr: bool, bytes: array, line: int, col: int) {
-    self.isExpr = isExpr;
-    self.bytes = bytes;
-    self.line = line;
-    self.col = col;
-  }
+    fn init(isExpr: bool, bytes: array, line: int, col: int) {
+        self.isExpr = isExpr;
+        self.bytes = bytes;
+        self.line = line;
+        self.col = col;
+    }
 }
 
 /**
@@ -109,37 +109,37 @@ class Part {
  * (or binary32, zero-extended) pattern of a `Double`/`Float` literal.
  */
 class Token {
-  kind: string;
-  lexeme: string;
-  line: int;
-  col: int;
-  intValue: int;
-  neg: bool;
-  bits: int;
-  parts: array;
-  doc: string;
-  docLine: int;
-  docCol: int;
-  fileDoc: string;
-  fileDocLine: int;
-  fileDocCol: int;
-  fileDocEndLine: int;
+    kind: string;
+    lexeme: string;
+    line: int;
+    col: int;
+    intValue: int;
+    neg: bool;
+    bits: int;
+    parts: array;
+    doc: string;
+    docLine: int;
+    docCol: int;
+    fileDoc: string;
+    fileDocLine: int;
+    fileDocCol: int;
+    fileDocEndLine: int;
 
-  fn init(kind: string, lexeme: string, line: int, col: int) {
-    self.kind = kind;
-    self.lexeme = lexeme;
-    self.line = line;
-    self.col = col;
-    self.intValue = 0;
-    self.neg = false;
-    self.bits = 0;
-    self.parts = [];
-    self.doc = "";
-    self.docLine = 0;
-    self.docCol = 0;
-    self.fileDoc = "";
-    self.fileDocLine = 0;
-    self.fileDocCol = 0;
-    self.fileDocEndLine = 0;
-  }
+    fn init(kind: string, lexeme: string, line: int, col: int) {
+        self.kind = kind;
+        self.lexeme = lexeme;
+        self.line = line;
+        self.col = col;
+        self.intValue = 0;
+        self.neg = false;
+        self.bits = 0;
+        self.parts = [];
+        self.doc = "";
+        self.docLine = 0;
+        self.docCol = 0;
+        self.fileDoc = "";
+        self.fileDocLine = 0;
+        self.fileDocCol = 0;
+        self.fileDocEndLine = 0;
+    }
 }
