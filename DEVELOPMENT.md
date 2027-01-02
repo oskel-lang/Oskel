@@ -1369,7 +1369,7 @@ reassignment and a class whose method is read as a value (not shared).
       32-bit load/store, immediate `and`/`imul`, immediate shifts, `bsr` and a
       raw `div`. `oskel_print_value` routes `Float`/`Double` through
       `oskel_format_double` into a stack `Scratch` block plus text buffer and
-      writes the returned bytes. `tests/dtoa_test.cpp` maps the emitted code and
+      writes the returned bytes. `tests/unit/dtoa_test.cpp` maps the emitted code and
       compares it with `std::to_chars` over millions of random values;
       `tests/codegen_test.cpp` covers the new encodings byte for byte, and
       `tests/freestanding_test.cpp` prints doubles and floats from a real static
@@ -1615,7 +1615,7 @@ reassignment and a class whose method is read as a value (not shared).
       wrong answer. An array header stays 24 bytes and a map header is 32, so
       `emitTableNew` sizes by kind -- writing the index word into an array
       would land in the next allocation. 120k lookups over 300 keys measure
-      0.006s against 0.053s for the scan; `tests/native_build_map_index.oskl`
+      0.006s against 0.053s for the scan; `tests/100_map_index_threshold.oskl`
       pins the parity with the VM byte for byte.
     - **7c.3h** (done) — the callback-taking and folding array methods:
       `map`, `filter`, `each`, `find`, `any`, `all`, `reduce`, `sum` and `join`.
@@ -2265,13 +2265,13 @@ reassignment and a class whose method is read as a value (not shared).
       scalars and walk only the tail, so supporting it means the eightbyte
       classification in two places (the VM's descriptor stub and the AOT thunk's
       prefix writer), and no C library in the standard library takes that shape:
-      a printf-style API takes scalars. `tests/errors/variadic_struct_prefix.oskl`
+      a printf-style API takes scalars. `tests/errors/variadic_prefix_spill.oskl`
       pins the refusal, so the gap can never become a mis-compiled call, and
       BACKLOG §6 item 45 records it. The clause that follows the function name
       belongs to the host, because the VM marshals with this build's ABI: an
       ABI without struct-by-value (arm64) reports that limitation first, so the
       fixture pins `function 'printf_like':` and
-      `oskel.build_variadic_struct_prefix_error` pins the exact variadic
+      `oskel.build_variadic_prefix_spill_error` pins the exact variadic
       wording against the x86-64 AOT ABI on every host.
     - **7f.15** (done) — callbacks on Windows and Intel macOS. The Microsoft
       x64 body saves the four integer and four SSE argument registers, reads a
