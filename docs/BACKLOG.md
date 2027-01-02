@@ -1384,11 +1384,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       interpreter for the same instruction list; that interpreter, with a
       virtual port space for `in`/`out`, is PHASE 16.5, and until it lands the
       "one file, three modes" story holds for two.
-    - The `.oskc` format is version 11 (version 7 added the asm label
+    - The `.oskc` format is version 12 (version 7 added the asm label
       definitions and the label operand kind; version 8 the scaled index
       register and scale; version 9 the optional explicit memory width; version
       10 the two arena-scope opcodes; version 11 the optional documentation
-      model after the chunk);
+      model after the chunk; version 12 the declared type of every annotated
+      local);
       an older image is rejected rather than decoded with a missing section.
       There is no compatibility reader for older images (the format is still
       pre-1.0).
