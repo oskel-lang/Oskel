@@ -861,7 +861,7 @@ class Parser {
         var seenMethods = {};
         while (!self.check("RBrace")) {
             if (self.check("Eof")) {
-                return self.fail(self.ahead(), "expected '}' to close the class body");
+                return self.failFound(self.ahead(), "expected '}' to close the class body");
             }
             if (self.skipEmptyStatement()) {
                 continue;
@@ -891,10 +891,10 @@ class Parser {
             if (isAsync || self.accept("Fn")) {
                 let methodName = self.consume("Ident", "expected a method name");
                 if (methodName.lexeme == "self") {
-                    return self.fail(methodName, "'self' is reserved inside a class");
+                    return self.failFound(methodName, "'self' is reserved inside a class");
                 }
                 if (isAsync && methodName.lexeme == "init") {
-                    return self.fail(methodName,
+                    return self.failFound(methodName,
                     "'init' cannot be async: the constructor calls it without awaiting");
                 }
                 if (isOverride && methodName.lexeme == "init") {
@@ -909,7 +909,7 @@ class Parser {
                 let params = self.parseParams();
                 for param in params {
                     if (ast.fieldOf(param, "name") == "self") {
-                        return self.fail(methodName, "'self' is reserved inside a class");
+                        return self.failFound(methodName, "'self' is reserved inside a class");
                     }
                 }
                 let ret = self.parseTypeAnnotation(true);
@@ -945,7 +945,7 @@ class Parser {
             }
             let fieldName = self.consume("Ident", "expected a field or a method in the class body");
             if (fieldName.lexeme == "self") {
-                return self.fail(fieldName, "'self' is reserved inside a class");
+                return self.failFound(fieldName, "'self' is reserved inside a class");
             }
             if (seenFields.has(fieldName.lexeme)) {
                 return self.fail(fieldName,
@@ -959,7 +959,7 @@ class Parser {
             }
             info.fields.push(field);
             if (!self.accept("Semicolon") && !self.check("RBrace")) {
-                return self.fail(self.ahead(), "expected ';' or '}' after the class field");
+                return self.failFound(self.ahead(), "expected ';' or '}' after the class field");
             }
         }
         self.consume("RBrace", "expected '}' to close the class body");
@@ -974,7 +974,7 @@ class Parser {
         if (init != nil) {
             for param in ast.paramsOf(init) {
                 if (ast.fieldOf(param, "variadic")) {
-                    return self.fail(keyword,
+                    return self.failFound(keyword,
                     "'init' cannot take a variadic parameter: the constructor forwards its arguments " +
                     "one by one");
                 }
@@ -1662,7 +1662,7 @@ class Parser {
         self.nesting = self.nesting + 1;
         while (!self.check("RBrace")) {
             if (self.check("Eof")) {
-                return self.fail(self.ahead(), "expected '}' to close the block");
+                return self.failFound(self.ahead(), "expected '}' to close the block");
             }
             if (self.skipEmptyStatement()) {
                 continue;
@@ -2241,7 +2241,7 @@ class Parser {
                     // else is an error, because it must be the last one.
                     self.accept("Comma");
                     if (!self.check("RParen")) {
-                        return self.fail(self.ahead(), "a variadic parameter must be the last one");
+                        return self.failFound(self.ahead(), "a variadic parameter must be the last one");
                     }
                     break;
                 }
@@ -2264,7 +2264,7 @@ class Parser {
             return params;
         }
         if (self.check("Gt")) {
-            return self.fail(self.ahead(), "expected a type parameter name");
+            return self.failFound(self.ahead(), "expected a type parameter name");
         }
         while (true) {
             let name = self.consume("Ident", "expected a type parameter name");
@@ -2281,11 +2281,11 @@ class Parser {
                 break;
             }
             if (self.check("Gt")) {
-                return self.fail(self.ahead(), "expected a type parameter name after ','");
+                return self.failFound(self.ahead(), "expected a type parameter name after ','");
             }
         }
         if (!self.accept("Gt")) {
-            return self.failFound(self.ahead(), "expected '>' after the type parameters");
+            return self.failFound(self.ahead(), "expected '>' to close the type arguments");
         }
         return params;
     }
@@ -2855,7 +2855,7 @@ class Parser {
         let token = self.ahead();
         if (token.kind == "Async") {
             if (!self.atLambda(1)) {
-                return self.fail(token, "expected a lambda after 'async'");
+                return self.failFound(token, "expected a lambda after 'async'");
             }
             return self.parseLambda(true);
         }

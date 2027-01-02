@@ -414,7 +414,7 @@ run(SUITE, () => {
         lineAt("fn greet(name) { }\n", "-.stmt.0.param.0"));
         assertEqual("-.stmt.0.param.0\tParam\tname=parts\ttype=string\tvariadic=1",
         lineAt("fn v(parts: string...): int { return 0; }\n", "-.stmt.0.param.0"));
-        assertEqual("a variadic parameter must be the last one",
+        assertEqual("a variadic parameter must be the last one, found 'n'",
         failure("fn v(parts: string..., n: int) { }\n").message);
     });
 
@@ -737,8 +737,8 @@ run(SUITE, () => {
         failure("class P {\n  x: int;\n  x: int;\n}\n").message);
         assertEqual("'x' is both a field and a method of class 'P'",
         failure("class P {\n  x: int;\n  fn x(): int { return 1; }\n}\n").message);
-        assertEqual("'init' cannot be async: the constructor calls it without awaiting",
-        failure("class P {\n  async fn init() {}\n}\n").message);
+        assertEqual("'init' cannot be async: the constructor calls it without awaiting, found " +
+        "'init'", failure("class P {\n  async fn init() {}\n}\n").message);
     });
 
     test("a doc comment on an attribute documents the declaration it decorates", () => {
