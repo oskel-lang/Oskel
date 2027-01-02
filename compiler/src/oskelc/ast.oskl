@@ -545,6 +545,39 @@ fn structField(position: Pos, name: string, type: TypeRef, doc: map): Node {
     return docFields(created, doc);
 }
 
+/**
+ * A `struct Name<T> { field: T; ... }` declaration. It is compile-time
+ * metadata -- a struct value is a plain map -- so the only thing the tree holds
+ * is the shape: the field list, in declaration order, and the type parameters a
+ * generic struct carries.
+ */
+fn structDecl(position: Pos, name: string, typeParams: array, doc: map): Node {
+    let created = at(node("StructDeclStmt"), position);
+    field(created, "name", name);
+    field(created, "typeParams", _joined(typeParams));
+    return docFields(created, doc);
+}
+
+/**
+ * An `enum Name { A, B = 5 }` declaration: a scoped set of integer constants.
+ * A member's value is folded to the `int` the compiler loads at its use, so the
+ * tree carries the value, never the initializer expression.
+ */
+fn enumDecl(position: Pos, name: string, doc: map): Node {
+    let created = at(node("EnumDeclStmt"), position);
+    field(created, "name", name);
+    return docFields(created, doc);
+}
+
+/** One `enum` member: its folded `value` and the position of its name. */
+fn enumMember(position: Pos, name: string, value: int, doc: map): Node {
+    let created = node("EnumMember");
+    field(created, "name", name);
+    field(created, "value", value);
+    field(created, "at", position);
+    return docFields(created, doc);
+}
+
 /** A method signature, as the constructor's metadata records it. */
 fn classMethodSig(name: string, ret: TypeRef, isAsync: bool, params: array): Node {
     let created = node("ClassMethodSig");

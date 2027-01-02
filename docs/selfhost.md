@@ -223,9 +223,9 @@ The gate's corpus is **curated**, in `compiler/tests/ast_corpus.txt`: the files
 the ported grammar covers today. A harness that collected the files the two
 sides happen to agree on would be a tautology, so the list is written down,
 checked to exist and compared in full; it grows with the grammar and never
-shrinks. Eight hundred and thirty-seven files match today (trees up to 153
-lines, doubles by bit pattern, Unicode literals by byte;
-`examples/mandelbrot.oskl`, `benchmarks/arith.oskl` and
+shrinks. Nine hundred and twenty-eight files match today (trees up to 366
+lines, doubles by bit pattern, Unicode literals by byte; the whole
+`std/collections` family, `examples/mandelbrot.oskl`, `benchmarks/arith.oskl` and
 `std/collections/key.oskl` among them) and nothing else is claimed.
 
 The whole list is compared, but not in one command line: a dump is per file, so
@@ -248,7 +248,7 @@ reference and could pass, and the port would carry a wrong tree into the
 checker. The message names the construct that comes next, so a corpus diff is a
 to-do list instead of a puzzle.
 
-Three rules keep the port honest:
+Five rules keep the port honest:
 
 - **The field order is the reference's.** `src/oskelc/ast.oskl` builds each kind
   with the fields `src/frontend/dump.cpp` prints, in that order (`at` first for
@@ -266,6 +266,20 @@ Three rules keep the port honest:
   `--dump-ast` never shows a position relative to the fragment. The sub-parser
   carries a context prefix, which is how the diagnostic reads
   `1:14: in string interpolation: expected an expression, found end of input`.
+- **A diagnostic is the reference's sentence, `, found '<token>'` included.** The
+  C++ parser reports through two paths: `error(token, ...)`, which appends
+  `, found '<token>'` (`end of input` at the `Eof`), and a thrown
+  `CompileError{...}`, which carries the sentence alone. `failFound` and `fail`
+  are that pair, and picking the wrong one is invisible in the corpus -- an
+  accepted program never prints a diagnostic -- so it only shows up as a diff in
+  `tests/errors/`.
+- **A name set is a map, and its membership test is `in`, never `.has()`.** The
+  "already declared" sets are keyed by the name the source wrote, and a map
+  entry shadows a method of the same name: `seenMethods.has(k)` on a set that
+  held a method called `has` called the entry's own value (a `bool`) instead of
+  the method, so a class body with a method or field named `has` -- `std`'s
+  collections are full of them -- crashed the parser instead of parsing. `in`
+  cannot be shadowed. `compiler/tests/parser.oskl` pins it.
 
 `compiler/tests/parser.oskl` (`selfhost_parser_unit`) names each rule the corpus
 only implies: the precedence chain, the position each node carries, the payload
@@ -331,7 +345,7 @@ its own dump and its own differential gate:
   and `;`, over expressions that cover literals, names, the prefix operators,
   the binary chain, the ternary, calls, member access, indexing, grouping,
   **interpolated strings** and **ranges**. The gate is
-  `compiler/tests/ast_corpus.txt` (652 files today, and the list never
+  `compiler/tests/ast_corpus.txt` (928 files today, and the list never
   shrinks).
   A `fn` declaration is part of it: parameters (untyped, annotated, `rest...`),
   the return type and the type grammar it belongs to -- a name, a nullable one,
@@ -401,9 +415,28 @@ its own dump and its own differential gate:
   verification, the `implements` check and the
   `init`-assigns-every-non-nullable-field walk. They reject a program rather
   than shape its tree, so every program that compiles matches, and one that the
-  reference rejects is reported later (BACKLOG §20 item 77 tracks the set). `struct`/`enum`/`interface`,
+  reference rejects is reported later (BACKLOG §20 item 77 tracks the set).
+  `struct`, `enum` and `interface` (with its deprecated `trait` spelling) are
+  declarations too. A `struct` is metadata: the tree keeps the shape -- its
+  `field` records in declaration order, each with its doc comment, and the type
+  parameters a generic one carries -- and the field's `;` is optional before the
+  `}`. An `enum` is folded as it is parsed: a member without `=` continues from
+  the previous one (`A = 5, B, C = A + 2` prints `5`, `6`, `7`), the value must
+  be a folded `int` and must not overflow, and a member name is a constant both
+  while the body is parsed and afterwards, so `const X = RED;` and
+  `const X = Color.RED;` fold -- a name two enums declare is
+  `ambiguous enum member 'A'; write Enum.MEMBER`, and `Color.MEMBER` is resolved
+  through `enumValues`. An `interface` is metadata whose contract is not part of
+  the tree: the reference prints one empty `BlockStmt` at the keyword, so a
+  default method's body is parsed for its diagnostics and then dropped, and the
+  duplicate-method and reserved-`self` checks are the whole of what it reports.
+  What an `implements` *does* with that contract -- injecting the default methods
+  into the class -- is not ported (BACKLOG §20 item 84), and neither is the
+  prescan that makes the reference's name-collision diagnostics possible
+  (item 83). A struct and an enum name a *type*, as a class does.
   `@interface` with the user annotations that need one, `async`/`export`/
-  `native` modifiers and `defer` are still refused by name.
+  `native` modifiers, `defer`, a struct literal (`Point { x: 1 }`) and a generic
+  type argument (`Box<int>`) are still refused by name.
   `extern` landed as a declaration: the block, the implicit-ABI single form and
   the deprecated `extern "C" fn` all produce one `ExternBlockStmt` whose entries
   are bodyless `native` `FnDeclStmt`s, each printed at the **block's** position

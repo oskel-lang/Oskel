@@ -21,19 +21,28 @@
 # parent's `init` (`super(...)`/`super.init(...)`, which stamps
 # `callsSuperInit`). A doc comment documents the declaration its attribute
 # belongs to (`/** ... */\n@MustUse\nfn f`), because the attribute loop is what
-# consumes the token that carries it. `implements` verification, `@interface`
-# and the user annotations that need one, `struct`/`enum`/`interface`,
-# `native`/`extern`/`asm` and `defer` are still refused.
+# consumes the token that carries it. `struct` (with its type parameters and its
+# `field` records), `enum` (every member folded to the int the compiler loads,
+# `Enum.MEMBER` included) and `interface`/`trait` are declarations too: the tree
+# keeps the shape, and an interface is one empty block at the keyword because
+# its contract is not part of the tree. A struct and an enum name a *type*, as a
+# class does. `implements` verification, `@interface` and the user annotations
+# that need one, `native`/`extern`/`asm` and `defer` are still refused, and so is
+# a struct literal (`Point { x: 1 }`), which is the next expression slice.
 #
 # `tests/native_build_uuid.oskl` left this list while an array literal was
 # refused by name, and it is back with the literal, as that removal said it
 # would be.
 benchmarks/arith.oskl
 benchmarks/arrays.oskl
+benchmarks/classes-shared.oskl
+benchmarks/classes.oskl
 benchmarks/fib.oskl
 benchmarks/memory.oskl
 benchmarks/startup.oskl
 benchmarks/strings.oskl
+compiler/src/oskelc/ast.oskl
+compiler/src/oskelc/main.oskl
 compiler/src/oskelc/source.oskl
 compiler/src/oskelc/token.oskl
 compiler/tests/lexer.oskl
@@ -98,6 +107,7 @@ examples/ui/password_field.oskl
 examples/ui/popover.oskl
 examples/ui/reactive.oskl
 examples/ui/search_field.oskl
+examples/ui/select_fuzzy.oskl
 examples/ui/sparkline.oskl
 examples/ui/split_button.oskl
 examples/ui/table_sticky.oskl
@@ -121,7 +131,34 @@ std/bytes.oskl
 std/cli.oskl
 std/clib.oskl
 std/collections.oskl
+std/collections/ArrayList.oskl
+std/collections/Bag.oskl
+std/collections/BitSet.oskl
+std/collections/BlockingQueue.oskl
+std/collections/ConcurrentLinkedQueue.oskl
+std/collections/ConcurrentMap.oskl
+std/collections/CopyOnWriteArrayList.oskl
+std/collections/DelayQueue.oskl
+std/collections/Deque.oskl
+std/collections/Digraph.oskl
+std/collections/Graph.oskl
+std/collections/LinkedBlockingQueue.oskl
+std/collections/LinkedList.oskl
+std/collections/LruCache.oskl
+std/collections/MultiMap.oskl
+std/collections/PriorityBlockingQueue.oskl
+std/collections/PriorityQueue.oskl
+std/collections/Queue.oskl
+std/collections/RingBuffer.oskl
+std/collections/Set.oskl
+std/collections/Stack.oskl
+std/collections/SynchronousQueue.oskl
+std/collections/Table.oskl
+std/collections/Trie.oskl
+std/collections/TrieMap.oskl
+std/collections/UnionFind.oskl
 std/collections/concurrent.oskl
+std/collections/contracts.oskl
 std/collections/key.oskl
 std/compress.oskl
 std/crypto.oskl
@@ -129,14 +166,19 @@ std/crypto/aes.oskl
 std/csv.oskl
 std/ctype.oskl
 std/date.oskl
+std/date/Date.oskl
+std/decimal/BigDecimal.oskl
 std/difflib.oskl
 std/encoding.oskl
+std/event.oskl
 std/ffi.oskl
 std/fmt.oskl
+std/fs/File.oskl
 std/functools.oskl
 std/glob.oskl
 std/hash.oskl
 std/heapq.oskl
+std/http/CookieJar.oskl
 std/http/Request.oskl
 std/http/Response.oskl
 std/http/cookie.oskl
@@ -150,9 +192,11 @@ std/internal/sqlite_bindings.oskl
 std/internal/unicode_tables.oskl
 std/io.oskl
 std/io/StringReader.oskl
+std/io/StringWriter.oskl
 std/io/reader.oskl
 std/io/text.oskl
 std/io/writer.oskl
+std/iter.oskl
 std/itertools.oskl
 std/json.oskl
 std/jwt.oskl
@@ -173,14 +217,17 @@ std/tar.oskl
 std/template.oskl
 std/test.oskl
 std/textwrap.oskl
+std/time.oskl
 std/toml.oskl
 std/totp.oskl
 std/ui.oskl
 std/ui/browser.oskl
+std/ui/theme.oskl
 std/ui/webview.oskl
 std/ui/widgets/Component.oskl
 std/ui/widgets/Event.oskl
 std/ui/widgets/MenuItem.oskl
+std/ui/widgets/contracts.oskl
 std/ui/widgets/internal.oskl
 std/ui/window.oskl
 std/unicode.oskl
@@ -201,6 +248,7 @@ tests/08_constants.oskl
 tests/09_lambdas.oskl
 tests/100_map_index_threshold.oskl
 tests/101_std_sql.oskl
+tests/102_shared_method_table.oskl
 tests/103_lambda_inference.oskl
 tests/104_std_sql_builder.oskl
 tests/10_closure_scopes.oskl
@@ -267,12 +315,14 @@ tests/190_std_shlex.oskl
 tests/191_std_difflib.oskl
 tests/192_std_jwt.oskl
 tests/193_std_totp.oskl
+tests/194_std_lang_string.oskl
 tests/20_variadic.oskl
 tests/21_std_math.oskl
 tests/22_slicing.oskl
 tests/23_pcall.oskl
 tests/29_extern_c.oskl
 tests/30_ffi_ptr.oskl
+tests/31_ffi_struct.oskl
 tests/32_ffi_callback.oskl
 tests/33_extern_single.oskl
 tests/35_must_use.oskl
@@ -302,6 +352,7 @@ tests/61_class_field_typo.oskl
 tests/66_std_os_sys.oskl
 tests/67_std_bytes.oskl
 tests/68_std_decimal.oskl
+tests/69_interfaces.oskl
 tests/74_std_uuid.oskl
 tests/75_std_url.oskl
 tests/76_std_cli.oskl
@@ -345,6 +396,8 @@ tests/check/call_argument_type_error.oskl
 tests/check/call_arguments_ok.oskl
 tests/check/call_arity_error.oskl
 tests/check/call_variadic_argument_error.oskl
+tests/check/ffi_callback_struct_return.oskl
+tests/check/ffi_memory_struct.oskl
 tests/check/missing_import.oskl
 tests/check/ok.oskl
 tests/check/sdl_import.oskl
@@ -361,6 +414,7 @@ tests/cxxbind/skia_test.oskl
 tests/cxxbind/skia_window_test.oskl
 tests/errors/ambiguous_wildcard.oskl
 tests/errors/annotation_import_private.oskl
+tests/errors/async_init.oskl
 tests/errors/async_replace_method.oskl
 tests/errors/attribute_before_let.oskl
 tests/errors/braceless_body_two_statements.oskl
@@ -372,6 +426,8 @@ tests/errors/class_duplicate.oskl
 tests/errors/class_duplicate_field.oskl
 tests/errors/class_duplicate_method.oskl
 tests/errors/class_field_type_binding.oskl
+tests/errors/class_field_type_chained.oskl
+tests/errors/class_field_type_from_call.oskl
 tests/errors/class_field_type_self.oskl
 tests/errors/class_malformed_after_use.oskl
 tests/errors/class_method_reassign_arity.oskl
@@ -380,8 +436,12 @@ tests/errors/class_method_return_type.oskl
 tests/errors/class_not_top_level.oskl
 tests/errors/class_override_arity.oskl
 tests/errors/class_override_async.oskl
+tests/errors/class_self_method.oskl
+tests/errors/class_self_param.oskl
+tests/errors/class_self_reserved.oskl
 tests/errors/class_super_outside.oskl
 tests/errors/class_super_without_parent.oskl
+tests/errors/class_variadic_init.oskl
 tests/errors/const_no_init.oskl
 tests/errors/const_non_constant.oskl
 tests/errors/const_reassign.oskl
@@ -399,7 +459,17 @@ tests/errors/deprecated_unknown_field.oskl
 tests/errors/division_by_zero.oskl
 tests/errors/do_while_missing_paren.oskl
 tests/errors/do_while_missing_while.oskl
+tests/errors/enum_different_types.oskl
+tests/errors/enum_duplicate_member.oskl
+tests/errors/enum_float_value.oskl
 tests/errors/enum_import_unknown_member.oskl
+tests/errors/enum_int_assign.oskl
+tests/errors/enum_malformed_after_use.oskl
+tests/errors/enum_member_assign.oskl
+tests/errors/enum_nested.oskl
+tests/errors/enum_nonconstant.oskl
+tests/errors/enum_overflow.oskl
+tests/errors/enum_unknown_member.oskl
 tests/errors/extern_bad_abi.oskl
 tests/errors/extern_callback_param_type.oskl
 tests/errors/extern_callback_return.oskl
@@ -409,6 +479,7 @@ tests/errors/extern_not_fn.oskl
 tests/errors/extern_single_nested.oskl
 tests/errors/extern_single_string_return.oskl
 tests/errors/extern_single_with_body.oskl
+tests/errors/extern_struct_too_large.oskl
 tests/errors/extern_symbol_not_found.oskl
 tests/errors/extern_unsupported_type.oskl
 tests/errors/extern_variadic.oskl
@@ -445,6 +516,7 @@ tests/errors/mods/a.oskl
 tests/errors/mods/b.oskl
 tests/errors/mods/externdouble.oskl
 tests/errors/mods/externint.oskl
+tests/errors/mods/zoo.oskl
 tests/errors/module_not_found.oskl
 tests/errors/narrowing_do_while_body.oskl
 tests/errors/narrowing_loop_scope.oskl
@@ -466,6 +538,10 @@ tests/errors/slice_assignment.oskl
 tests/errors/slice_not_sliceable.oskl
 tests/errors/slice_step_zero.oskl
 tests/errors/std/foo.oskl
+tests/errors/struct_duplicate_field.oskl
+tests/errors/struct_import_conflict.oskl
+tests/errors/struct_missing_brace.oskl
+tests/errors/struct_not_top_level.oskl
 tests/errors/surrogate_escape.oskl
 tests/errors/type_double_not_float.oskl
 tests/errors/type_float_literal_not_int.oskl
@@ -481,6 +557,8 @@ tests/errors/unicode_escape_above_max.oskl
 tests/errors/unicode_escape_short.oskl
 tests/errors/unicode_escape_surrogate.oskl
 tests/errors/union_in_extern.oskl
+tests/errors/union_in_struct.oskl
+tests/errors/union_member_assign.oskl
 tests/errors/union_member_error.oskl
 tests/errors/union_member_missing.oskl
 tests/errors/union_narrow_escapes.oskl
@@ -489,6 +567,8 @@ tests/errors/union_nil_not_nullable.oskl
 tests/errors/union_no_member.oskl
 tests/errors/union_void_member.oskl
 tests/errors/unknown_attribute.oskl
+tests/errors/variadic_not_last.oskl
+tests/errors/variadic_prefix_spill.oskl
 tests/errors/void_returns_value.oskl
 tests/errors/void_variable.oskl
 tests/errors/wrong_argument_count.oskl
@@ -502,15 +582,19 @@ tests/filecheck/list_tests.oskl
 tests/filecheck/overflow_warning.oskl
 tests/filecheck/parse_error.oskl
 tests/filecheck/semicolon_after_block.oskl
+tests/filecheck/semicolon_after_decl.oskl
 tests/filecheck/semicolon_after_method.oskl
+tests/filecheck/trait_deprecated.oskl
 tests/filecheck/type_error.oskl
 tests/fuzz/corpus/seed_class.oskl
 tests/fuzz/corpus/seed_lambda.oskl
 tests/fuzz/corpus/seed_string.oskl
+tests/gc_probe_sample.oskl
 tests/import_short_name_conflict.oskl
 tests/ir_emitter_closures.oskl
 tests/ir_emitter_collections.oskl
 tests/ir_emitter_registers.oskl
+tests/ir_emitter_runtime.oskl
 tests/ir_emitter_scalar.oskl
 tests/ir_emitter_variadic.oskl
 tests/json_large.oskl
@@ -529,6 +613,8 @@ tests/modules/helper2.oskl
 tests/modules/import_diamond_leaf.oskl
 tests/modules/import_diamond_middle.oskl
 tests/modules/import_diamond_top.oskl
+tests/modules/inheritance_animal.oskl
+tests/modules/interface_geom.oskl
 tests/modules/legacy.oskl
 tests/modules/nested.oskl
 tests/modules/other.oskl
@@ -539,6 +625,7 @@ tests/modules/util.oskl
 tests/modules/wilduser.oskl
 tests/myapp/utils.oskl
 tests/native_build_arena_chunk_unmap.oskl
+tests/native_build_arena_debug.oskl
 tests/native_build_arena_growth.oskl
 tests/native_build_arena_release.oskl
 tests/native_build_arena_reuse.oskl
@@ -610,9 +697,14 @@ tests/native_build_extern_callback_stored.oskl
 tests/native_build_extern_callback_wx.oskl
 tests/native_build_extern_hosted.oskl
 tests/native_build_extern_hosted_windows.oskl
+tests/native_build_extern_many_args.oskl
+tests/native_build_extern_memory_struct.oskl
 tests/native_build_extern_ptr_return.oskl
+tests/native_build_extern_struct.oskl
+tests/native_build_extern_struct_win64.oskl
 tests/native_build_extern_variadic.oskl
 tests/native_build_extern_variadic_mixed.oskl
+tests/native_build_field_ic.oskl
 tests/native_build_files.oskl
 tests/native_build_fmt.oskl
 tests/native_build_for_in.oskl
@@ -629,12 +721,14 @@ tests/native_build_input.oskl
 tests/native_build_int_array.oskl
 tests/native_build_int_const_operand.oskl
 tests/native_build_int_fast_path.oskl
+tests/native_build_interfaces.oskl
 tests/native_build_io.oskl
 tests/native_build_iter.oskl
 tests/native_build_itertools.oskl
 tests/native_build_join_large.oskl
 tests/native_build_json.oskl
 tests/native_build_jwt.oskl
+tests/native_build_lang_string.oskl
 tests/native_build_link_data.oskl
 tests/native_build_link_except.oskl
 tests/native_build_link_init.oskl
@@ -653,6 +747,7 @@ tests/native_build_loop_local.oskl
 tests/native_build_loop_registers.oskl
 tests/native_build_map_access.oskl
 tests/native_build_map_hash.oskl
+tests/native_build_map_literal.oskl
 tests/native_build_map_methods.oskl
 tests/native_build_math.oskl
 tests/native_build_math_pure.oskl
@@ -774,6 +869,7 @@ tests/native_build_unset_global_fn.oskl
 tests/native_build_upvalue_capture.oskl
 tests/native_build_url.oskl
 tests/native_build_uuid.oskl
+tests/native_build_variadic_prefix.oskl
 tests/native_build_wasm_arena_release.oskl
 tests/native_build_wasm_args.oskl
 tests/native_build_wasm_errors.oskl
