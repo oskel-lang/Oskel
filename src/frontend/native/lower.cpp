@@ -20,6 +20,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1262,6 +1263,20 @@ struct GlobalSlots {
   // compiler's shape for "resolve the host binding", not a use of the value, so
   // it must not trip the unset check when the binding has no stub (PHASE 7f.1).
   std::unordered_set<std::string> hostBindings;
+  // The builtins a proto the image runs actually reads. It is the *only* set
+  // that seeds a builtin's closure at startup and the only one whose body is
+  // emitted (`extras.usedBuiltins`), because the two must agree exactly: a slot
+  // seeded without its body is an unbound label, and a body emitted for a name
+  // nothing reads is dead weight (the freestanding libm alone is tens of
+  // kilobytes). A host binding's slot is not this: a module body nothing uses
+  // declares `native fn sin` and so on, and those names get a slot only because
+  // the declaration writes one.
+  std::unordered_set<std::string> seededBuiltins;
+  // The host bindings the chunk declares and never resolves: a `native fn` (or
+  // `extern "C"`) the target has no stub for, read only by the declaration that
+  // binds it. Their slots are filled with `nil` at entry, so the declaration
+  // read -- which is not a use -- answers a value instead of failing at load.
+  std::vector<std::string> nilSeeded;
 };
 
 // The name of the hidden global that holds the `mt19937_64` state for
@@ -1873,6 +1888,8 @@ std::vector<AotExternThunk> collectExternThunks(
 }
 
 GlobalSlots collectGlobals(const std::vector<const Bytecode*>& protos,
+                           const std::unordered_set<const Bytecode*>& reachable,
+                           const std::unordered_set<std::string>& neededGlobals,
                            const std::unordered_map<std::string, CodeGen::Label>& builtins,
                            const std::unordered_set<std::string>& resolvedExterns,
                            const std::unordered_map<std::string, std::string>& rejectedExterns) {
@@ -1903,11 +1920,20 @@ GlobalSlots collectGlobals(const std::vector<const Bytecode*>& protos,
   // it needs a slot only when the program reads it. It is pre-assigned first so
   // a user binding (`var print = ...`) reuses the same slot and shadows the
   // builtin, exactly like the hosted engine's "install, then run" order.
+  //
+  // The read has to come from a proto the program can run: an unused module
+  // body declares `native fn sqrt`/`sin`/... and names them, and seeding those
+  // slots would carry every one of their bodies into the image (the libm the
+  // freestanding target emits is tens of kilobytes) for a program that calls
+  // none of them.
   for (const Bytecode* proto : protos) {
+    if (reachable.count(proto) == 0) continue;
     for (const Instruction& instr : proto->code) {
       if (instr.op != OpCode::GETGLOBAL) continue;
       const std::string& name = nameOf(*proto, instr.b);
       if (builtins.find(name) == builtins.end()) continue;
+      if (neededGlobals.count(name) == 0) continue;
+      globals.seededBuiltins.insert(name);
       if (globals.slotOfName.find(name) != globals.slotOfName.end()) continue;
       globals.slotOfName[name] = globals.count++;
     }
@@ -1946,7 +1972,13 @@ GlobalSlots collectGlobals(const std::vector<const Bytecode*>& protos,
       globals.slotOfName[name] = globals.count++;
     }
   }
+  // A read in a proto nothing can call is not a read of the image: the body is
+  // emitted as a stub (or, for a module body, as an empty table), so it never
+  // touches a slot. Reporting one here would make an unused module that names a
+  // builtin the target does not seed (or an unseeded host binding) fail a build
+  // that never calls it.
   for (const Bytecode* proto : protos) {
+    if (reachable.count(proto) == 0) continue;
     for (const Instruction& instr : proto->code) {
       if (instr.op != OpCode::GETGLOBAL) continue;
       const std::string& name = nameOf(*proto, instr.b);
@@ -1973,6 +2005,7 @@ GlobalSlots collectGlobals(const std::vector<const Bytecode*>& protos,
   // lowerer reads the use instead of reconstructing it from the code.
   std::unordered_set<std::string> usedNatives;
   for (const Bytecode* proto : protos) {
+    if (reachable.count(proto) == 0) continue;
     for (const std::string& name : proto->nativeUses) usedNatives.insert(name);
   }
   std::unordered_map<std::string, int> declarations;
@@ -2017,20 +2050,208 @@ void collectProtos(const Bytecode& proto, std::vector<const Bytecode*>& out) {
   }
 }
 
-// The protos the program can actually run. A module body is an import root (its
-// name carries the module path); a function body is reachable only when a
-// reachable proto reads its global, reaches it through a module table name, or
-// creates it as a local closure. A `CLOSURE` that is only the declaration of a
-// never-read global is not a use, which is what removes an unused standard
-// library function from the image.
-std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
-                                                    const std::vector<const Bytecode*>& protos) {
+// Defined with the other instruction predicates below; the binding scan needs
+// it before its definition.
+bool instrReadsReg(const Instruction& in, int reg);
+
+// Whether the read at `index` is part of an import binding.
+//
+// The compiler materializes an `import` as a read of the module table that is
+// only *stored*: in a global (`import m as x;` and every name a `.*` or a
+// selective import binds), or into a namespace table (`import a.b;`, which
+// inserts the table under `a`). A binding is not a use. What the program names
+// later is a separate read of the alias, and that read is what makes the export
+// -- and the module body that built the table -- reachable.
+bool isImportBindingRead(const Bytecode& proto, std::size_t index) {
+  // The store need not be the next instruction: `import a.b;` builds the `a`
+  // namespace table between the read and the insert it feeds (`GETGLOBAL
+  // $module$a.b; NEWTABLE; SETGLOBAL a; SETTABLE table, a, "b"`). Every
+  // instruction in between touches other registers, so the scan walks forward
+  // to the first one that reads the value, and refuses a read that a write
+  // gets to first.
+  constexpr std::size_t kWindow = 8;
+  const int value = proto.code[index].a;
+  for (std::size_t j = index + 1; j < proto.code.size() && j <= index + kWindow; ++j) {
+    const Instruction& next = proto.code[j];
+    if (!instrReadsReg(next, value)) {
+      if (writesRegister(next, value)) return false;
+      continue;
+    }
+    if ((next.op == OpCode::SETGLOBAL || next.op == OpCode::SETTABLE) && next.a == value) {
+      return true;
+    }
+    if (next.op != OpCode::GETTABLE || next.b != value) return false;
+    // A member: bound to a name, inserted into a namespace table, or used.
+    for (std::size_t k = j + 1; k < proto.code.size() && k <= j + kWindow; ++k) {
+      const Instruction& store = proto.code[k];
+      if (!instrReadsReg(store, next.a)) {
+        if (writesRegister(store, next.a)) return false;
+        continue;
+      }
+      return (store.op == OpCode::SETGLOBAL || store.op == OpCode::SETTABLE) && store.a == next.a;
+    }
+    return false;
+  }
+  return false;
+}
+
+// Whether running a proto can only build values it owns.
+//
+// A module body that passes this test is a declaration list: it allocates its
+// export table, fills it from local closures and constants, and returns it.
+// Running it is observable only through that table, so an image can leave it
+// out when nothing reads the table, and an unused `import` then costs nothing.
+// The test is deliberately conservative -- a body that writes a global outside
+// its own `$imp$` import aliases, writes through a value it did not create, or
+// calls anything but a value-producing builtin (or one of its own side-effect
+// free functions) is kept, because running it may be the point.
+//
+// `ownsItsTables` is the module body's own rule and is not applied to a child
+// proto: a function writes into its parameters by design (a class's field
+// builder fills the instance it is handed), while a top-level statement that
+// writes into a table it read from somewhere is exactly the load-time effect
+// this analysis must not drop.
+bool protoIsSideEffectFree(const Bytecode& fn, bool ownsItsTables,
+                           std::unordered_set<const Bytecode*>& visiting) {
+  if (!visiting.insert(&fn).second) return true;  // recursion: assume the best
+  std::unordered_set<int> created;
+  bool pure = true;
+  for (std::size_t i = 0; i < fn.code.size() && pure; ++i) {
+    const Instruction& ins = fn.code[i];
+    switch (ins.op) {
+      case OpCode::SETGLOBAL: {
+        const std::string* name = nullptr;
+        if (ins.b >= 0 && static_cast<std::size_t>(ins.b) < fn.constants.size() &&
+            fn.constants[static_cast<std::size_t>(ins.b)].isStr()) {
+          name = &fn.constants[static_cast<std::size_t>(ins.b)].asStr();
+        }
+        pure = name != nullptr && name->rfind("$imp$", 0) == 0;
+        break;
+      }
+      case OpCode::SETUPVAL:
+        pure = false;
+        break;
+      case OpCode::SETTABLE:
+        pure = !ownsItsTables || created.count(ins.b) != 0;
+        break;
+      case OpCode::CALL: {
+        pure = false;
+        for (std::size_t j = i; j-- > 0 && i - j <= 8;) {
+          const Instruction& writer = fn.code[j];
+          if (!writesRegister(writer, ins.a)) continue;
+          if (writer.op == OpCode::GETGLOBAL && writer.b >= 0 &&
+              static_cast<std::size_t>(writer.b) < fn.constants.size()) {
+            const Value& name = fn.constants[static_cast<std::size_t>(writer.b)];
+            pure = name.isStr() && builtinHasNoSideEffects(name.asStr());
+          } else if (writer.op == OpCode::CLOSURE && writer.b >= 0 &&
+                     static_cast<std::size_t>(writer.b) < fn.children.size() &&
+                     fn.children[static_cast<std::size_t>(writer.b)]) {
+            pure = protoIsSideEffectFree(*fn.children[static_cast<std::size_t>(writer.b)], false,
+                                         visiting);
+          }
+          break;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    if (writesRegister(ins, ins.a)) {
+      if (ins.op == OpCode::NEWTABLE || ins.op == OpCode::CLOSURE || ins.op == OpCode::LOADK ||
+          ins.op == OpCode::CALL) {
+        created.insert(ins.a);
+      } else {
+        created.erase(ins.a);
+      }
+    }
+  }
+  visiting.erase(&fn);
+  return pure;
+}
+
+// The protos the program can actually run.
+//
+// A function body is reachable only when a reachable proto reads its global,
+// reaches it through a module table name, or creates it as a local closure. A
+// `CLOSURE` that is only the declaration of a never-read global is not a use,
+// which is what removes an unused standard library function from the image.
+//
+// A module body is reachable when something can read what it builds -- its
+// table, a name an import bound from it, or a member reached through a
+// namespace -- or when running it has an effect of its own
+// (`protoIsSideEffectFree`). The import statement alone is not enough: binding
+// a name the program never reads is what an unused `import` does, and it must
+// not carry the module's body, its functions or the builtins they name into the
+// image. A module body that stays out is emitted as an empty table
+// (`emitFunctionBodies`), so the bindings the compiler emitted still read a
+// value of the right shape.
+//
+// `moduleBodies` answers the path of every module body it recognised, keyed by
+// proto; the caller needs it to emit that empty table and to know which protos
+// are module bodies at all. `neededGlobals` answers the names a reachable proto
+// actually reads, which is what decides whether a builtin's slot is seeded: a
+// `native fn` declaration reads its own name, so seeding every declared name
+// would carry the freestanding libm (tens of kilobytes) into an image that
+// calls `abs` and nothing else.
+std::unordered_set<const Bytecode*> reachableProtos(
+    const Bytecode& root, const std::vector<const Bytecode*>& protos,
+    std::unordered_map<const Bytecode*, std::string>& moduleBodies,
+    std::unordered_set<std::string>& neededGlobals) {
   auto constantName = [](const Bytecode& p, int index) -> const std::string* {
     if (index < 0 || static_cast<std::size_t>(index) >= p.constants.size()) return nullptr;
     const Value& value = p.constants[static_cast<std::size_t>(index)];
     return value.isStr() ? &value.asStr() : nullptr;
   };
   auto localKey = [](const Bytecode* p, int slot) { return std::make_pair(p, slot); };
+
+  // The names the program declares as host bindings (`native fn`, `extern "C"`).
+  // A declaration compiles to `GETGLOBAL N; SETLOCAL slot`, which is the
+  // compiler's shape for "resolve the binding", not a use of its value: what the
+  // program does with the slot -- export it, call it -- is what decides whether
+  // the name has to exist in the image.
+  std::unordered_set<std::string> hostBindingNames;
+  for (const Bytecode* p : protos) {
+    for (const ExternSymbol& symbol : p->externs) hostBindingNames.insert(symbol.name);
+    for (const std::string& name : p->nativeFns) hostBindingNames.insert(name);
+  }
+  // A `native fn` is scoped to the module that declares it: the body binds it to
+  // a local and exports it, so the read belongs to *that* proto. A read of the
+  // same name anywhere else is a use of whatever the program put in the slot.
+  const auto declaresHere = [](const Bytecode& p, const std::string& name) {
+    for (const ExternSymbol& symbol : p.externs) {
+      if (symbol.name == name) return true;
+    }
+    for (const std::string& declared : p.nativeFns) {
+      if (declared == name) return true;
+    }
+    return false;
+  };
+  // The module exports a reachable proto reads, as `(module, member)`: the
+  // member of a namespace (`std.math.sin`), or a name an import bound.
+  std::set<std::pair<std::string, std::string>> usedExports;
+
+  // The module bodies: the children `materializeModule` created in the root
+  // chunk, recognised by the `CLOSURE; CALL; SETGLOBAL $module$<path>` shape an
+  // import leaves behind. A proto's *name* is not the test: a class method is
+  // named `<Class>.<method>`, and a single-segment module has no dot at all.
+  std::unordered_map<std::string, const Bytecode*> moduleBodyOf;
+  for (std::size_t i = 2; i < root.code.size(); ++i) {
+    const Instruction& set = root.code[i];
+    if (set.op != OpCode::SETGLOBAL) continue;
+    const std::string* name = constantName(root, set.b);
+    if (name == nullptr || name->rfind("$module$", 0) != 0) continue;
+    const Instruction& call = root.code[i - 1];
+    const Instruction& closure = root.code[i - 2];
+    if (call.op != OpCode::CALL || call.a != set.a) continue;
+    if (closure.op != OpCode::CLOSURE || closure.a != set.a || closure.b < 0 ||
+        static_cast<std::size_t>(closure.b) >= root.children.size()) {
+      continue;
+    }
+    const Bytecode* body = root.children[static_cast<std::size_t>(closure.b)].get();
+    if (body == nullptr) continue;
+    moduleBodyOf[name->substr(8)] = body;
+    moduleBodies[body] = name->substr(8);
+  }
 
   std::unordered_map<std::string, const Bytecode*> functionOfGlobal;
   std::map<std::pair<const Bytecode*, int>, const Bytecode*> functionOfLocal;
@@ -2119,35 +2340,57 @@ std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
     moduleExport[{entry.first.first->name, entry.second}] = target;
     functionOfExport["$imp$" + entry.first.first->name + "$" + entry.second] = target;
   }
+  // The globals an import binds a module's table or one of its members to:
+  // `SETGLOBAL G = GETGLOBAL $module$M` (an alias, or the root of a namespace)
+  // and `SETGLOBAL G = GETTABLE (GETGLOBAL $module$M) "name"` (a `.*` or a
+  // selective name). A read of such a global is a use of the module.
+  std::unordered_map<std::string, std::string> moduleAlias;
+  // The member an alias was bound from, when the binding named one: `import
+  // std.math.*;` binds `sin` to `{std.math, sin}`, which is what tells the
+  // seeding pass that reading `sin` needs that member's body.
+  std::map<std::string, std::pair<std::string, std::string>> moduleAliasMember;
   // An importer binds a module member to a hidden alias:
   // `GETGLOBAL $module$M; GETTABLE ... "name"; SETGLOBAL $imp$I$name`.
   // Follow that shape so a call through the alias reaches the member's body.
   for (const Bytecode* p : protos) {
     for (std::size_t i = 0; i < p->code.size(); ++i) {
       const Instruction& get = p->code[i];
-      if (get.op != OpCode::GETTABLE || get.c >= 0) continue;
-      const std::string* member = constantName(*p, -get.c - 1);
+      if (get.op != OpCode::GETGLOBAL) continue;
+      const std::string* table = constantName(*p, get.b);
+      if (table == nullptr || table->rfind("$module$", 0) != 0) continue;
+      const std::string module = table->substr(8);
+      if (i + 1 >= p->code.size()) continue;
+      const Instruction& next = p->code[i + 1];
+      if (next.op == OpCode::SETGLOBAL && next.a == get.a) {
+        if (const std::string* alias = constantName(*p, next.b)) moduleAlias[*alias] = module;
+        continue;
+      }
+      if (next.op != OpCode::GETTABLE || next.b != get.a || next.c >= 0) continue;
+      const std::string* member = constantName(*p, -next.c - 1);
       if (member == nullptr) continue;
-      std::string module;
-      for (std::size_t j = i; j-- > 0 && i - j <= 4;) {
-        if (!writesRegister(p->code[j], get.b)) continue;
-        if (p->code[j].op == OpCode::GETGLOBAL) {
-          const std::string* table = constantName(*p, p->code[j].b);
-          if (table != nullptr && table->rfind("$module$", 0) == 0) {
-            module = table->substr(8);
+      // The member is a value even when it is not a function (a constant, a
+      // native fn), so the alias records it before the function lookup.
+      for (std::size_t j = i + 2; j < p->code.size() && j <= i + 3; ++j) {
+        const Instruction& set = p->code[j];
+        if (!writesRegister(set, next.a)) continue;
+        if (set.op == OpCode::SETGLOBAL) {
+          if (const std::string* alias = constantName(*p, set.b)) {
+            moduleAlias[*alias] = module;
+            moduleAliasMember[*alias] = {module, *member};
           }
         }
         break;
       }
-      if (module.empty()) continue;
       auto target = moduleExport.find({module, *member});
       if (target == moduleExport.end()) continue;
-      for (std::size_t j = i + 1; j < p->code.size() && j <= i + 3; ++j) {
+      for (std::size_t j = i + 2; j < p->code.size() && j <= i + 3; ++j) {
         const Instruction& set = p->code[j];
-        if (!writesRegister(set, get.a)) continue;
+        if (!writesRegister(set, next.a)) continue;
         if (set.op == OpCode::SETGLOBAL) {
           if (const std::string* alias = constantName(*p, set.b)) {
             functionOfExport[*alias] = target->second;
+            moduleAlias[*alias] = module;
+            moduleAliasMember[*alias] = {module, *member};
           }
         }
         break;
@@ -2219,12 +2462,20 @@ std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
   }
   std::unordered_set<const Bytecode*> reachable;
   reachable.insert(&root);
-
-  for (const Bytecode* p : protos) {
-    if (p != &root && p->name.find('.') != std::string::npos && p->name.rfind('<', 0) != 0) {
-      reachable.insert(p);
+  bool changed = true;
+  // A module body that is not a pure declaration list runs on import whatever
+  // the program does with it, so it is live from the start.
+  for (const auto& entry : moduleBodyOf) {
+    std::unordered_set<const Bytecode*> visiting;
+    if (!protoIsSideEffectFree(*entry.second, true, visiting)) {
+      reachable.insert(entry.second);
     }
   }
+  const auto useModule = [&](const std::string& path) {
+    auto body = moduleBodyOf.find(path);
+    if (body == moduleBodyOf.end()) return;
+    if (reachable.insert(body->second).second) changed = true;
+  };
   for (const ExportedFunction& fn : root.exportedFns) {
     auto it = functionOfGlobal.find(fn.name);
     if (it != functionOfGlobal.end()) reachable.insert(it->second);
@@ -2252,7 +2503,6 @@ std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
     return nullptr;
   };
 
-  bool changed = true;
   while (changed) {
     changed = false;
     for (const Bytecode* p : protos) {
@@ -2263,6 +2513,9 @@ std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
       }
       std::unordered_map<int, std::string> pathOf;
       std::unordered_map<int, std::string> localPath;
+      // The registers that hold a module table read out of its hidden global.
+      // A `GETTABLE` on one of them is the import binding, not a use.
+      std::unordered_set<int> hidden;
       const auto aliasPath = [&](const std::string& name) {
         auto known = globalPath.find(name);
         if (known != globalPath.end()) return known->second;
@@ -2277,12 +2530,31 @@ std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
         const Instruction& ins = p->code[i];
         if (ins.op == OpCode::GETGLOBAL) {
           const std::string* name = constantName(*p, ins.b);
-          if (name != nullptr) {
-            pathOf[ins.a] = aliasPath(*name);
-          } else {
+          hidden.erase(ins.a);
+          if (name == nullptr) {
             pathOf.erase(ins.a);
+            continue;
           }
-          if (name == nullptr) continue;
+          pathOf[ins.a] = aliasPath(*name);
+          const bool moduleTable = name->rfind("$module$", 0) == 0;
+          const bool binding = moduleTable && isImportBindingRead(*p, i);
+          // `native fn sin` inside a module body reads its own name to bind it
+          // to a local. That is a declaration, not a use: it must not be
+          // attributed to an importer's alias of the same name, and the local
+          // (not the read) is what decides whether the name is needed.
+          const bool declaration = !moduleTable && i + 1 < p->code.size() &&
+                                   p->code[i + 1].op == OpCode::SETLOCAL &&
+                                   p->code[i + 1].a == ins.a && declaresHere(*p, *name);
+          if (moduleTable) hidden.insert(ins.a);
+          if (moduleTable && !binding) useModule(name->substr(8));
+          if (!declaration) {
+            auto alias = moduleAlias.find(*name);
+            if (alias != moduleAlias.end()) useModule(alias->second);
+            if (!binding) {
+              auto member = moduleAliasMember.find(*name);
+              if (member != moduleAliasMember.end()) usedExports.insert(member->second);
+            }
+          }
           const Bytecode* target = nullptr;
           auto global = functionOfGlobal.find(*name);
           if (global != functionOfGlobal.end()) {
@@ -2321,35 +2593,110 @@ std::unordered_set<const Bytecode*> reachableProtos(const Bytecode& root,
         } else if (ins.op == OpCode::GETTABLE) {
           auto baseIt = pathOf.find(ins.b);
           const std::string* member = ins.c < 0 ? constantName(*p, -ins.c - 1) : nullptr;
+          const bool fromModuleTable = hidden.count(ins.b) != 0;
           if (baseIt != pathOf.end() && member != nullptr) {
             const std::string base = baseIt->second;
             const std::string full = base + "." + *member;
-            auto direct = moduleExport.find({base, *member});
-            if (direct != moduleExport.end() && reachable.insert(direct->second).second) {
-              changed = true;
-            }
-            const std::size_t dot = full.rfind('.');
-            if (dot != std::string::npos) {
-              auto chained = moduleExport.find({full.substr(0, dot), full.substr(dot + 1)});
-              if (chained != moduleExport.end() && reachable.insert(chained->second).second) {
+            // Reaching a module through a namespace -- the table itself
+            // (`std.math`) or a member of it (`std.math.sqrt`) -- is a use. A
+            // read of the hidden table is not: the compiler emits that one to
+            // fill a binding, and the binding's own reads decide.
+            if (!fromModuleTable) {
+              if (moduleBodyOf.count(base) != 0) {
+                useModule(base);
+                usedExports.insert({base, *member});
+              }
+              if (moduleBodyOf.count(full) != 0) useModule(full);
+              auto direct = moduleExport.find({base, *member});
+              if (direct != moduleExport.end() && reachable.insert(direct->second).second) {
                 changed = true;
+              }
+              const std::size_t dot = full.rfind('.');
+              if (dot != std::string::npos) {
+                auto chained = moduleExport.find({full.substr(0, dot), full.substr(dot + 1)});
+                if (chained != moduleExport.end() && reachable.insert(chained->second).second) {
+                  changed = true;
+                }
               }
             }
             pathOf[ins.a] = full;
           } else {
             pathOf.erase(ins.a);
           }
+          hidden.erase(ins.a);
         } else if (ins.op == OpCode::CLOSURE && ins.b >= 0 &&
                    static_cast<std::size_t>(ins.b) < p->children.size()) {
           const Bytecode* child = p->children[static_cast<std::size_t>(ins.b)].get();
-          if (declaredChildren.count(child) == 0 && reachable.insert(child).second) {
+          // The chunk creates the closure of every module it loads; that is the
+          // import, not a use of the module.
+          if (declaredChildren.count(child) == 0 && moduleBodies.count(child) == 0 &&
+              reachable.insert(child).second) {
             changed = true;
           }
         }
         if (ins.op != OpCode::GETGLOBAL && ins.op != OpCode::GETTABLE &&
             writesRegister(ins, ins.a)) {
           pathOf.erase(ins.a);
+          hidden.erase(ins.a);
         }
+      }
+    }
+  }
+
+  // The locals a reachable closure captures from its parent's frame. A module
+  // body binds each `native fn` to a local and exports it, and a function of the
+  // same module reads that binding as an *upvalue* (`log2` calls `log` with
+  // `GETUPVAL`), so the declaration is a use even when nothing reads the export.
+  std::unordered_map<const Bytecode*, std::unordered_set<int>> capturedSlots;
+  for (const Bytecode* p : protos) {
+    if (reachable.count(p) == 0) continue;
+    const auto parent = parentOf.find(p);
+    if (parent == parentOf.end()) continue;
+    for (const UpvalDesc& upvalue : p->upvalues) {
+      if (upvalue.inParentLocal) capturedSlots[parent->second].insert(upvalue.index);
+    }
+  }
+
+  // Which global names a reachable proto actually needs.
+  //
+  // Every read counts, except the declaration of a host binding: `native fn sin`
+  // compiles to `GETGLOBAL sin; SETLOCAL slot`, and the name is only needed when
+  // the slot is *used* -- called, or exported as a member something reads. That
+  // is what keeps `sin`'s body (and the whole freestanding libm it shares) out
+  // of an image that imports `std.math` for `abs`.
+  for (const Bytecode* p : protos) {
+    if (reachable.count(p) == 0) continue;
+    std::unordered_map<int, std::string> declared;  // local slot -> binding name
+    std::unordered_set<int> slotUsed;
+    const auto captured = capturedSlots.find(p);
+    if (captured != capturedSlots.end())
+      slotUsed.insert(captured->second.begin(), captured->second.end());
+    for (std::size_t i = 0; i < p->code.size(); ++i) {
+      const Instruction& ins = p->code[i];
+      if (ins.op == OpCode::GETGLOBAL) {
+        const std::string* name = constantName(*p, ins.b);
+        if (name == nullptr) continue;
+        const bool declaration = i + 1 < p->code.size() && p->code[i + 1].op == OpCode::SETLOCAL &&
+                                 p->code[i + 1].a == ins.a && declaresHere(*p, *name);
+        if (declaration) {
+          declared[p->code[i + 1].b] = *name;
+        } else {
+          neededGlobals.insert(*name);
+        }
+      } else if (ins.op == OpCode::GETLOCAL) {
+        const bool exported = i + 1 < p->code.size() && p->code[i + 1].op == OpCode::SETTABLE &&
+                              p->code[i + 1].a == ins.a && p->code[i + 1].c < 0;
+        if (!exported) slotUsed.insert(ins.b);
+      }
+    }
+    for (const auto& entry : declared) {
+      if (slotUsed.count(entry.first) != 0) {
+        neededGlobals.insert(entry.second);
+        continue;
+      }
+      const auto member = localName.find(localKey(p, entry.first));
+      if (member == localName.end() || usedExports.count({p->name, member->second}) != 0) {
+        neededGlobals.insert(entry.second);
       }
     }
   }
@@ -4171,12 +4518,27 @@ std::unordered_set<std::size_t> checkedGlobalReads(
   // binding" (`native fn`, `extern "C"`) and for a self-referential declaration
   // (`var x = x;`). Only a host binding resolves to something; for `var x = x;`
   // the read is a genuine read of an unset global, so it keeps the check.
+  auto declaresHere = [&](const std::string& name) {
+    for (const ExternSymbol& symbol : proto.externs) {
+      if (symbol.name == name) return true;
+    }
+    for (const std::string& declared : proto.nativeFns) {
+      if (declared == name) return true;
+    }
+    return false;
+  };
   auto isHostBindingDeclaration = [&](std::size_t i) {
     if (i + 1 >= size) return false;
     if (proto.code[i].op != OpCode::GETGLOBAL) return false;
-    if (proto.code[i + 1].op != OpCode::SETGLOBAL) return false;
     const std::string& name = nameOf(proto.code[i].b);
-    return nameOf(proto.code[i + 1].b) == name && globals.hostBindings.count(name) != 0;
+    if (globals.hostBindings.count(name) == 0) return false;
+    const Instruction& next = proto.code[i + 1];
+    if (next.op == OpCode::SETGLOBAL) return nameOf(next.b) == name;
+    // A module body binds its declaration to a local (`native fn sin` compiles
+    // to `GETGLOBAL sin; SETLOCAL slot`) and exports it from there. The read
+    // resolves the binding; it is not a use of the slot, which may be unseeded
+    // when nothing reads the export (`neededGlobals`).
+    return next.op == OpCode::SETLOCAL && next.a == proto.code[i].a && declaresHere(name);
   };
 
   // The state at a program point is a bitset over the candidate names, not a
@@ -6189,6 +6551,13 @@ struct ProgramImage {
   std::uint64_t bareMetalEntry = 0;
   std::vector<const Bytecode*> protos;
   std::unordered_set<const Bytecode*> reachable;
+  // The module path of every module body the reachability analysis recognised.
+  // A body that stays out of `reachable` is still emitted, as an empty table,
+  // so the bindings the importer wrote keep reading a value of the right shape.
+  std::unordered_map<const Bytecode*, std::string> moduleBodyPath;
+  // The global names a reachable proto reads (`neededGlobals` in
+  // `reachableProtos`). A builtin's slot is seeded only for one of these.
+  std::unordered_set<std::string> neededGlobals;
   std::vector<SharedMethodTable> sharedTables;
   std::unordered_map<const Bytecode*, std::size_t> sharedTableOf;
   std::unordered_map<const Bytecode*, int> unboundSelfSlots;
@@ -6373,7 +6742,7 @@ void ProgramImage::openImage() {
   // `protoEntry` maps a proto to its entry label so a `CLOSURE` can address a
   // child's code before that child's body is emitted.
   collectProtos(proto, protos);
-  reachable = reachableProtos(proto, protos);
+  reachable = reachableProtos(proto, protos, moduleBodyPath, neededGlobals);
 
   // The class method tables the AOT backend can share, and the hidden `self`
   // slot of each unbound method body. Computed before the globals because each
@@ -6607,7 +6976,11 @@ void ProgramImage::seedBuiltins() {
 bool ProgramImage::unassignedRead(const char* name) const {
   bool assigned = false;
   bool read = false;
+  // Only a proto the program can run decides whether a builtin is seeded: a
+  // body that stays out of the image never reads the name, so a module nothing
+  // uses cannot pull in `input`, `cfn` or the thread surface by naming them.
   for (const Bytecode* p : protos) {
+    if (reachable.count(p) == 0) continue;
     for (const Instruction& instr : p->code) {
       if (instr.op != OpCode::GETGLOBAL && instr.op != OpCode::SETGLOBAL) continue;
       const Value& value = p->constants.at(static_cast<std::size_t>(instr.b));
@@ -6762,7 +7135,8 @@ void ProgramImage::collectExternSurface() {
 }
 
 void ProgramImage::layoutGlobals() {
-  globals = collectGlobals(protos, builtins, resolvedExterns, rejectedExterns);
+  globals =
+      collectGlobals(protos, reachable, neededGlobals, builtins, resolvedExterns, rejectedExterns);
   // A promoted loop keeps a global in a register, so the value at the head must
   // be an `int`, and `slotTypes` types registers and locals only: the proof is a
   // scan of every write in the chunk. One table serves every function, because a
@@ -6866,13 +7240,26 @@ void ProgramImage::layoutGlobals() {
   // The slots the chunk fills before the program runs: a builtin with a stub, a
   // resolved `extern "C"` thunk, and (below) the hidden runtime slots. A read of
   // one of these never observes `Unset`, so the unset check skips it.
-  for (const auto& builtin : builtins) globals.seeded.insert(builtin.first);
+  for (const std::string& name : globals.seededBuiltins) globals.seeded.insert(name);
   for (const std::string& name : resolvedExterns) globals.seeded.insert(name);
   // An indirect `cfn` thunk has no symbol to seed: its address comes from the
   // closure, and no global is named after it.
   for (const AotExternThunk& thunk : externThunks) {
     if (!thunk.indirect) globals.seeded.insert(thunk.symbol);
   }
+  // A host binding with a slot and no body: `native fn sin` in a module body
+  // nothing resolves. The declaration read resolves the name and the module
+  // exports whatever it found, so the slot holds `nil` rather than staying
+  // `Unset` -- failing that read at run time would make an unused import crash
+  // while it loads, and the read is not a use. A binding the program *does* use
+  // never reaches here: `collectGlobals` refuses it by name.
+  for (const std::string& name : globals.hostBindings) {
+    if (globals.slotOfName.count(name) == 0) continue;
+    if (globals.seeded.count(name) != 0) continue;
+    globals.nilSeeded.push_back(name);
+  }
+  std::sort(globals.nilSeeded.begin(), globals.nilSeeded.end());
+  for (const std::string& name : globals.nilSeeded) globals.seeded.insert(name);
   // A host binding with no stub is never seeded, so a read of one stays a
   // candidate: `collectGlobals` already rejected the used ones, and a later read
   // of a *declared but unused* one still fails cleanly at run time rather than
@@ -7115,8 +7502,8 @@ void ProgramImage::emitRootChunk() {
   // closure is a plain code pointer with arity 0 (the runtime entry checks no
   // arity itself; `print`/`write`/`eprint` accept any count).
   std::vector<std::string> builtinOrder;
-  builtinOrder.reserve(builtins.size());
-  for (const auto& entry : builtins) builtinOrder.push_back(entry.first);
+  builtinOrder.reserve(globals.seededBuiltins.size());
+  for (const std::string& name : globals.seededBuiltins) builtinOrder.push_back(name);
   std::sort(builtinOrder.begin(), builtinOrder.end());
   for (const std::string& name : builtinOrder) {
     auto slot = globals.slotOfName.find(name);
@@ -7137,6 +7524,16 @@ void ProgramImage::emitRootChunk() {
     // payload that `oskel_global_set` expects.
     cg.callLabel(rt.globalSet);
   }
+  // A declared host binding the target cannot resolve answers `nil`.
+  for (const std::string& name : globals.nilSeeded) {
+    const auto slot = globals.slotOfName.find(name);
+    if (slot == globals.slotOfName.end()) continue;
+    cg.movImm(X64Reg::Rdi, slot->second);
+    cg.movImm(X64Reg::Rsi, static_cast<std::int64_t>(AotTag::Nil));
+    cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+    cg.callLabel(rt.globalSet);
+  }
+
   // The scalar `extern "C"` thunks (PHASE 7f.5), seeded exactly like a builtin:
   // the thunk's code becomes an `AotClosure` in the symbol's global slot, so the
   // `SETGLOBAL` the declaration emits stores a real function over it and a call
@@ -7310,10 +7707,28 @@ void ProgramImage::emitFunctionBodies() {
   for (const Bytecode* p : protos) {
     if (p == &proto) continue;
     if (reachable.count(p) == 0) {
-      // The module body still creates this closure, but nothing can call it.
-      // Keep the label bound to a tiny nil-returning body so `CLOSURE` and the
-      // display/trace tables stay valid.
       cg.bind(protoEntry[p]);
+      const auto moduleBody = moduleBodyPath.find(p);
+      if (moduleBody != moduleBodyPath.end()) {
+        // An unused module body: nothing reads what it builds, so it is not
+        // emitted. It still answers an empty table, because the importer binds
+        // every name it imported by indexing the value the body returned, and a
+        // nil there fails at load time. An empty map answers nil for each of
+        // those names and allocates nothing that outlives the program.
+        //
+        // The frame arrives 8 mod 16 from the caller's `call`, so the body
+        // reserves one word to keep the allocation's own calls aligned.
+        cg.subRsp(8);
+        cg.movImm(X64Reg::Rdi, 1);  // map
+        cg.movImm(X64Reg::Rsi, 0);  // no entries
+        cg.callLabel(rt.tableNew);
+        cg.addImm32(X64Reg::Rsp, 8);
+        cg.retInsn();
+        continue;
+      }
+      // Nothing can call this body. Keep the label bound to a tiny
+      // nil-returning body so `CLOSURE` and the display/trace tables stay
+      // valid.
       cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
       cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);
       cg.retInsn();
@@ -9325,15 +9740,15 @@ void ProgramImage::emitPreludeAndRuntime() {
   extras.mutexTableSlot = mutexTableSlot;
   extras.gcStateSlot = gcStateSlot;
   extras.channelTableSlot = channelTableSlot;
+  // The scan covers exactly the protos the image runs, which is the same set
+  // `collectGlobals` seeds a builtin's slot from. The two must agree: a slot
+  // seeded without its body is "codegen: finalize with unbound label
+  // references", and a body emitted for a name nothing reads is dead bytes --
+  // an unused module body declares `sin`/`pow`/... and the libm they pull in is
+  // tens of kilobytes. A proto that stays out of the image is a stub, so its
+  // own reads never reach the program either.
   for (const Bytecode* p : protos) {
-    // A builtin's *body* is emitted only when `usedBuiltins` names it, while
-    // the name is seeded as a global from a read in any proto -- and an
-    // unreachable proto is emitted as a nil-returning stub, so its own read
-    // never reaches the image. Scanning only the reachable protos therefore
-    // left a seeded slot whose label was never bound, and the build died with
-    // "codegen: finalize with unbound label references" for a program that
-    // named `pow` or `randomBytes` in a function nothing called: exactly the
-    // shape a module with an unused helper produces.
+    if (reachable.count(p) == 0) continue;
     for (const Instruction& ins : p->code) {
       if (ins.op == OpCode::POW) extras.needsPow = true;
       if (ins.op != OpCode::GETGLOBAL || ins.b < 0 ||
@@ -9341,11 +9756,10 @@ void ProgramImage::emitPreludeAndRuntime() {
         continue;
       }
       const Value& name = p->constants[static_cast<std::size_t>(ins.b)];
-      if (name.isStr() && builtins.count(name.asStr()) != 0) {
+      if (name.isStr() && globals.seededBuiltins.count(name.asStr()) != 0) {
         extras.usedBuiltins.insert(name.asStr());
       }
     }
-    if (reachable.count(p) == 0) continue;
     extras.usedMethods.insert(p->usedMethods.begin(), p->usedMethods.end());
   }
 
