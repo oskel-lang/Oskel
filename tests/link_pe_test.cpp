@@ -1,5 +1,8 @@
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -20,13 +23,13 @@ constexpr std::uint16_t kDynamicBase = 0x0040;
 
 int failures = 0;
 
+// A passing run prints nothing: a failure names the check it broke, and the
+// summary in `main` counts them. A line per assertion buries the one that
+// matters, and a CTest log is read when it is red.
 void check(bool condition, const std::string& message) {
-  if (condition) {
-    std::cout << "ok: " << message << "\n";
-  } else {
-    std::cerr << "not ok: " << message << "\n";
-    ++failures;
-  }
+  if (condition) return;
+  std::cerr << "not ok: " << message << "\n";
+  ++failures;
 }
 
 std::uint16_t read16(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
@@ -830,6 +833,151 @@ void testDnsImport() {
   check(contains(pe, offset, size, "ws2_32.dll"), "imports ws2_32.dll");
 }
 
+// PHASE 10.3a.1: `--link-lib <name>` on Windows names the DLL, because the DLL
+// is what a vendor ships. The own linker reads its export table where the host
+// linker would have read an import library: the import descriptor names the DLL
+// and the hint an import entry carries is the export's address-table index.
+std::string writeTemporaryDll(const std::vector<std::uint8_t>& dll, const char* name) {
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path directory =
+      std::filesystem::temp_directory_path() / ("oskel-link-pe-" + std::to_string(stamp));
+  std::filesystem::create_directories(directory);
+  const std::filesystem::path path = directory / name;
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(dll.data()), static_cast<std::streamsize>(dll.size()));
+  out.close();
+  return path.string();
+}
+
+void testDllImport() {
+  // The DLL a consumer links against: two exports, declared in an order that is
+  // not the sorted one, so a hint read from the name table cannot be guessed
+  // from the declaration order.
+  const std::vector<std::uint8_t> dllText = {0xB8, 42, 0x00, 0x00, 0x00, 0xC3};
+  const std::vector<std::uint8_t> dllObject =
+      buildRelocatableObject(Target::winX64(), dllText, {}, {}, {{"zeta", 0}, {"add", 4}});
+  LinkOptions dllOptions;
+  dllOptions.target = Target::winX64();
+  dllOptions.shared = true;
+  dllOptions.soname = "demo.dll";
+  dllOptions.exports = {"zeta", "add"};
+  const std::vector<std::uint8_t> dll =
+      linkHostedExecutable(std::vector<LinkInput>{{"demo.obj", dllObject}}, dllOptions);
+  const std::string path = writeTemporaryDll(dll, "demo.dll");
+
+  // The consumer calls `zeta`, which no system library provides. `zeta` is the
+  // second name once the export table is sorted, so the hint the import records
+  // is 1 and a table that ignored the sort would leave 0 there.
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3};  // call rel32; ret
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::winX64(), text, {}, {{1, "zeta", true}}, {{"main", 0}});
+  LinkOptions options;
+  options.target = Target::winX64();
+  options.libraryPaths = {std::filesystem::path(path).parent_path().string()};
+  options.libraries = {"demo"};
+  const std::vector<std::uint8_t> pe =
+      linkHostedExecutable(std::vector<LinkInput>{{"main.obj", object}}, options);
+
+  const std::size_t idata = findSection(pe, ".idata");
+  check(idata != 0, "the DLL-linked image has .idata");
+  if (idata == 0) return;
+  const std::uint32_t idataRva = read32(pe, idata + 12);
+  const std::uint32_t idataRaw = read32(pe, idata + 20);
+  const std::uint32_t idataSize = read32(pe, idata + 8);
+  const auto at = [&](std::uint32_t rva) -> std::size_t { return idataRaw + (rva - idataRva); };
+  check(contains(pe, idataRaw, idataSize, "demo.dll"),
+        "the import descriptor names the DLL --link-lib named");
+
+  // Walk the descriptors to the one that names the DLL and follow its ILT into
+  // the hint/name entry: the hint must be `zeta`'s index in the export address
+  // table, which is 1 with the sorted names (`add`, `zeta`).
+  bool foundDescriptor = false;
+  for (std::size_t index = 0; index + 20 <= idataSize; index += 20) {
+    const std::uint32_t ilt = read32(pe, idataRaw + index);
+    const std::uint32_t nameRva = read32(pe, idataRaw + index + 12);
+    if (ilt == 0 || nameRva == 0) break;
+    const std::string module = reinterpret_cast<const char*>(pe.data() + at(nameRva));
+    if (module != "demo.dll") continue;
+    foundDescriptor = true;
+    const std::uint32_t entry = read32(pe, at(ilt));
+    check(entry != 0, "the DLL's ILT has an entry");
+    if (entry == 0) break;
+    check(read16(pe, at(entry)) == 1, "the import hint is the export's table index");
+    check(std::strcmp(reinterpret_cast<const char*>(pe.data() + at(entry) + 2), "zeta") == 0,
+          "the hint/name entry names the symbol the program calls");
+    break;
+  }
+  check(foundDescriptor, "the DLL's descriptor is in the import table");
+
+  // The call itself goes through the IAT, which is what makes the DLL's
+  // address the one the program reaches after the loader binds it.
+  const std::size_t textSection = findSection(pe, ".text");
+  check(textSection != 0, "the DLL-linked image has .text");
+  if (textSection != 0) {
+    const std::uint32_t textRaw = read32(pe, textSection + 20);
+    bool throughIat = false;
+    for (std::size_t i = 0; i + 6 <= read32(pe, textSection + 8); ++i) {
+      if (pe[textRaw + i] == 0xFF && pe[textRaw + i + 1] == 0x15) throughIat = true;
+    }
+    check(throughIat, "the import is reached through the IAT, not a fixed address");
+  }
+  std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+}
+
+// A `--link-lib` naming a DLL that does not export the symbol must say so: the
+// alternative is an image the loader refuses to bind, several steps later.
+void testDllImportMissingSymbol() {
+  const std::vector<std::uint8_t> dllText = {0xB8, 42, 0x00, 0x00, 0x00, 0xC3};
+  const std::vector<std::uint8_t> dllObject =
+      buildRelocatableObject(Target::winX64(), dllText, {}, {}, {{"zeta", 0}});
+  LinkOptions dllOptions;
+  dllOptions.target = Target::winX64();
+  dllOptions.shared = true;
+  dllOptions.soname = "partial.dll";
+  dllOptions.exports = {"zeta"};
+  const std::vector<std::uint8_t> dll =
+      linkHostedExecutable(std::vector<LinkInput>{{"partial.obj", dllObject}}, dllOptions);
+  const std::string path = writeTemporaryDll(dll, "partial.dll");
+
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3};
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::winX64(), text, {}, {{1, "absent", true}}, {{"main", 0}});
+  LinkOptions options;
+  options.target = Target::winX64();
+  options.libraryPaths = {std::filesystem::path(path).parent_path().string()};
+  options.libraries = {"partial"};
+  std::string message;
+  try {
+    linkHostedExecutable(std::vector<LinkInput>{{"main.obj", object}}, options);
+  } catch (const LinkError& error) {
+    message = error.message;
+  }
+  check(message.find("undefined symbol 'absent'") != std::string::npos,
+        "a symbol no library exports is reported by name");
+  check(message.find("partial.dll") != std::string::npos,
+        "the message names the DLL that was read");
+  std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+}
+
+// An explicit DLL path that does not exist is a usage error: the user named a
+// file, so a silent fallback to the system tables would hide the typo.
+void testDllImportMissingFile() {
+  const std::vector<std::uint8_t> text = {0xC3};
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::winX64(), text, {}, {}, {{"main", 0}});
+  LinkOptions options;
+  options.target = Target::winX64();
+  options.libraries = {"C:/nowhere/sqlite3.dll"};
+  std::string message;
+  try {
+    linkHostedExecutable(std::vector<LinkInput>{{"main.obj", object}}, options);
+  } catch (const LinkError& error) {
+    message = error.message;
+  }
+  check(message.find("names no DLL") != std::string::npos,
+        "a --link-lib DLL path that does not exist is reported");
+}
+
 void testAotUnwind() {
   const std::vector<std::uint8_t> text(32, 0x90);
   const std::vector<FunctionUnwind> functions = {
@@ -1020,5 +1168,12 @@ int main() {
   testContainerStructure();
   testWinsockImport();
   testDnsImport();
-  return failures == 0 ? 0 : 1;
+  testDllImport();
+  testDllImportMissingSymbol();
+  testDllImportMissingFile();
+  if (failures != 0) {
+    std::cerr << "link_pe_test: " << failures << " check(s) failed\n";
+    return 1;
+  }
+  return 0;
 }

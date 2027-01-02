@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -11,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "native/linker_files.h"
 #include "native/pe.h"
 
 namespace {
@@ -593,7 +595,120 @@ const char* dllForImport(const std::string& name) {
   if (advapi32.count(name) != 0) return "advapi32.dll";
   if (ucrt.count(name) != 0) return "ucrtbase.dll";
   if (!name.empty() && name[0] == '_') return "ucrtbase.dll";
-  throw LinkError("undefined symbol '" + name + "' has no known import DLL");
+  return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// A DLL named by `--link-lib` (PHASE 10.3a.1).
+//
+// On Windows a vendor ships the DLL and, usually, no import library: SQLite's
+// official download is `sqlite3.dll` and a `.def`, and neither an MSVC
+// toolchain nor a mingw sysroot carries a `sqlite3.lib`. The import library
+// exists for the host linker's sake; the own linker does not need one, because
+// the DLL's export directory says what the linker would have read from it.
+// `--link-lib sqlite3` is therefore read here as "the symbols this DLL exports
+// come from it", and the image records an import descriptor that names the DLL
+// and the export's address-table index as the import's hint.
+// ---------------------------------------------------------------------------
+struct DllExport {
+  std::string name;
+  std::uint16_t hint = 0;
+};
+
+std::vector<DllExport> readDllExports(const std::vector<std::uint8_t>& bytes,
+                                      const std::string& path) {
+  if (bytes.size() < kDosSize || bytes[0] != 'M' || bytes[1] != 'Z') {
+    throw LinkError("'" + path + "' is not a DLL (no DOS header)");
+  }
+  const Reader reader(bytes);
+  const std::uint64_t peOffset = reader.u32(0x3C);
+  if (reader.u32(peOffset) != 0x00004550) {
+    throw LinkError("'" + path + "' is not a DLL (no PE signature)");
+  }
+  if (reader.u16(peOffset + 4) != kCoffMachineAmd64) {
+    throw LinkError("'" + path + "' is not an AMD64 DLL");
+  }
+  if (reader.u16(peOffset + 24) != 0x20B) {
+    throw LinkError("'" + path + "' is not a PE32+ image");
+  }
+  const std::uint16_t sectionCount = reader.u16(peOffset + 6);
+  const std::uint16_t optionalSize = reader.u16(peOffset + 20);
+  // The data directories start after the PE32+ fixed half of the optional
+  // header; directory 0 is the export table.
+  const std::uint64_t exportRva = reader.u32(peOffset + 24 + 112);
+  const std::uint64_t exportSize = reader.u32(peOffset + 24 + 112 + 4);
+  if (exportRva == 0 || exportSize < kExportDirectorySize) {
+    throw LinkError("'" + path + "' exports nothing");
+  }
+  const std::uint64_t sectionTable = peOffset + 24 + optionalSize;
+  // An RVA means nothing without the section that holds it: the export table,
+  // its name pointer table and every name string live at file offsets the
+  // section headers give.
+  const auto offsetOf = [&](std::uint64_t rva) -> std::uint64_t {
+    for (std::uint16_t i = 0; i < sectionCount; ++i) {
+      const std::uint64_t base = sectionTable + static_cast<std::uint64_t>(i) * 40;
+      const std::uint64_t virtualSize = reader.u32(base + 8);
+      const std::uint64_t virtualAddress = reader.u32(base + 12);
+      const std::uint64_t rawSize = reader.u32(base + 16);
+      const std::uint64_t rawPointer = reader.u32(base + 20);
+      const std::uint64_t span = std::max(virtualSize, rawSize);
+      if (rva < virtualAddress || rva >= virtualAddress + span) continue;
+      const std::uint64_t delta = rva - virtualAddress;
+      if (delta >= rawSize) {
+        throw LinkError("'" + path + "' names an export entry that is not in the file");
+      }
+      return rawPointer + delta;
+    }
+    throw LinkError("'" + path + "' names an export entry outside every section");
+  };
+  const std::uint64_t directory = offsetOf(exportRva);
+  const std::uint64_t functionCount = reader.u32(directory + 20);
+  const std::uint64_t nameCount = reader.u32(directory + 24);
+  const std::uint64_t names = offsetOf(reader.u32(directory + 32));
+  const std::uint64_t ordinals = offsetOf(reader.u32(directory + 36));
+  std::vector<DllExport> exports;
+  exports.reserve(static_cast<std::size_t>(nameCount));
+  for (std::uint64_t i = 0; i < nameCount; ++i) {
+    const std::uint64_t nameAt = offsetOf(reader.u32(names + 4 * i));
+    std::string name;
+    for (;;) {
+      const char c = static_cast<char>(reader.u8(nameAt + name.size()));
+      if (c == '\0') break;
+      name.push_back(c);
+      if (name.size() > 512) throw LinkError("'" + path + "' exports an over-long name");
+    }
+    if (name.empty()) continue;
+    const std::uint64_t ordinalIndex = reader.u16(ordinals + 2 * i);
+    if (ordinalIndex >= functionCount) {
+      throw LinkError("'" + path + "' names an export ordinal outside its address table");
+    }
+    // The hint an import entry carries is an index into the export address
+    // table, not the ordinal: the loader tries that entry first and falls back
+    // to the name search when it does not match, so the index trades nothing.
+    exports.push_back(DllExport{name, static_cast<std::uint16_t>(ordinalIndex)});
+  }
+  if (exports.empty()) throw LinkError("'" + path + "' exports no named symbol");
+  return exports;
+}
+
+// The DLL a `--link-lib` entry names. The loader, not the linker, is what has to
+// find the module at run time, so the search is the loader's: an explicit path
+// first, then the `-L` directories, then `PATH` -- which is where a vendor
+// installs a DLL and where a copy beside the image is not needed.
+std::string findImportDll(const std::string& name, const std::vector<std::string>& libraryPaths) {
+  if (name.empty()) return {};
+  if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) return name;
+  std::string fileName = name;
+  if (fileName.size() < 4 || fileName.compare(fileName.size() - 4, 4, ".dll") != 0) {
+    fileName += ".dll";
+  }
+  std::vector<std::string> directories = libraryPaths;
+  if (const char* path = std::getenv("PATH")) {
+    for (std::string& entry : oskel::linkfs::splitPathList(path)) {
+      directories.push_back(std::move(entry));
+    }
+  }
+  return oskel::linkfs::findFile(fileName, directories);
 }
 
 struct ImportDll {
@@ -651,8 +766,8 @@ IdataLayout layoutIdata(const std::vector<std::string>& imports,
 }
 
 std::vector<std::uint8_t> buildIdata(const std::vector<std::string>& imports,
-                                     const std::vector<ImportDll>& dlls,
-                                     const IdataLayout& layout) {
+                                     const std::vector<ImportDll>& dlls, const IdataLayout& layout,
+                                     const std::vector<std::uint16_t>& hints) {
   std::vector<std::uint8_t> out(layout.size, 0);
   // The layout stores RVAs (the import descriptors and thunks are RVAs); the
   // section bytes are indexed from zero.
@@ -683,7 +798,7 @@ std::vector<std::uint8_t> buildIdata(const std::vector<std::string>& imports,
   }
   for (std::size_t i = 0; i < imports.size(); ++i) {
     const std::uint64_t hintName = at(layout.hintName[i]);
-    put16(out, hintName, 0);
+    put16(out, hintName, hints[i]);
     std::memcpy(out.data() + hintName + 2, imports[i].data(), imports[i].size());
   }
   for (std::size_t d = 0; d < dlls.size(); ++d) {
@@ -1024,10 +1139,71 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   std::vector<Patch> patches;
   const std::vector<std::string> imports = resolvePatches(objects, definitions, patches, library);
 
+  // The provider of each import. A `--link-lib` entry names a DLL whose export
+  // table lists the symbols (and the hint each one's ordinal gives); a symbol
+  // none of them provides is one of the runtime's own, and `dllForImport` names
+  // the system library it comes from. A library entry is searched, never
+  // required: a `.lib` still reaches the link as an input object, and a program
+  // that names no library of its own keeps resolving exactly as before.
+  struct ProvidedImport {
+    std::string dll;
+    std::uint16_t hint = 0;
+  };
+  std::unordered_map<std::string, ProvidedImport> provided;
+  std::vector<std::string> consultedLibraries;
+  std::vector<std::string> missingLibraries;
+  for (const std::string& library : options.libraries) {
+    const std::string path = findImportDll(library, options.libraryPaths);
+    const bool explicitFile =
+        library.find('/') != std::string::npos || library.find('\\') != std::string::npos ||
+        (library.size() >= 4 && library.compare(library.size() - 4, 4, ".dll") == 0);
+    if (path.empty() || (explicitFile && !oskel::linkfs::exists(path))) {
+      if (explicitFile) {
+        throw LinkError(path.empty() ? "'--link-lib " + library +
+                                           "' names no DLL: there is "
+                                           "no such file on '-L' or 'PATH'"
+                                     : "'--link-lib " + library + "' names no DLL: '" + path +
+                                           "' does not exist");
+      }
+      missingLibraries.push_back(library);
+      continue;
+    }
+    const std::vector<std::uint8_t> bytes = oskel::linkfs::readFile(path);
+    if (bytes.empty()) throw LinkError("cannot read the DLL '" + path + "'");
+    consultedLibraries.push_back(oskel::linkfs::baseName(path));
+    const std::string dll = oskel::linkfs::baseName(path);
+    for (const DllExport& exported : readDllExports(bytes, path)) {
+      provided.emplace(exported.name, ProvidedImport{dll, exported.hint});
+    }
+  }
+
   std::vector<ImportDll> dlls;
   std::unordered_map<std::string, std::size_t> dllIndex;
+  std::vector<std::uint16_t> hints(imports.size(), 0);
   for (std::size_t i = 0; i < imports.size(); ++i) {
-    const std::string dll = dllForImport(imports[i]);
+    std::string dll;
+    const auto fromLibrary = provided.find(imports[i]);
+    if (fromLibrary != provided.end()) {
+      dll = fromLibrary->second.dll;
+      hints[i] = fromLibrary->second.hint;
+    } else {
+      const char* known = dllForImport(imports[i]);
+      if (known == nullptr) {
+        std::string message = "undefined symbol '" + imports[i] + "' has no known import DLL";
+        if (!consultedLibraries.empty()) {
+          message += "; the --link-lib libraries read (";
+          for (std::size_t lib = 0; lib < consultedLibraries.size(); ++lib) {
+            if (lib != 0) message += ", ";
+            message += consultedLibraries[lib];
+          }
+          message += ") do not export it";
+        } else if (!missingLibraries.empty()) {
+          message += ", and '--link-lib " + missingLibraries.front() + "' names no DLL";
+        }
+        throw LinkError(message);
+      }
+      dll = known;
+    }
     auto found = dllIndex.find(dll);
     if (found == dllIndex.end()) {
       const std::size_t index = dlls.size();
@@ -1038,7 +1214,7 @@ std::vector<std::uint8_t> linkWindowsExecutable(
     dlls[found->second].importIndices.push_back(static_cast<std::uint32_t>(i));
   }
   const IdataLayout idataLayout = layoutIdata(imports, dlls);
-  std::vector<std::uint8_t> idata = buildIdata(imports, dlls, idataLayout);
+  std::vector<std::uint8_t> idata = buildIdata(imports, dlls, idataLayout, hints);
 
   // --- The export table (PHASE 10.3f) ---
   //
@@ -2044,4 +2220,9 @@ std::vector<std::uint8_t> linkRelocatableCoff(
   }
   std::memcpy(out.data() + symtabOffset + symtabSize, strtab.data(), strtab.size());
   return out;
+}
+
+std::string findWindowsLibraryDll(const std::string& name,
+                                  const std::vector<std::string>& libraryPaths) {
+  return findImportDll(name, libraryPaths);
 }

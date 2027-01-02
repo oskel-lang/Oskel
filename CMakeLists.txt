@@ -1845,6 +1845,19 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_growth.oskl"
         "-DOSKEL_EXPECTED_OUTPUT=arena 19999900000 200000 abcd 449985000 30000"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_windows.cmake")
+    # PHASE 10.3a.1: `--link-lib` names the DLL on Windows. The vendor library
+    # a program wants (`sqlite3.dll`) ships without an import library, so the
+    # own linker reads the DLL's export table. The fixture builds the DLL from
+    # this tree, so the test needs no vendor binary: the same path a user's
+    # `--link-lib sqlite3` takes, with nothing to download.
+    add_test(NAME oskel.build_hosted_own_dll_import
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_own_dll_import"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_EXPORTS_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/dll_exports.oskl"
+        "-DOSKEL_CONSUMER_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/dll_consumer.oskl"
+        "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/dll_consumer_expected.txt"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_dll_import.cmake")
   endif()
   oskel_add_cpp_test(pe_test)
 

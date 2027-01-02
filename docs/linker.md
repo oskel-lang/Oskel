@@ -60,8 +60,9 @@ options:
   --target <name>            target (default: the host); linux-x64,
                              windows-x64, macos-x64 or macos-arm64
                              (canonical names too)
-  --link-lib <name>          shared library to link (repeatable), e.g. SDL3
-  -L, --library-path <dir>   where to find lib<name>.so (repeatable)
+  --link-lib <name>          shared library to link (repeatable), e.g. SDL3;
+                             on Windows the name of the DLL, e.g. sqlite3
+  -L, --library-path <dir>   where to find the library (repeatable)
   --subsystem <name>         the Windows image's subsystem: console
                              (default) or windows (no console window)
 ```
@@ -276,6 +277,45 @@ from `ucrtbase.dll` and `kernel32.dll`; the import table has one descriptor per
 DLL, an ILT/IAT per DLL and a `jmp [rip + IAT]` thunk per import. A generated
 `_start` calls `main(0, NULL)` and then `ExitProcess`.
 
+### `--link-lib` names the DLL
+
+A Windows library ships as the DLL, and usually without the import library a C
+toolchain consumes: SQLite's official download is `sqlite3.dll` and a `.def`,
+and neither an MSVC toolchain nor a mingw sysroot carries a `sqlite3.lib`. The
+import library exists for the host linker's sake, and the own linker does not
+need one, so `--link-lib sqlite3` means **the DLL**:
+
+1. `sqlite3.dll` (or the file the entry names when it already ends in `.dll`) is
+   looked up in the `-L` directories and then in `PATH` -- the loader's own
+   search, because the loader is what has to find the module at run time.
+2. Its export directory is read (`readDllExports`): every named export becomes a
+   symbol this image may import, together with its index in the export address
+   table.
+3. An import the DLL provides is grouped under a descriptor naming the DLL
+   (`sqlite3.dll`) and records that index as the entry's hint. Anything else
+   falls through to the runtime tables (`ucrtbase.dll`, `kernel32.dll`, ...) as
+   before, so a program that names no library of its own is byte-identical.
+
+An explicit path (`--link-lib C:/lib/sqlite3.dll`, or one an internal caller
+passes) is taken as written and must exist. A name that matches no DLL, and a
+symbol no DLL and no runtime table provides, are reported together:
+
+```
+oskelc: undefined symbol 'sqlite3_open' has no known import DLL, and '--link-lib
+sqlite3' names no DLL
+```
+
+The capability is pinned by `oskel.build_hosted_own_dll_import` on Windows: the
+fixture builds the DLL from this tree's own `export fn` file, links a consumer
+against it with `--link-lib <name> -L <dir>` and runs it, so the test needs no
+vendor binary, no import library and no C toolchain.
+
+The **host** linker still needs an import library, because `cl`/`ld` consume
+`.lib`/`.dll.a` and cannot link a DLL. A link that fails for that reason says so
+(`windowsImportLibraryHint` in `src/frontend/cli_emit.cpp`) and names
+`--linker own`, instead of leaving the user with `LNK1181: cannot open input
+file 'sqlite3.lib'` -- a file they never wrote and the vendor never ships.
+
 - **`-r`**: `linkRelocatableCoff` merges objects into a new COFF object:
   defined symbols at their merged offsets, local symbols renamed uniquely,
   section symbols with their aux record, and section-symbol relocations
@@ -394,6 +434,17 @@ lowering/link messages and never writes a mis-compiled binary.
   satisfied by a copy relocation, and constructors travel in
   `.init_array`/`.fini_array`.
 - The Mach-O executable link takes one object (use `-r` to combine several).
+- The own PE writer reads a `--link-lib` DLL's export table, but it still writes
+  **no import library**, so a consumer of an Oskel DLL links against it with
+  `--link-lib <path to the dll>`; a C consumer opens it by path
+  (`LoadLibraryA` + `GetProcAddress`), which is what
+  `tests/hosted/export_fn_loader.c` does.
+- The Windows **host** link needs the vendor's import library: `--link-lib
+  sqlite3` there looks for `sqlite3.lib`/`libsqlite3.dll.a` and fails with
+  LNK1181/`cannot find -lsqlite3` when the vendor ships only the DLL. Use
+  `--linker own` (no toolchain, no import library) or supply the `.lib`.
+  Writing the import library ourselves -- short import objects plus the MSVC
+  archive symbol index -- is BACKLOG §6 item 84.
 - Writable data is emitted for every x86-64 object and placed by every linker:
   ELF `.data` in the RW `PT_LOAD`, COFF `.data` in a writable PE section,
   Mach-O `__DATA,__data` after `__got` in the `__DATA` segment. The reference

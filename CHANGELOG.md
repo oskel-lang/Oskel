@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`--link-lib <name>` names the DLL on Windows.** A Windows library ships as
+  `sqlite3.dll` and a `.def`, with no `sqlite3.lib` and no header, so the host
+  linker had nothing to consume and the link died on
+  `LNK1181: cannot open input file 'sqlite3.lib'`. The own linker does not need
+  an import library: `--link-lib sqlite3` (or any `<name>.dll` found on `-L` or
+  `PATH`) has its export table read, and the image records an import descriptor
+  naming the DLL with each entry's address-table index as its hint.
+  `oskel build app.oskl --mode hosted --linker own --link-lib sqlite3` therefore
+  calls SQLite3 with no import library and no C toolchain. A symbol no named
+  DLL exports is still reported together with the runtime tables that were
+  consulted, and a failed *host* link now explains the missing import library
+  and points at `--linker own`.
 - **`Select.withSearchMode("fuzzy")`.** A searchable `Select` can now match
   the query's characters in order instead of requiring a contiguous substring,
   so `ape` finds `Apple`, `Grape` and `Pineapple` while the default substring

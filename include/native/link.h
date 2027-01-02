@@ -133,6 +133,20 @@ struct LinkOptions {
 bool isOwnLinkerTarget(const Target& target);
 
 /**
+ * The DLL a `--link-lib <name>` entry names on a Windows destination, or an
+ * empty string when there is none. The search is the loader's: an explicit
+ * path, then the `-L` directories, then `PATH`.
+ *
+ * A Windows vendor ships the DLL and no import library (SQLite's official
+ * download is `sqlite3.dll` plus a `.def`), and the own PE writer reads the
+ * DLL's export table instead of a `.lib`. This answers the same question for
+ * a caller that only reports a failed host link, so the diagnosis and the
+ * linker cannot disagree about where the DLL is.
+ */
+std::string findWindowsLibraryDll(const std::string& name,
+                                  const std::vector<std::string>& libraryPaths);
+
+/**
  * Links one or more objects (and `ar` archives) into a dynamically linked
  * ELF64 executable. An archive is searched for the members that define a
  * still-undefined symbol; a member nobody references is not pulled in.

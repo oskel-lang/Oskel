@@ -231,8 +231,8 @@ Options:
 | `-o`, `--output <file>` | Output path for `build`/`oskelc`/`--list-tests` (default: the script's base name, or stdout for `--list-tests`). |
 | `--target <name>` | Build target for `build`/`oskelc` (default: the host). |
 | `--mode <name>` | Link mode for `build`/`oskelc` (default: `freestanding`). |
-| `--link-lib <name>` | Library for the hosted link (repeatable), e.g. `SDL3`. |
-| `-L`, `--library-path <dir>` | Where the hosted link finds `lib<name>.so` (repeatable). |
+| `--link-lib <name>` | Library for the hosted link (repeatable), e.g. `SDL3`; on Windows the DLL's name, e.g. `sqlite3` (`--linker own`). |
+| `-L`, `--library-path <dir>` | Where the hosted link finds `lib<name>.so` / `<name>.dll` (repeatable). |
 | `--link-object <file>` | Extra object or `ar` archive for the hosted link (repeatable). |
 | `--linker <name>` | Closes a hosted build with `host` (default, `$CC`) or `own`. |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable. |

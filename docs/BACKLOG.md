@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 8 | 1 | 60 | 20 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 9 | 1 | 60 | 21 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 6 | 5 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 7 | 3 | 35 | 10 |
-| | **Total** | **0** | **12** | **31** | **18** | **242** | **61** |
+| | **Total** | **0** | **12** | **32** | **18** | **242** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2234,6 +2234,31 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     disabling the collector, or by leaving the second loop unmarked: each one
     hides the class of program the arena exists for -- build and drop objects in
     a loop, then allocate again.
+
+84. **[P2] A Windows `--link-lib` still cannot be closed by the *host* linker
+    when the vendor ships no import library.** `cl` and `ld` consume
+    `sqlite3.lib`/`libsqlite3.dll.a`, and SQLite's Windows download is
+    `sqlite3.dll` plus a `.def`, with the header and the `.lib` under "w64-dev"
+    only for some builds; neither an MSVC toolchain nor a mingw sysroot carries
+    the pair. PHASE 10.3a.1 closed the own-linker half -- `--link-lib sqlite3`
+    names the DLL, whose export table the linker reads, so `--linker own` needs
+    no `.lib` and no C toolchain -- and
+    `oskel.build_hosted_own_dll_import` pins it. What is missing is the same
+    convenience through `cl`/`ld`: a failed host link now says why and names
+    `--linker own` (`windowsImportLibraryHint`), which is a diagnosis, not the
+    capability. What unblocks it is an **import-library writer**: one short
+    import object per exported name (`0x0000` machine, `0xFFFF` in the size
+    field, the `.idata$4`/`.idata$5`/`.idata$6` chains and a `.text` thunk that
+    jumps through `__imp_<name>`) packed into an MSVC `.lib` whose first linker
+    member indexes `__imp_<name>` *and* `<name>`. `buildArchive`
+    (`include/native/archive.h`) writes that container already, but it requires
+    real COFF members -- it builds the symbol index by parsing them -- so a short
+    import object would have to be understood by it (its own member kind and its
+    own index entries) before the writer can be reused. The gate is a real
+    `cl`/`ld` link on the Windows CI job, because the `.idata$` conventions and
+    the archive index are things MSVC's own linker decides, not something a
+    structural test on Linux can certify. Until then a Windows program links
+    with `--linker own`, which is a documented path and not a workaround.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
