@@ -58,6 +58,54 @@ bool isPrivateNtLayer(const char* moduleName) {
     if (b == '\0') return true;
   }
 }
+
+// A host library the engine does not import at startup, because the program
+// that needs it is the exception rather than the rule: the module is loaded the
+// first time one of its symbols is asked for. The engine then neither depends
+// on the DLL being installed beside it nor fails to start without it.
+//
+// `prefix` is how a symbol is claimed: every entry point of these libraries
+// keeps its library's namespace, so one compare decides whether to open the
+// module. The list is short on purpose -- a library with no such prefix is
+// reached through `std.ffi` (`dlopen`/`dlsym`/`cfn`), which is the supported
+// way to bind a library the engine does not know.
+struct OptionalHostLibrary {
+  const char* dll;
+  const char* prefix;
+  HMODULE handle;
+  bool loaded;
+};
+
+OptionalHostLibrary optionalHostLibraries[] = {
+    // The PostgreSQL driver of `std.database`: `std/internal/postgres_bindings`
+    // binds `PQ*` by name, and the DLL lives on `PATH` (the `bin` of a
+    // PostgreSQL install) rather than beside the engine.
+    {"libpq.dll", "PQ", nullptr, false},
+    // SQLite3 for `std.sqlite`: `sqlite3_*` is the whole surface of
+    // `std/internal/sqlite_bindings`. Windows ships SQLite as a bare DLL with
+    // no import library, so a copy beside `oskel.exe` (or one on `PATH`) is the
+    // normal installation, and neither is reachable until the module is loaded:
+    // `GetProcAddress` only reads modules the process already has.
+    {"sqlite3.dll", "sqlite3_", nullptr, false},
+};
+
+// The module behind an optional library, or null while the DLL is not there.
+// `LoadLibraryA` searches the application directory, the system directories and
+// `PATH`, which is exactly where a user puts a host library. A failed load is
+// remembered: a program that names many symbols of an absent library would
+// otherwise search the disk once per symbol.
+//
+// The flag needs no lock because `extern "C"` bindings are resolved while the
+// chunk loads, on one thread; a `std.thread` worker never asks first. A second
+// `LoadLibraryA` for a loaded module returns the same handle and only bumps its
+// reference count, so even a race costs nothing but the duplicate call.
+HMODULE optionalHostLibraryHandle(OptionalHostLibrary& library) {
+  if (!library.loaded) {
+    library.loaded = true;
+    library.handle = ::LoadLibraryA(library.dll);
+  }
+  return library.handle;
+}
 #endif
 
 int seekWhence(Platform::SeekOrigin origin) {
@@ -333,17 +381,19 @@ void* PlatformPosix::lookupSymbol(const char* name) {
         return reinterpret_cast<void*>(found);
       }
     }
-    // libpq is the same shape: the PostgreSQL driver is optional and the
-    // engine does not import the library, so every copy of `oskel.exe` would
-    // otherwise need `libpq.dll` at startup -- including the tests that run a
-    // copied image with no compiler. Load it when a `PQ*` name is asked for;
-    // the DLL lives on PATH (`bin` of the PostgreSQL install) in CI.
-    static HMODULE libpq = [] {
-      HMODULE module = GetModuleHandleA("libpq.dll");
-      return module != nullptr ? module : LoadLibraryA("libpq.dll");
-    }();
-    if (libpq != nullptr) {
-      if (FARPROC found = GetProcAddress(libpq, symbol)) {
+    // The optional host libraries (`libpq` for `std.database`'s PostgreSQL
+    // driver, `sqlite3` for `std.sqlite`): the engine imports neither, so a
+    // copy of `oskel.exe` starts without them and only a program that names one
+    // of their symbols opens the module. The walk below cannot find them
+    // instead, because `GetProcAddress` reads the modules the process already
+    // has and a DLL on `PATH` -- or beside the executable -- is not one of them
+    // until something loads it.
+    for (OptionalHostLibrary& library : optionalHostLibraries) {
+      const std::size_t prefixLength = std::strlen(library.prefix);
+      if (std::strncmp(symbol, library.prefix, prefixLength) != 0) continue;
+      HMODULE module = optionalHostLibraryHandle(library);
+      if (module == nullptr) continue;
+      if (FARPROC found = GetProcAddress(module, symbol)) {
         return reinterpret_cast<void*>(found);
       }
     }

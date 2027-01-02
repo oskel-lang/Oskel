@@ -954,6 +954,29 @@ if(OSKEL_ENABLE_SQLITE)
         VERBATIM)
     endif()
     message(STATUS "SQLite3 found: std.sqlite enabled in the development engine")
+  elseif(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    # A Windows SQLite is distributed as the DLL alone -- `sqlite3.dll` and a
+    # `.def`, no `sqlite3.lib` and no header -- so `find_package(SQLite3)`
+    # reports nothing on a machine where the runtime is installed, and the
+    # toolchain ships no import library to link against. The engine needs
+    # neither: `Platform::lookupSymbol` loads `sqlite3.dll` on demand
+    # (`src/core/platform_posix.cpp`), so the DLL on `PATH` is the whole
+    # requirement, and a native image closes with `--linker own`, which reads
+    # the DLL's export table instead of an import library.
+    find_file(OSKEL_SQLITE_DLL NAMES sqlite3.dll HINTS ENV PATH)
+    if(OSKEL_SQLITE_DLL)
+      set(OSKEL_SQLITE_FOUND TRUE)
+      # The DLL is not an import the engine carries, so it is not linked; it
+      # travels beside `oskel` so a test run from the build tree finds it
+      # without the `PATH` the build inherited.
+      add_custom_command(TARGET oskel POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${OSKEL_SQLITE_DLL}" "$<TARGET_FILE_DIR:oskel>"
+        VERBATIM)
+      message(STATUS "SQLite3 DLL found at ${OSKEL_SQLITE_DLL}: std.sqlite runtime enabled (no import library)")
+    else()
+      message(STATUS "SQLite3 not found: std.sqlite runtime tests skipped (set OSKEL_ENABLE_SQLITE=OFF to silence)")
+    endif()
   else()
     message(STATUS "SQLite3 not found: std.sqlite runtime tests skipped (set OSKEL_ENABLE_SQLITE=OFF to silence)")
   endif()
@@ -2989,6 +3012,25 @@ if(BUILD_TESTING)
           "-DC_COMPILER=${CMAKE_C_COMPILER}"
           "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sqlite.cmake")
+    endif()
+    # Windows has no import library to give the host linker, so the same parity
+    # runs through the own linker, which reads `sqlite3.dll`'s export table: the
+    # capability the README asks for on every platform, with no toolchain step.
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+      foreach(_sqlite_case IN ITEMS "sqlite:80_std_sqlite" "database:107_std_database")
+        string(REPLACE ":" ";" _sqlite_parts "${_sqlite_case}")
+        list(GET _sqlite_parts 0 _sqlite_name)
+        list(GET _sqlite_parts 1 _sqlite_script)
+        add_test(NAME "oskel.build_hosted_${_sqlite_name}_own"
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_hosted_${_sqlite_name}_own"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${_sqlite_script}.oskl"
+            "-DOSKEL_LINKER=own"
+            "-DC_COMPILER=${CMAKE_C_COMPILER}"
+            "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sqlite.cmake")
+      endforeach()
     endif()
   endif()
 
