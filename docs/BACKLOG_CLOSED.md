@@ -982,6 +982,64 @@ the ones that only ever had a one-line record.
     5.39 ms, the bytecode emitter 6.33 -> 4.12, checksum unchanged.
     `LoweredChunk::inlinePushes` is what `lower_test` asserts, in both emitters.
 
+83. **[P2] An image carried every proto the compiler produced, every module it
+    imported and every builtin the standard library declares.** `print("Hola
+    Mundo")` was 177 KB; the same line after `import std.math.*;` was 236 KB, and
+    a file beside the entry point that nothing imported was in the image too.
+    Two things were wrong, and neither was the reachability of the *program*:
+    `collectProtos` gathers every proto the front end emitted, so a module body
+    and its twenty functions were emitted whether or not an importer read one,
+    and `collectGlobals` seeded a slot for every name in `nativeFns` -- so
+    `std.math`'s ten `native fn` declarations carried the freestanding libm
+    (37 KB) into an image that only called `abs`.
+
+    Three rules now decide what is emitted, all computed in `reachableProtos`:
+
+    - **A module body is a root only when something reads one of its exports.**
+      A reachable proto reads a member through `GETTABLE` on a namespace table
+      (`std.math.sqrt` is two reads, `std` then `std.math`) or through the
+      hidden alias an import bound (`import std.math.*` compiles the binding to
+      `GETGLOBAL $module$std.math; GETTABLE v, t, "sin"; SETGLOBAL v, "sin"`).
+      The alias is a read of the *name*, so a binding nobody reads is not a use
+      of the member it binds; a read of the alias is, and records the
+      `(module, member)` pair the body's export table answers. A body whose code
+      can reach the host (`print`, a file builtin, `extern "C"`, `native fn`, a
+      thread, `input`) is a root unconditionally -- the freestanding prelude has
+      no I/O, so those calls refuse the build by name -- which is what keeps
+      `import std.database.sqlite;` registering its driver.
+    - **An unreachable proto is a two-instruction stub** (nil in `rax`, `ret`)
+      instead of its body, because `CLOSURE` still names it and the display and
+      trace tables are indexed by it. The stub is what keeps those tables valid
+      without a second numbering.
+    - **A builtin's slot is seeded only for a name a reachable proto reads**,
+      and the declaration that binds a `native fn` is not a read: `native fn
+      sin` compiles to `GETGLOBAL sin; SETLOCAL slot`, and the slot is what the
+      export table carries. A declaration nothing resolves is filled with `nil`
+      at entry (`GlobalSlots::nilSeeded`), so a module whose body still runs
+      because something reads another export does not fail at load on a binding
+      it never uses. A binding the program *does* use never reaches that path:
+      `collectGlobals` refuses it by name.
+
+    A builtin body is emitted from the same set, so `sin`'s body and the libm it
+    shares stay out of an image that does not read the name.
+
+    Measured on `print("Hola Mundo")` (freestanding x86-64, this tree):
+    179 570 bytes plain; +1 406 with `import std.math;`; +8 054 with
+    `import std.math.*;` (the 48 bindings, which are instructions the compiler
+    put in the chunk); +14 974 calling `abs` through the wildcard; +43 582
+    calling `sin`, which is the libm the program now really uses. The unused
+    import cost 43 KB before, and a file beside the entry point that nothing
+    imports is byte-for-byte invisible: the image of the same entry point is
+    identical with the file present and removed.
+    `tests/aot_import_size.cmake` (`oskel.build_import_size`) pins the four
+    budgets and compares every case with the VM.
+
+    What is left is the binding a wildcard import emits, ~170 bytes per exported
+    name, in the root chunk the compiler produced: removing it means the
+    compiler binding only the names the file references (a full AST walk) or the
+    lowering pruning a straight-line prefix and remapping the jump targets after
+    it. Neither is worth the risk for 8 KB on a shape nothing uses.
+
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 14. **[P3]** A narrow `int` array: the 8-byte slots of item 11 were still twice
@@ -1654,6 +1712,7 @@ numbers are stable and never reused.
 - #73 — A hosted image of `tests/170_std_http_server.oskl` read never-written memory: the AOT `Mutex`/`Channel` 64-slot table came from the arena un-zeroed and the free-slot scan treated the garbage as used. `b1f5847` zeroes both tables before they are published, and 30 fixture runs (15 plain, 12 under `MALLOC_PERTURB_`, 3 through CTest) plus 12 runs of each of the three images are clean; the `valgrind` records that remain are the collector's conservative stack scan, reproduced by a twelve-line allocation loop. It was filed under §20 by mistake. (closed).
 
 - #64 — A range whose last value is the end of the `int` range (`MAX..=MAX`, or a descending one ending at `MIN`) looped forever: the cursor stepped past the bound and `INT64_MAX + 1` wrapped back into the range. The turn that visits the last value now leaves the cursor `Bool`, which every reader treats as done, in the VM, the x86-64 helper and both inline steps, WebAssembly and arm64. (closed).
+- #83 — An image carried every proto, every imported module body and every builtin the standard library declares: a module body is now a root only when a reachable proto reads one of its exports, an unreachable proto is a nil stub, and a builtin's slot is seeded only for a name a reachable proto reads (a `native fn` declaration is not a read). `print("Hola Mundo")` after `import std.math.*;` went 236 KB -> 188 KB, and a file beside the entry point that nothing imports leaves the image byte for byte. (closed).
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
 - #1 — `extern "C"` does not support variadics; `printf` cannot be declared. (closed).

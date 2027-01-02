@@ -28,3 +28,32 @@ inline bool builtinKeepsNoArguments(const std::string& name) {
   }
   return false;
 }
+
+// The builtins whose call is a pure computation of its arguments: they read no
+// ambient state and change none, so calling one twice with the same arguments
+// answers the same value and leaves the program where it was.
+//
+// One analysis reads this list: the AOT backend drops a module body that only
+// builds the values it owns (`protoIsSideEffectFree` in `native/lower.cpp`), and
+// a body that calls `double("nan")` to initialise a constant is still such a
+// body. Everything that writes (`print`, `exit`, `panic`, the file and thread
+// families), everything that reads or advances state (`random`, `seed`,
+// `clock`, `input`, `cErrno`) and everything that hands out a value whose
+// identity matters (`buffer`, `cstring`, `error`, `pcall`) is deliberately
+// absent: a body that calls one of those keeps its code, which costs size and
+// nothing else. The reverse mistake would drop a module whose import *is* its
+// effect -- a driver that registers itself at load.
+inline bool builtinHasNoSideEffects(const std::string& name) {
+  static const char* const kNames[] = {
+      "len",       "type",     "str",      "repr",       "ord",        "chr",
+      "int",       "double",   "bool",     "isError",    "abs",        "min",
+      "max",       "floor",    "ceil",     "round",      "sqrt",       "pow",
+      "sin",       "cos",      "tan",      "log",        "exp",        "$slice",
+      "arch",      "memSize",  "platform", "bitsDouble", "doubleBits", "floatBits",
+      "bitsFloat", "intToPtr", "ptrToInt", "byteLen",    "loadByte",   "cstrAt",
+  };
+  for (const char* candidate : kNames) {
+    if (name == candidate) return true;
+  }
+  return false;
+}
