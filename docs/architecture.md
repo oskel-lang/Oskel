@@ -241,13 +241,28 @@ order.
 `bytecode_io.cpp` serialises the root chunk and its children. The image is the
 **contract** between the front end and the three engines: the VM loads it, the
 JIT reads the same `Bytecode`, and the AOT/WASM backends lower it. The layout,
-the version (`kOskcVersion` 11) and the validation rules are in §5.4; the rule
+the version (`kOskcVersion` 12) and the validation rules are in §5.4; the rule
 for a front-end change is that anything serialised — a field, an opcode, an
 `AsmFunction` — updates `writeChunk`/`readChunk` and the layout comment in
 `include/bytecode_io.h` in the same commit.
 
 The pipeline is deterministic: the same source and the same modules produce
 the same image, byte for byte.
+
+The image carries the whole chunk, but a **native image does not carry the whole
+program**. `reachableProtos` in `native/lower.cpp` decides which protos can run,
+and an unreachable body is emitted as a nil-returning stub instead of its code
+(a module body becomes an empty table, because the importer indexes the value it
+returned for every name it bound). A module body is a root only when a reachable
+proto reads one of its exports -- through a namespace (`std.math.sin`) or through
+a name an import bound -- or when running it has an effect of its own, which
+`protoIsSideEffectFree` decides from the opcodes plus
+`include/builtin_purity.h`. A builtin's slot is seeded only for a name a
+reachable proto reads, and the `GETGLOBAL` that a `native fn` declaration
+compiles to is not a read, so a module's unused host bindings never reach the
+image. The consequence a reader should expect: an unused `import` costs the
+bindings the compiler emitted into the root chunk (~170 bytes per name) and
+nothing else. `tests/aot_import_size.cmake` pins the budgets.
 
 ---
 

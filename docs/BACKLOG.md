@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 14 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 8 | 1 | 60 | 20 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 8 | 1 | 61 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 6 | 5 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 7 | 3 | 35 | 10 |
-| | **Total** | **0** | **12** | **32** | **18** | **242** | **62** |
+| | **Total** | **0** | **12** | **32** | **18** | **243** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -69,8 +69,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 19. **[P2]** The effect model (`docs/language.md` §7.7.4) stops at three places,
    each with the reason it stops. A **member call** (`xs.push(i)`,
-   `obj.method()`) resolves its body from the receiver at run time, so
-   `attributeQualifiedEffectCalls` names no declaration and attributes nothing;
+   `obj.method()`) resolves its body from the receiver at run time, so the
+   flush has no declaration to name and attributes nothing;
    covering it means recording a per-class member table the way
    `include/native/methods.h` does for the builtin bound methods, and it should
    start with the `std` classes that wrap a builtin (`std.fs.File`,
@@ -1400,11 +1400,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       interpreter for the same instruction list; that interpreter, with a
       virtual port space for `in`/`out`, is PHASE 16.5, and until it lands the
       "one file, three modes" story holds for two.
-    - The `.oskc` format is version 11 (version 7 added the asm label
+    - The `.oskc` format is version 12 (version 7 added the asm label
       definitions and the label operand kind; version 8 the scaled index
       register and scale; version 9 the optional explicit memory width; version
       10 the two arena-scope opcodes; version 11 the optional documentation
-      model after the chunk);
+      model after the chunk; version 12 the declared type of every annotated
+      local);
       an older image is rejected rather than decoded with a missing section.
       There is no compatibility reader for older images (the format is still
       pre-1.0).
