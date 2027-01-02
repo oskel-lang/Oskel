@@ -8862,7 +8862,23 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
+    # A fixture whose VM reference run is slow enough to meet the harness's
+    # 60-second cap under ASan/UBSan names its own cap here, for the reason
+    # `webview_wire` does below: a longer cap keeps the module parity check in
+    # the sanitizer job instead of dropping it with an `asan-slow` label.
+    # `security` derives and verifies PBKDF2 keys, so a sanitized interpreter
+    # spends 60.07 s where a Release one spends 0.9 s (CI run 53239931955,
+    # shard 3/4).
+    set(oskel_wasm_vm_timeouts
+      security 300)
     foreach(std_module cli ctype crypto crypto_aes database glob hash http image ini lang_string jwt totp log net rand random_bytes regex security semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time bisect heapq operator copy functools itertools textwrap shlex difflib)
+      set(oskel_wasm_vm_timeout "")
+      list(FIND oskel_wasm_vm_timeouts "${std_module}" oskel_wasm_timeout_index)
+      if(oskel_wasm_timeout_index GREATER -1)
+        math(EXPR oskel_wasm_timeout_index "${oskel_wasm_timeout_index} + 1")
+        list(GET oskel_wasm_vm_timeouts ${oskel_wasm_timeout_index} oskel_wasm_vm_timeout)
+        set(oskel_wasm_vm_timeout "-DWASM_VM_TIMEOUT=${oskel_wasm_vm_timeout}")
+      endif()
 
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
@@ -8872,6 +8888,7 @@ endif()
           "-DNODE_EXE=${OSKEL_NODE_EXE}"
           "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
           "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+          ${oskel_wasm_vm_timeout}
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
     endforeach()
 
