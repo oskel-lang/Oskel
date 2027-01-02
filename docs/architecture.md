@@ -241,7 +241,7 @@ order.
 `bytecode_io.cpp` serialises the root chunk and its children. The image is the
 **contract** between the front end and the three engines: the VM loads it, the
 JIT reads the same `Bytecode`, and the AOT/WASM backends lower it. The layout,
-the version (`kOskcVersion` 11) and the validation rules are in §5.4; the rule
+the version (`kOskcVersion` 12) and the validation rules are in §5.4; the rule
 for a front-end change is that anything serialised — a field, an opcode, an
 `AsmFunction` — updates `writeChunk`/`readChunk` and the layout comment in
 `include/bytecode_io.h` in the same commit.
