@@ -607,9 +607,7 @@ fn _isKnownTypeName(name: string): bool {
 /** What a declaration keyword at statement position is called when refused. */
 fn _declarationRefusal(token: tok.Token): string {
     for entry in [["Async", "an 'async' declaration"],
-    ["Class", "a 'class' declaration"], ["Struct", "a 'struct' declaration"],
-    ["Enum", "an 'enum' declaration"], ["Interface", "an 'interface' declaration"],
-    ["Trait", "a 'trait' declaration"], ["Import", "an 'import' declaration"],
+    ["Class", "a 'class' declaration"], ["Import", "an 'import' declaration"],
     ["Defer", "a 'defer' statement"], ["Switch", "a 'switch' statement"],
     ["Match", "a 'match' statement"], ["Export", "an 'export' declaration"],
     ["Native", "a 'native' declaration"],
@@ -619,6 +617,39 @@ fn _declarationRefusal(token: tok.Token): string {
         }
     }
     return "";
+}
+
+/**
+ * The names a member chain reads, left to right (`geom.Color.RED`), or an empty
+ * list when it carries a safe access (`?.`) or does not start at a name. The
+ * reference flattens the same way: a qualified enum member is one constant, so
+ * the whole path is what `foldConstant` looks up.
+ */
+fn _memberPath(expr: ast.Node): array {
+    var names = [];
+    var node = expr;
+    while (true) {
+        if (node.kind == "MemberExpr") {
+            if (ast.fieldOf(node, "safe") == true) {
+                return [];
+            }
+            names.push(ast.fieldOf(node, "name"));
+            node = ast.childOf(node, "object");
+            continue;
+        }
+        if (node.kind != "VariableExpr") {
+            return [];
+        }
+        names.push(ast.fieldOf(node, "name"));
+        break;
+    }
+    var ordered = [];
+    var index = len(names) - 1;
+    while (index >= 0) {
+        ordered.push(names[index]);
+        index = index - 1;
+    }
+    return ordered;
 }
 
 fn _contains(names: array, wanted: string): bool {
@@ -664,6 +695,14 @@ class Parser {
     nesting: int;
     /** The `const`s declared so far, by name: what a constant expression may read. */
     constants: map;
+    /** Every enum member name, with the enums that declare it: two owners are an error. */
+    enumMembers: map;
+    /** `Enum.Member` -> the folded value, which is another way a constant is read. */
+    enumValues: map;
+    /** The enums declared so far, so a missing member is reported as one. */
+    enumNames: map;
+    /** The structs declared so far: a struct name is a type and a literal form. */
+    structNames: map;
     /** The classes declared in this module, by name, in declaration order. */
     classes: map;
     /**
@@ -697,6 +736,10 @@ class Parser {
         self.typeParams = [];
         self.nesting = 0;
         self.constants = {};
+        self.enumMembers = {};
+        self.enumValues = {};
+        self.enumNames = {};
+        self.structNames = {};
         self.classes = {};
         self.classParent = "";
         self.superInitUsed = false;
@@ -813,7 +856,7 @@ class Parser {
             return self.fail(keyword, "'class' is only allowed at the top level of a module");
         }
         let name = self.consume("Ident", "expected a class name");
-        if (self.classes.has(name.lexeme)) {
+        if (name.lexeme in self.classes) {
             return self.fail(name, "class '${name.lexeme}' is already declared");
         }
         var parent = "";
@@ -861,7 +904,7 @@ class Parser {
         var seenMethods = {};
         while (!self.check("RBrace")) {
             if (self.check("Eof")) {
-                return self.fail(self.ahead(), "expected '}' to close the class body");
+                return self.failFound(self.ahead(), "expected '}' to close the class body");
             }
             if (self.skipEmptyStatement()) {
                 continue;
@@ -891,17 +934,17 @@ class Parser {
             if (isAsync || self.accept("Fn")) {
                 let methodName = self.consume("Ident", "expected a method name");
                 if (methodName.lexeme == "self") {
-                    return self.fail(methodName, "'self' is reserved inside a class");
+                    return self.failFound(methodName, "'self' is reserved inside a class");
                 }
                 if (isAsync && methodName.lexeme == "init") {
-                    return self.fail(methodName,
+                    return self.failFound(methodName,
                     "'init' cannot be async: the constructor calls it without awaiting");
                 }
                 if (isOverride && methodName.lexeme == "init") {
                     return self.fail(methodName,
                     "'@Override' cannot be applied to 'init': a constructor defines the child's signature");
                 }
-                if (seenMethods.has(methodName.lexeme)) {
+                if (methodName.lexeme in seenMethods) {
                     return self.fail(methodName,
                     "duplicate method '${methodName.lexeme}' in class '${name.lexeme}'");
                 }
@@ -909,7 +952,7 @@ class Parser {
                 let params = self.parseParams();
                 for param in params {
                     if (ast.fieldOf(param, "name") == "self") {
-                        return self.fail(methodName, "'self' is reserved inside a class");
+                        return self.failFound(methodName, "'self' is reserved inside a class");
                     }
                 }
                 let ret = self.parseTypeAnnotation(true);
@@ -945,9 +988,9 @@ class Parser {
             }
             let fieldName = self.consume("Ident", "expected a field or a method in the class body");
             if (fieldName.lexeme == "self") {
-                return self.fail(fieldName, "'self' is reserved inside a class");
+                return self.failFound(fieldName, "'self' is reserved inside a class");
             }
-            if (seenFields.has(fieldName.lexeme)) {
+            if (fieldName.lexeme in seenFields) {
                 return self.fail(fieldName,
                 "duplicate field '${fieldName.lexeme}' in class '${name.lexeme}'");
             }
@@ -959,13 +1002,13 @@ class Parser {
             }
             info.fields.push(field);
             if (!self.accept("Semicolon") && !self.check("RBrace")) {
-                return self.fail(self.ahead(), "expected ';' or '}' after the class field");
+                return self.failFound(self.ahead(), "expected ';' or '}' after the class field");
             }
         }
         self.consume("RBrace", "expected '}' to close the class body");
         for method in info.methods {
             let methodName = ast.fieldOf(method, "name");
-            if (seenFields.has(methodName)) {
+            if (methodName in seenFields) {
                 return self.fail(self.ahead(),
                 "'${methodName}' is both a field and a method of class '${name.lexeme}'");
             }
@@ -974,7 +1017,7 @@ class Parser {
         if (init != nil) {
             for param in ast.paramsOf(init) {
                 if (ast.fieldOf(param, "variadic")) {
-                    return self.fail(keyword,
+                    return self.failFound(keyword,
                     "'init' cannot take a variadic parameter: the constructor forwards its arguments " +
                     "one by one");
                 }
@@ -1010,6 +1053,208 @@ class Parser {
     }
 
     /**
+     * `struct Name<T> { field: T; ... }`. A struct is a map at run time, so the
+     * declaration is compile-time metadata and the tree keeps only its shape.
+     * Module-level only, like every other shape an annotation or a literal is
+     * checked against.
+     */
+    fn parseStructDecl(attributes: map): ast.Node {
+        let keyword = self.advance();
+        let doc = self.declDoc(keyword);
+        if (self.nesting > 0) {
+            return self.fail(keyword, "'struct' is only allowed at the top level of a module");
+        }
+        let name = self.consume("Ident", "expected a struct name");
+        self.structNames[name.lexeme] = true;
+        let savedTypeParams = self.typeParams;
+        self.typeParams = [];
+        let typeParams = self.parseTypeParamList("struct '${name.lexeme}'");
+        self.consume("LBrace", "expected '{' to start the struct body");
+        let decl = ast.structDecl(self.pos(keyword), name.lexeme, typeParams, doc);
+        var seen = {};
+        var slot = 0;
+        while (!self.check("RBrace")) {
+            if (self.check("Eof")) {
+                return self.failFound(self.ahead(), "expected '}' to close the struct body");
+            }
+            if (self.skipEmptyStatement()) {
+                continue;
+            }
+            // A field's doc comment is attached to the token the lexer gave it, so
+            // it is read before the name is consumed.
+            let fieldDoc = self.declDoc(self.ahead());
+            let fieldName = self.consume("Ident", "expected a field name");
+            if (fieldName.lexeme in seen) {
+                return self.fail(fieldName,
+                "duplicate field '${fieldName.lexeme}' in struct '${name.lexeme}'");
+            }
+            seen[fieldName.lexeme] = true;
+            let fieldType = self.parseTypeAnnotation(false);
+            ast.listChild(decl, "field", slot,
+            ast.structField(self.pos(fieldName), fieldName.lexeme, fieldType, fieldDoc));
+            slot = slot + 1;
+            if (!self.accept("Semicolon") && !self.check("RBrace")) {
+                return self.failFound(self.ahead(), "expected ';' or '}' after the struct field");
+            }
+        }
+        self.consume("RBrace", "expected '}' to close the struct body");
+        self.typeParams = savedTypeParams;
+        return decl;
+    }
+
+    /**
+     * `enum Name { A, B = 5 }`: a scoped set of integer constants. Every member
+     * is folded here to the `int` the compiler loads at its use, and a member
+     * written without `=` continues from the previous value, as in C.
+     */
+    fn parseEnumDecl(attributes: map): ast.Node {
+        let keyword = self.advance();
+        let doc = self.declDoc(keyword);
+        if (self.nesting > 0) {
+            return self.fail(keyword, "'enum' is only allowed at the top level of a module");
+        }
+        let name = self.consume("Ident", "expected an enum name");
+        // The name is a type of the whole module, so it is recorded before the body
+        // is parsed: `enum E { A = E.NOPE }` names the missing member as one.
+        self.enumNames[name.lexeme] = true;
+        self.consume("LBrace", "expected '{' to start the enum body");
+        let decl = ast.enumDecl(self.pos(keyword), name.lexeme, doc);
+        var seen = {};
+        var next = 0;
+        var nextOverflows = false;
+        // A bare member name is visible while the body is parsed, so `B = A + 1`
+        // folds; every entry is restored afterwards, so a bare name does not leak
+        // into the surrounding constant scope.
+        var savedBare = [];
+        var slot = 0;
+        while (!self.check("RBrace")) {
+            if (self.check("Eof")) {
+                return self.failFound(self.ahead(), "expected '}' to close the enum body");
+            }
+            if (self.skipEmptyStatement()) {
+                continue;
+            }
+            let memberDoc = self.declDoc(self.ahead());
+            let member = self.consume("Ident", "expected an enum member name");
+            if (member.lexeme in seen) {
+                return self.fail(member,
+                "duplicate member '${member.lexeme}' in enum '${name.lexeme}'");
+            }
+            seen[member.lexeme] = true;
+            var value = next;
+            if (self.accept("Eq")) {
+                let folded = self.foldExpression(self.parseExpression());
+                if (!folded.ok) {
+                    return self.fail(member,
+                    "enum member '${member.lexeme}' value must be a constant expression: " +
+                    folded.reason);
+                }
+                if (!folded.value.isInt()) {
+                    return self.fail(member, "enum member '${member.lexeme}' value must be an int");
+                }
+                value = folded.value.i;
+                nextOverflows = false;
+            } else if (nextOverflows) {
+                return self.fail(member, "enum member '${member.lexeme}' value overflows int");
+            }
+            ast.listChild(decl, "member", slot,
+            ast.enumMember(self.pos(member), member.lexeme, value, memberDoc));
+            slot = slot + 1;
+            // Every member is a constant under `Enum.Member` and, when only one enum
+            // declares it, under its bare name.
+            self.enumValues["${name.lexeme}.${member.lexeme}"] = _intConstant(value);
+            if (member.lexeme in self.enumMembers) {
+                self.enumMembers[member.lexeme].push(name.lexeme);
+            } else {
+                self.enumMembers[member.lexeme] = [name.lexeme];
+            }
+            savedBare.push([member.lexeme, (member.lexeme in self.constants),
+            self.constants[member.lexeme]]);
+            self.constants[member.lexeme] = _intConstant(value);
+            if (value == 9223372036854775807) {
+                nextOverflows = true;
+            } else {
+                next = value + 1;
+            }
+            if (!self.accept("Comma") && !self.check("RBrace")) {
+                return self.failFound(self.ahead(), "expected ',' or '}' after the enum member");
+            }
+        }
+        self.consume("RBrace", "expected '}' to close the enum body");
+        var index = len(savedBare) - 1;
+        while (index >= 0) {
+            let entry = savedBare[index];
+            if (entry[1]) {
+                self.constants[entry[0]] = entry[2];
+            } else {
+                self.constants.delete(entry[0]);
+            }
+            index = index - 1;
+        }
+        return decl;
+    }
+
+    /**
+     * `interface Name { fn m(a: int): int; ... }`, and its deprecated `trait`
+     * spelling, which is the same declaration. The contract is compile-time
+     * metadata -- a class names it in `implements` and is checked against it --
+     * so the tree carries one empty block at the keyword's position, which is
+     * what the reference emits.
+     */
+    fn parseInterfaceDecl(): ast.Node {
+        let keyword = self.advance();
+        self.declDoc(keyword);
+        if (self.nesting > 0) {
+            return self.fail(keyword,
+            "an interface is only allowed at the top level of a module");
+        }
+        let name = self.consume("Ident", "expected an interface name");
+        self.consume("LBrace", "expected '{' to start the interface body");
+        var seen = {};
+        while (!self.check("RBrace")) {
+            if (self.check("Eof")) {
+                return self.failFound(self.ahead(), "expected '}' to close the interface body");
+            }
+            if (self.skipEmptyStatement()) {
+                continue;
+            }
+            let isAsync = self.accept("Async");
+            if (isAsync) {
+                self.consume("Fn", "expected 'fn' after 'async'");
+            } else {
+                self.consume("Fn", "expected 'fn' in an interface body");
+            }
+            let methodName = self.consume("Ident", "expected a method name");
+            let params = self.parseParams();
+            for param in params {
+                if (ast.fieldOf(param, "name") == "self") {
+                    return self.failFound(methodName,
+                    "'self' is reserved inside an interface method");
+                }
+            }
+            self.parseTypeAnnotation(true);
+            if (!self.accept("Semicolon")) {
+                if (!self.check("LBrace")) {
+                    return self.failFound(self.ahead(),
+                    "expected ';' or a default method body in an interface");
+                }
+                // A default body is parsed for its diagnostics and then dropped: the
+                // reference keeps it as the contract's metadata, not as a node.
+                self.nesting = self.nesting + 1;
+                self.parseBlock();
+                self.nesting = self.nesting - 1;
+            }
+            if (methodName.lexeme in seen) {
+                return self.fail(methodName,
+                "duplicate method '${methodName.lexeme}' in interface '${name.lexeme}'");
+            }
+            seen[methodName.lexeme] = true;
+        }
+        self.consume("RBrace", "expected '}' to close the interface body");
+        return ast.blockStmt(self.pos(keyword));
+    }
+
+    /**
      * The effective shape of `name`: its own members plus, up the chain, the
      * parent's fields (a field declared first keeps its index) and its methods (a
      * child's method of the same name replaces the parent's, and must match its
@@ -1031,10 +1276,10 @@ class Parser {
         if (own.parent == "") {
             return result;
         }
-        if (visiting.has(name)) {
+        if (name in visiting) {
             panic(_failureAt(own.line, own.col, "class '${name}' extends itself"));
         }
-        if (!self.classes.has(own.parent)) {
+        if (!(own.parent in self.classes)) {
             panic(_failureAt(own.line, own.col, "class '${own.parent}' is not declared"));
         }
         visiting[name] = true;
@@ -1288,6 +1533,15 @@ class Parser {
         if (token.kind == "Class") {
             return self.parseClassDecl(ast.noAttributes());
         }
+        if (token.kind == "Struct") {
+            return self.parseStructDecl(ast.noAttributes());
+        }
+        if (token.kind == "Enum") {
+            return self.parseEnumDecl(ast.noAttributes());
+        }
+        if (token.kind == "Interface" || token.kind == "Trait") {
+            return self.parseInterfaceDecl();
+        }
         if (token.kind == "Fn") {
             return self.parseFnDecl(ast.noAttributes());
         }
@@ -1391,15 +1645,55 @@ class Parser {
         }
         if (kind == "VariableExpr") {
             let name = ast.fieldOf(expr, "name");
-            if (self.constants.has(name)) {
+            if (name in self.constants) {
                 result.ok = true;
                 result.value = self.constants[name];
                 return result;
+            }
+            // A bare enum member is a constant too, as long as exactly one enum
+            // declares it: `const X = RED;` folds like `const X = Color.RED;`.
+            if (name in self.enumMembers) {
+                let owners = self.enumMembers[name];
+                if (len(owners) > 1) {
+                    result.reason = "ambiguous enum member '${name}'; write Enum.MEMBER";
+                    return result;
+                }
+                let qualified = "${owners[0]}.${name}";
+                if (qualified in self.enumValues) {
+                    result.ok = true;
+                    result.value = self.enumValues[qualified];
+                    return result;
+                }
             }
             result.reason = "'${name}' is not a previously declared 'const'";
             return result;
         }
         if (kind == "MemberExpr") {
+            // A member chain that names an enum member is a constant: `Color.RED`
+            // locally, `geom.Color.RED` through an import, so the whole path is
+            // flattened instead of read off one object.
+            let parts = _memberPath(expr);
+            if (len(parts) > 0) {
+                let path = parts.join(".");
+                if (path in self.enumValues) {
+                    result.ok = true;
+                    result.value = self.enumValues[path];
+                    return result;
+                }
+                if (len(parts) > 1) {
+                    var ownerParts = [];
+                    var index = 0;
+                    while (index < len(parts) - 1) {
+                        ownerParts.push(parts[index]);
+                        index = index + 1;
+                    }
+                    let owner = ownerParts.join(".");
+                    if (owner in self.enumNames) {
+                        result.reason = "enum '${owner}' has no member '${parts[len(parts) - 1]}'";
+                        return result;
+                    }
+                }
+            }
             result.reason = "member access is not a compile-time constant";
             return result;
         }
@@ -1662,7 +1956,7 @@ class Parser {
         self.nesting = self.nesting + 1;
         while (!self.check("RBrace")) {
             if (self.check("Eof")) {
-                return self.fail(self.ahead(), "expected '}' to close the block");
+                return self.failFound(self.ahead(), "expected '}' to close the block");
             }
             if (self.skipEmptyStatement()) {
                 continue;
@@ -1873,9 +2167,10 @@ class Parser {
     }
 
     /**
-     * An attributed declaration. Only `fn` and `let`/`var` are ported: a `struct`,
-     * `class`, `enum`, `native`, `extern` or `@interface` keeps its refusal, so a
-     * file that decorates one still does not match.
+     * An attributed declaration: `fn`, `class` and `let`/`var` are parsed with
+     * their attributes, and a `struct`/`enum` takes none, which the reference
+     * refuses in a fixed order -- the attribute's own placement first, the general
+     * "an annotation must precede" sentence last.
      */
     fn parseAttributedDecl(): ast.Node {
         let at = self.advance();
@@ -1949,6 +2244,22 @@ class Parser {
                 }
                 return self.refuse(self.ahead(), "an attributed declaration");
             }
+        }
+        // Anything else -- an `interface`, an `import`, a stray token -- takes the
+        // attributes' own refusal first, in the reference's order, before the
+        // general "an annotation must precede" sentence.
+        if (attributes["mustUse"]) {
+            return self.failFound(self.ahead(), "attribute before a non-function");
+        }
+        if (attributes["public"]) {
+            panic(_failure(at,
+            "'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'"));
+        }
+        if (attributes["deprecated"]) {
+            panic(_failure(at, "'@Deprecated' applies only to a function"));
+        }
+        if (attributes["test"]) {
+            panic(_failure(at, "'@Test' applies only to a function"));
         }
         return self.failFound(self.ahead(),
         "an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or " +
@@ -2241,7 +2552,7 @@ class Parser {
                     // else is an error, because it must be the last one.
                     self.accept("Comma");
                     if (!self.check("RParen")) {
-                        return self.fail(self.ahead(), "a variadic parameter must be the last one");
+                        return self.failFound(self.ahead(), "a variadic parameter must be the last one");
                     }
                     break;
                 }
@@ -2264,7 +2575,7 @@ class Parser {
             return params;
         }
         if (self.check("Gt")) {
-            return self.fail(self.ahead(), "expected a type parameter name");
+            return self.failFound(self.ahead(), "expected a type parameter name");
         }
         while (true) {
             let name = self.consume("Ident", "expected a type parameter name");
@@ -2281,11 +2592,11 @@ class Parser {
                 break;
             }
             if (self.check("Gt")) {
-                return self.fail(self.ahead(), "expected a type parameter name after ','");
+                return self.failFound(self.ahead(), "expected a type parameter name after ','");
             }
         }
         if (!self.accept("Gt")) {
-            return self.failFound(self.ahead(), "expected '>' after the type parameters");
+            return self.failFound(self.ahead(), "expected '>' to close the type arguments");
         }
         return params;
     }
@@ -2359,8 +2670,11 @@ class Parser {
         if (self.check("Lt")) {
             return self.refuse(self.ahead(), "a generic type application");
         }
+        // A struct and an enum name a type as a class does; the reference reads
+        // the three from the prescan it runs before the parse, and this one from
+        // the declarations it has already seen.
         if (!_isKnownTypeName(name) && !_contains(self.typeParams, name) &&
-        !self.classes.has(name)) {
+        !(name in self.classes) && !(name in self.structNames) && !(name in self.enumNames)) {
             panic(_failure(token, "unknown type name, found '${name}'"));
         }
         var nullable = false;
@@ -2855,7 +3169,7 @@ class Parser {
         let token = self.ahead();
         if (token.kind == "Async") {
             if (!self.atLambda(1)) {
-                return self.fail(token, "expected a lambda after 'async'");
+                return self.failFound(token, "expected a lambda after 'async'");
             }
             return self.parseLambda(true);
         }
@@ -2907,6 +3221,20 @@ class Parser {
         }
         if (token.kind == "Ident") {
             self.advance();
+            // `Point { x: 1, y: 2 }` is a struct literal, and the literal form is
+            // not ported: the reference decides it from the struct names it
+            // prescanned, so a name this file declared as a struct followed by
+            // `{` is refused by name here. Without this the `{` is left to the
+            // statement that owns the expression, which reports a missing `;`.
+            var path = token.lexeme;
+            var ahead = 0;
+            while (self.peek(ahead).kind == "Dot" && self.peek(ahead + 1).kind == "Ident") {
+                path = path + "." + self.peek(ahead + 1).lexeme;
+                ahead = ahead + 2;
+            }
+            if ((path in self.structNames) && self.peek(ahead).kind == "LBrace") {
+                return self.refuse(self.peek(ahead), "a struct literal");
+            }
             return ast.variableExpr(self.pos(token), token.lexeme);
         }
         if (self.accept("LBracket")) {

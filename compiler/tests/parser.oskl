@@ -414,7 +414,7 @@ run(SUITE, () => {
         lineAt("fn greet(name) { }\n", "-.stmt.0.param.0"));
         assertEqual("-.stmt.0.param.0\tParam\tname=parts\ttype=string\tvariadic=1",
         lineAt("fn v(parts: string...): int { return 0; }\n", "-.stmt.0.param.0"));
-        assertEqual("a variadic parameter must be the last one",
+        assertEqual("a variadic parameter must be the last one, found 'n'",
         failure("fn v(parts: string..., n: int) { }\n").message);
     });
 
@@ -737,8 +737,8 @@ run(SUITE, () => {
         failure("class P {\n  x: int;\n  x: int;\n}\n").message);
         assertEqual("'x' is both a field and a method of class 'P'",
         failure("class P {\n  x: int;\n  fn x(): int { return 1; }\n}\n").message);
-        assertEqual("'init' cannot be async: the constructor calls it without awaiting",
-        failure("class P {\n  async fn init() {}\n}\n").message);
+        assertEqual("'init' cannot be async: the constructor calls it without awaiting, found " +
+        "'init'", failure("class P {\n  async fn init() {}\n}\n").message);
     });
 
     test("a doc comment on an attribute documents the declaration it decorates", () => {
@@ -847,5 +847,156 @@ run(SUITE, () => {
         assertEqual("method 'f' of class 'B' must have the same arity as the method it overrides " +
         "in 'A'", failure("class A {\n  fn f(x: int): int { return x; }\n}\n" +
         "class B extends A {\n  fn f(): int { return 1; }\n}\n").message);
+    });
+
+    test("a struct declares its fields, their types and their docs", () => {
+        let text = "struct Point {\n  /** The x. */\n  x: double;\n  y: double\n}\n";
+        assertEqual("-.stmt.0\tStructDeclStmt\tat=1:1\tname=Point\ttypeParams=",
+        lineAt(text, "-.stmt.0"));
+        // A field prints name, type, position and doc, in that order.
+        assertEqual("-.stmt.0.field.0\tStructField\tname=x\ttype=double\tat=3:3\tdoc=The x." +
+        "\tdocAt=2:3", lineAt(text, "-.stmt.0.field.0"));
+        assertEqual("-.stmt.0.field.1\tStructField\tname=y\ttype=double\tat=4:3",
+        lineAt(text, "-.stmt.0.field.1"));
+        // The last field ends at `}` and needs no `;`.
+        assertTrue(parse("struct Empty { }\n").ok);
+        assertTrue(parse("struct NoType { x; }\n").ok);
+    });
+
+    test("a generic struct's type parameter is a type inside its own body", () => {
+        assertEqual("-.stmt.0\tStructDeclStmt\tat=1:1\tname=Box\ttypeParams=T",
+        lineAt("struct Box<T> { value: T; }\n", "-.stmt.0"));
+        assertEqual("-.stmt.0.field.0\tStructField\tname=value\ttype=T\tat=1:17",
+        lineAt("struct Box<T> { value: T; }\n", "-.stmt.0.field.0"));
+        // Outside the declaration the name means nothing.
+        assertEqual("unknown type name, found 'T'",
+        failure("struct Box<T> { value: T; }\nfn f(x: T) {}\n").message);
+    });
+
+    test("a struct is module metadata and diagnoses a duplicated field", () => {
+        assertEqual("duplicate field 'x' in struct 'S'",
+        failure("struct S { x: int; x: int; }\n").message);
+        assertEqual("'struct' is only allowed at the top level of a module",
+        failure("fn f() {\n  struct S { x: int }\n}\n").message);
+    });
+
+    test("an enum folds every member to the int the compiler loads", () => {
+        let text = "enum Code { A = 5, B, C = A + 2 }\n";
+        assertEqual("-.stmt.0\tEnumDeclStmt\tat=1:1\tname=Code", lineAt(text, "-.stmt.0"));
+        // A member without `=` continues from the previous value, and a bare name
+        // is a constant while the body is parsed.
+        assertEqual("-.stmt.0.member.0\tEnumMember\tname=A\tvalue=5\tat=1:13",
+        lineAt(text, "-.stmt.0.member.0"));
+        assertEqual("-.stmt.0.member.1\tEnumMember\tname=B\tvalue=6\tat=1:20",
+        lineAt(text, "-.stmt.0.member.1"));
+        assertEqual("-.stmt.0.member.2\tEnumMember\tname=C\tvalue=7\tat=1:23",
+        lineAt(text, "-.stmt.0.member.2"));
+        assertEqual("-.stmt.0.member.0\tEnumMember\tname=A\tvalue=0\tat=3:3\tdoc=One.\tdocAt=2:3",
+        lineAt("enum E {\n  /** One. */\n  A,\n  B\n}\n", "-.stmt.0.member.0"));
+    });
+
+    test("an enum member is a constant outside the enum too", () => {
+        // `const X = RED;` folds a bare member and `Color.RED` a qualified one, and
+        // a top-level const may name a member of an enum declared after it.
+        assertTrue(hasLine(dumpLines("enum Color { RED }\nconst X = RED;\n"), "lit=int\ti=0"));
+        assertTrue(hasLine(dumpLines("enum Color { RED }\nconst X = Color.RED;\n"), "lit=int\ti=0"));
+        assertTrue(hasLine(dumpLines("const X = Color.RED;\nenum Color { RED }\n"), "lit=int\ti=0"));
+        assertEqual("'const' 'B' initializer must be a constant expression: ambiguous enum " +
+        "member 'A'; write Enum.MEMBER",
+        failure("enum E { A }\nenum F { A }\nconst B = A;\n").message);
+        assertEqual("'const' 'B' initializer must be a constant expression: enum 'E' has no " +
+        "member 'NOPE'", failure("enum E { A }\nconst B = E.NOPE;\n").message);
+    });
+
+    test("an enum refuses a value that is not a folded int", () => {
+        assertEqual("enum member 'A' value must be an int",
+        failure("enum E { A = 1.5 }\n").message);
+        assertEqual("enum member 'A' value must be a constant expression: expression is not a " +
+        "compile-time constant", failure("enum E { A = f() }\n").message);
+        assertEqual("enum member 'B' value overflows int",
+        failure("enum E { A = 9223372036854775807, B }\n").message);
+        assertEqual("duplicate member 'A' in enum 'E'", failure("enum E { A, A }\n").message);
+        assertEqual("'enum' is only allowed at the top level of a module",
+        failure("fn f() {\n  enum E { A }\n}\n").message);
+    });
+
+    test("an interface is metadata: its tree is one empty block at the keyword", () => {
+        // The contract itself is not part of the tree, and neither is a default
+        // method's body -- the reference emits a `BlockStmt` and nothing else.
+        assertEqual("-.stmt.0\tBlockStmt\tat=1:1",
+        lineAt("interface Shape {\n  fn area(): double;\n  fn name(): string { return \"s\"; }\n}\n",
+        "-.stmt.0"));
+        // `trait` is the deprecated spelling of the same declaration.
+        assertEqual("-.stmt.0\tBlockStmt\tat=1:1", lineAt("trait Old {\n  fn x();\n}\n", "-.stmt.0"));
+        // A default body is parsed, so what it refuses is still refused.
+        assertEqual("expected 'fn' in an interface body, found 'let'",
+        failure("interface I {\n  let x = 1;\n}\n").message);
+        assertEqual("an interface is only allowed at the top level of a module",
+        failure("fn f() {\n  interface I { fn m(); }\n}\n").message);
+    });
+
+    test("an interface diagnoses a duplicate method and a reserved 'self'", () => {
+        assertEqual("duplicate method 'm' in interface 'I'",
+        failure("interface I { fn m(); fn m(); }\n").message);
+        assertEqual("'self' is reserved inside an interface method, found 'm'",
+        failure("interface I { fn m(self: int); }\n").message);
+        assertEqual("expected ';' or a default method body in an interface, found '}'",
+        failure("interface I { fn m() }\n").message);
+    });
+
+    test("a member named like a map method is still a member", () => {
+        // The "already declared" sets are maps keyed by the name the source
+        // wrote, and a map entry shadows a method of the same name: `seen.has(k)`
+        // on a set that holds a member called `has` called the entry's own value
+        // (a bool) instead of the method. Membership is `in`, which no entry can
+        // shadow. `std/collections` is full of methods called `has`/`get`, so a
+        // class body like this one crashed the parser outright.
+        assertTrue(hasLine(dumpLines("class C {\n  fn has(): int { return 1; }\n" +
+        "  fn g(): int { return self.has(); }\n}\n"), "name=has"));
+        assertTrue(hasLine(dumpLines("class C { has: bool = true; }\n"), "StructField"));
+        assertTrue(hasLine(dumpLines("struct S { has: int; }\n"), "StructField"));
+        assertTrue(hasLine(dumpLines("enum E { has, get }\n"), "EnumMember"));
+        // The check still fires on the same names.
+        assertEqual("duplicate method 'has' in class 'C'",
+        failure("class C { fn has(): int { return 1; } fn has(): int { return 2; } }\n").message);
+        assertEqual("duplicate field 'has' in struct 'S'",
+        failure("struct S { has: int; has: int; }\n").message);
+        assertEqual("duplicate member 'has' in enum 'E'",
+        failure("enum E { has, has }\n").message);
+    });
+
+    test("a struct and an enum name a type, and a struct literal is refused", () => {
+        // The reference reads both from the prescan it runs before the parse, so
+        // `Point` is a type whether or not the declaration came first.
+        assertTrue(hasLine(dumpLines("struct Point { x: int; }\nlet p: Point = nil;\n"),
+        "lit=nil"));
+        assertTrue(hasLine(dumpLines("enum Color { RED }\nfn f(c: Color): int { return 1; }\n"),
+        "lit=int"));
+        // The literal form is a separate slice: it is refused by name instead of
+        // leaving the `{` to be reported as a missing ';'.
+        assertEqual("a struct literal is not ported yet",
+        failure("struct Point { x: int; }\nlet p = Point { x: 1 };\n").message);
+        assertEqual("a struct literal is not ported yet",
+        failure("struct S { x: int; }\nfn f(): int {\n  let s = S { x: 1 };\n  return 1;\n}\n").message);
+    });
+
+    test("an attribute before something that cannot take one is refused in the reference's order", () => {
+        // `parseAttributedDecl` checks the attribute's own placement before the
+        // general sentence, and an `interface` reaches that fallback: it takes no
+        // attribute at all, so `@MustUse` reports "attribute before a non-function"
+        // and `@Public` its own message, at the attribute's position.
+        assertEqual("attribute before a non-function, found 'interface'",
+        failure("@MustUse interface I { fn m(); }\n").message);
+        assertEqual("'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
+        failure("@Public interface I { fn m(); }\n").message);
+        assertEqual("'@Deprecated' applies only to a function",
+        failure("@Deprecated trait Old { fn x(); }\n").message);
+        assertEqual("'@Test' applies only to a function",
+        failure("@Test interface I { fn m(); }\n").message);
+        // A declaration that cannot take one still gets the general sentence, which
+        // names the token after the keyword.
+        assertEqual("an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', " +
+        "'class' or 'enum' declaration, found 'x'",
+        failure("@Test let x = 1;\n").message);
     });
 });

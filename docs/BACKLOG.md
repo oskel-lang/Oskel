@@ -2554,7 +2554,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     What unblocks them is the diagnostic slice: the checker's work is
     `tests/errors/` compared one file at a time, and that is where these three
     belong. Until then a fixture the reference rejects is reported later or not at
-    all -- never as a wrong tree.
+    all -- never as a wrong tree. The `implements` *injection* is the tree-shaping
+    half and is item 84; the collision diagnostics those walks share with
+    `struct`/`enum`/`interface` are item 83.
 
 78. **[P2] The self-hosted parser cannot resolve a class imported from another
     module, so `class Alert extends Component` over an imported `Component` is
@@ -2607,3 +2609,47 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and add the language to the editor and packaging tables. Until then the
     grammar's `syntaxes/oskel.tmLanguage.json` (MIT, `source.oskl`) is what the
     editors already use, so nothing else waits on it.
+
+83. **[P2] The self-hosted parser has no name prescan, so every diagnostic that
+    compares declarations is missing.** The reference walks the token stream
+    before it parses (`Parser::prescan`) and that pass is where
+    `structNames_`/`enumNames_`/`classNames_` come from -- which is why an enum
+    or a struct names a type whether or not its declaration came first -- and
+    where the collisions are reported: `'S' is already declared`,
+    `struct 'S' is already declared as a class`, `'A' is already declared as a
+    struct`, a duplicate `@interface`, and the imported enum names a member may
+    name (`prescanImportedEnums`). The port reads the declarations it has
+    already parsed, so it agrees on every *tree* and differs on the
+    *rejections*: about twenty `tests/errors/` fixtures (`struct_duplicate`,
+    `class_struct_name_clash`, `enum_shadow`, `interface_unknown`, ...) are
+    accepted where the reference refuses them, and a type used before its
+    declaration is refused where the reference accepts it. What unblocks it is
+    the `tests/errors/` diagnostic slice item 77 names: the prescan is one token
+    pass over the same stream the lexer already produced, not a second parser.
+
+84. **[P3] `implements` records an interface but never applies it.** An
+    interface's default method is part of the *class* the reference builds:
+    `interface I { fn m(): int { return 1; } }` plus `class C implements I { }`
+    prints a `ClassMethodInfo name=m owner=C` on `C` with the interface's body
+    copied in, and the class's method table then calls it. The port parses the
+    interface and merges its name into the class's `interfaces`/`ancestors`, but
+    injects nothing, so a program that relies on a default method produces a
+    different tree (and, through the `$class$methods$X` builder, different
+    code). The check that the class provides what the interface requires is item
+    77's second half; this item is the tree-shaping half. It needs the
+    interface's methods carried as data across the module boundary as soon as
+    the interface is imported, which is item 78's probe.
+
+85. **[P2] The self-hosted parser's remaining slices are the statement and
+    expression set, and 427 corpus files wait on them.** The declarations are in
+    (`struct`/`enum`/`interface`/`class`/`extern`, PHASE 17.3); what is refused
+    by name is `switch`/`match`, `defer`, `asm fn`, `native fn`, `async` and
+    `@interface`, plus two expression forms: a struct literal
+    (`Point { x: 1 }`) and a generic type argument (`Box<int>`). Measured on
+    2027-01-02 over the 1355 `.oskl` files in the tree: 928 match, and the
+    differences are 50 files of `asm`/`native`, ~50 of `class 'Component' is not
+    declared` (item 78's probe), 17 of `async`, 5 of `switch`, 4 of
+    `@interface`, the struct-literal and generic-argument examples, and the
+    `tests/errors/` rejections items 77 and 83 name. Each construct is a slice
+    of its own -- a grammar, its refusals and its `parser.oskl` cases -- and
+    none of them is blocked on anything but the work.
