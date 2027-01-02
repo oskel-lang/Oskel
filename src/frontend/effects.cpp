@@ -66,8 +66,12 @@ constexpr Row kRows[] = {
     {"cfn", kIo | kBlocking},
     {"cErrno", kIo},
     {"cSetErrno", kIo},
-    // Entropy read from the host.
+    // Entropy read from the host, and the generator it advances: a `@Pure`
+    // function calling either answers a different value on the same inputs, so
+    // neither is a computation of its arguments.
     {"randomBytes", kIo},
+    {"random", kIo},
+    {"seed", kIo},
 };
 
 std::string verbPhrase(unsigned bits) {
@@ -159,12 +163,11 @@ std::vector<Diagnostic> analyze(const std::vector<Function>& functions) {
     const unsigned unjustified = fn.declared & ~ownBody[i];
     if (unjustified != kNone) {
       const char* annotation = (unjustified & kIo) != 0 ? "@IO" : "@Blocking";
-      diagnostics.push_back(
-          Diagnostic{false,
-                     std::string("'") + annotation + "' on function '" + label +
-                         "' is redundant: nothing in its body " +
-                         ((unjustified & kIo) != 0 ? "does IO" : "blocks"),
-                     fn.line, fn.col, diag::kEffectRedundant, i});
+      diagnostics.push_back(Diagnostic{false,
+                                       std::string("'") + annotation + "' on function '" + label +
+                                           "' is redundant: nothing in its body " +
+                                           ((unjustified & kIo) != 0 ? "does IO" : "blocks"),
+                                       fn.line, fn.col, diag::kEffectRedundant, i});
     }
 
     if (!fn.isAsync) continue;

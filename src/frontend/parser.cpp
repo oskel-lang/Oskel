@@ -1695,7 +1695,8 @@ AttributeSet Parser::parseAttributes() {
       } else {
         const unsigned bit = spelling == "IO" ? effects::kIo : effects::kBlocking;
         if ((attributes.effects.bits & bit) != 0) {
-          throw CompileError{"annotation '@" + spelling + "' is applied twice", name.line, name.col};
+          throw CompileError{"annotation '@" + spelling + "' is applied twice", name.line,
+                             name.col};
         }
         attributes.effects.bits |= bit;
       }
@@ -2340,11 +2341,11 @@ StmtPtr Parser::parseExternDecl(EffectAttributes blockEffects) {
     if (check(Tok::At)) {
       advance();  // '@'
       AttributeSet memberAttributes = parseAttributes();
-      const bool onlyEffects =
-          (memberAttributes.effects.pure || memberAttributes.effects.any) &&
-          !memberAttributes.mustUse && !memberAttributes.test && !memberAttributes.isPublic &&
-          !memberAttributes.deprecation.present && !memberAttributes.isOverride &&
-          memberAttributes.annotations.empty();
+      const bool onlyEffects = (memberAttributes.effects.pure || memberAttributes.effects.any) &&
+                               !memberAttributes.mustUse && !memberAttributes.test &&
+                               !memberAttributes.isPublic &&
+                               !memberAttributes.deprecation.present &&
+                               !memberAttributes.isOverride && memberAttributes.annotations.empty();
       if (!onlyEffects) {
         error(previous(),
               "only '@Pure', '@IO' and '@Blocking' may decorate an 'extern' declaration");

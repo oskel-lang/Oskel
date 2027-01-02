@@ -3659,9 +3659,13 @@ have none, because the default has to be "nothing observable" for `len`, `str`,
 `type` or `push` to be usable in a `@Pure` function. The table is short and
 explicit for that reason, and CTest `effect_table` compares every name in it
 against the runtime's `addNative` registry, so a renamed builtin cannot leave a
-dead entry behind. It carries the console and the process (`print`, `eprint`,
-`write`, `input`, `exit`), the clock and entropy (`time`, `clock`,
-`randomBytes`), the file system (the `fs*` family and
+dead entry behind. It also refuses a name that
+`include/builtin_purity.h` calls free of side effects: the AOT backend reads
+that header to decide it may drop a call, so a name in both lists would be
+promised pure by one analysis and effectful by the other. It carries the console
+and the process (`print`, `eprint`, `write`, `input`, `exit`), the clock and
+entropy (`time`, `clock`, `randomBytes`, and `random`/`seed`, whose answer is not
+a computation of their arguments), the file system (the `fs*` family and
 `readFile`/`writeFile`/`fileExists`), the loader and the C surface (`dlopen`,
 `dlsym`, `cfn`, `cErrno`, `cSetErrno`), the thread and synchronization state
 (`threadStart`, `mutexCreate`, `channelCreate`, `channelClose`), and the park

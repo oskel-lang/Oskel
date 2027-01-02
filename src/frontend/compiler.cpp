@@ -2183,8 +2183,8 @@ void Compiler::warn(const std::string& message, int line, int col, const std::st
 void Compiler::registerHostEffects(const BlockStmt& block) {
   auto record = [&](const FnDeclStmt& fn) {
     if (fn.name.empty()) return;
-    hostEffects_[fn.name] |= effects::hostBindingEffects(fn.effects.pure, fn.effects.any,
-                                                         fn.effects.bits);
+    hostEffects_[fn.name] |=
+        effects::hostBindingEffects(fn.effects.pure, fn.effects.any, fn.effects.bits);
   };
   for (const auto& child : block.stmts) {
     if (!child) continue;
@@ -2256,8 +2256,7 @@ void Compiler::noteAliasEffect(const std::string& name, const Expr& init) {
   if (bits == effects::kNone) return;
   // Keyed like a function, so a module's own alias is reached from its own
   // functions and not from another module that happens to use the same name.
-  const std::string key =
-      moduleBody_ && !modulePath_.empty() ? modulePath_ + "." + name : name;
+  const std::string key = moduleBody_ && !modulePath_.empty() ? modulePath_ + "." + name : name;
   effects::Function node;
   node.name = key;
   node.display = key;

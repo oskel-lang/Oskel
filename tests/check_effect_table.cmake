@@ -77,6 +77,53 @@ if(NOT "print" IN_LIST seen)
   list(APPEND problems "'print' is missing from the table, so the scan proves nothing")
 endif()
 
+# `include/builtin_purity.h` owns the other half of the same question: it names
+# the builtins the AOT backend may drop a call to because the call is a
+# computation of its arguments. A name there that is also an effect row is a
+# contradiction -- one list promises the call changes nothing and the other says
+# it reaches outside the program -- and both are read by an analysis, so neither
+# side can be "the wrong one".
+set(purity "${ROOT}/include/builtin_purity.h")
+if(NOT EXISTS "${purity}")
+  message(FATAL_ERROR "check_effect_table: '${purity}' does not exist")
+endif()
+# Only `builtinHasNoSideEffects` answers that question; the other function in
+# the header (`builtinKeepsNoArguments`) is about the arena and lists `print`,
+# `exit` and `random`, which are effects by definition.
+file(STRINGS "${purity}" purity_lines)
+set(side_effect_free "")
+set(in_side_effect_free FALSE)
+set(saw_function FALSE)
+foreach(line IN LISTS purity_lines)
+  if(line MATCHES "inline bool builtinHasNoSideEffects")
+    set(in_side_effect_free TRUE)
+    set(saw_function TRUE)
+  elseif(in_side_effect_free AND line MATCHES "^}")
+    set(in_side_effect_free FALSE)
+  elseif(in_side_effect_free)
+    string(REGEX MATCHALL "\"([^\"]+)\"" matched "${line}")
+    foreach(entry IN LISTS matched)
+      string(REGEX REPLACE "\"([^\"]+)\".*" "\\1" name "${entry}")
+      list(APPEND side_effect_free "${name}")
+    endforeach()
+  endif()
+endforeach()
+if(NOT saw_function)
+  message(FATAL_ERROR
+    "check_effect_table: '${purity}' has no 'builtinHasNoSideEffects' to compare against")
+endif()
+list(LENGTH side_effect_free purity_count)
+if(purity_count LESS 20)
+  message(FATAL_ERROR
+    "check_effect_table: read only ${purity_count} names from '${purity}'; the scan is broken")
+endif()
+foreach(name IN LISTS rows)
+  if(name IN_LIST side_effect_free)
+    list(APPEND problems
+      "'${name}' is an effect row and also listed as free of side effects in '${purity}'")
+  endif()
+endforeach()
+
 if(problems)
   string(REPLACE ";" "\n  " detail "${problems}")
   message(FATAL_ERROR "check_effect_table: the effect table disagrees with the runtime\n  ${detail}")

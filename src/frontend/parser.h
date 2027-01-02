@@ -788,8 +788,7 @@ class Parser {
    * One bodyless `fn name(params): ret;` in an `extern` declaration. The caller
    * has already consumed the `fn`.
    */
-  FnDeclStmt parseExternFnDecl(DocComment doc = {},
-                               EffectAttributes effects = EffectAttributes());
+  FnDeclStmt parseExternFnDecl(DocComment doc = {}, EffectAttributes effects = EffectAttributes());
   /**
    * `struct Name { field: T; ... }` (PHASE 6.5). A data-only declaration.
    */
