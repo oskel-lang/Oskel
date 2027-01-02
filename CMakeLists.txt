@@ -7285,6 +7285,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
       "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+  # The same library closed by the project's own linker (PHASE 10.3f): the
+  # object goes in and an `MH_DYLIB` with `LC_ID_DYLIB` and an export trie comes
+  # out, so the library build needs no C toolchain. The caller resolves the
+  # entry points with `dlopen`/`dlsym`, because the writer emits no import
+  # library. An arm64 host stops after the link, like the case above.
+  add_test(NAME oskel.build_library_shared_own_macos
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_library_shared_own_macos"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SKIP_RUN=${oskel_library_skip_run}"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+      "-DOSKEL_LOADER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_loader.c"
+      "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+      "-DOSKEL_LINKER=own"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
       # The generated header (PHASE 10.5): the C caller includes it instead of
       # restating the prototypes, so a type the generator mapped wrongly fails
       # to compile and the literal check names the missing line.

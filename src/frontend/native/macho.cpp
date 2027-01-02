@@ -20,11 +20,13 @@ constexpr std::uint32_t kCpuX86_64 = 0x01000007;
 constexpr std::uint32_t kCpuSubtypeX86_64All = 3;
 constexpr std::uint32_t kFileTypeObject = 1;
 constexpr std::uint32_t kFileTypeExecute = 2;
+constexpr std::uint32_t kFileTypeDylib = 6;
 constexpr std::uint32_t kSegment64 = 0x19;
 constexpr std::uint32_t kSymtab = 0x2;
 constexpr std::uint32_t kLcFunctionStarts = 0x26;
 constexpr std::uint32_t kDysymtab = 0xB;
 constexpr std::uint32_t kLoadDylib = 0xC;
+constexpr std::uint32_t kIdDylib = 0xD;
 constexpr std::uint32_t kLoadDylinker = 0xE;
 constexpr std::uint32_t kUuid = 0x1B;
 constexpr std::uint32_t kBuildVersion = 0x32;
@@ -406,6 +408,113 @@ std::uint32_t arm64LdrWord(int rt, int rn, std::uint32_t off) {
          static_cast<std::uint32_t>(rt);
 }
 
+// The export trie `LC_DYLD_INFO_ONLY` publishes (`dyld`'s `TrieNode`): a
+// prefix-compressed tree of the exported names, one node per byte of the name.
+// `dlsym` reads it and nothing else, so a library without one has no exports
+// however complete its symbol table is. A node is
+//
+//   uleb128 terminalSize   // 0 when the node exports nothing
+//   uleb128 flags          // EXPORT_SYMBOL_FLAGS_KIND_REGULAR
+//   uleb128 address        // image-relative, so `__TEXT` at 0 makes it the offset
+//   uint8   childCount
+//   { char[] edge; uint8 0; uleb128 childOffset } * childCount
+//
+// A child offset is measured from the start of the trie and is itself
+// ULEB128-encoded, so a node's size depends on where its children land. The
+// layout therefore runs to a fixed point: assigning offsets in pre-order makes
+// the sizes settle in two or three passes, because an offset only ever moves
+// down as the encodings shrink.
+struct ExportTrieNode {
+  bool terminal = false;
+  std::uint64_t address = 0;
+  std::vector<std::pair<char, ExportTrieNode>> children;
+  std::uint64_t offset = 0;
+};
+
+ExportTrieNode* trieChild(ExportTrieNode& node, char edge) {
+  const auto find = [&node](char wanted) -> ExportTrieNode* {
+    for (auto& child : node.children) {
+      if (child.first == wanted) return &child.second;
+    }
+    return nullptr;
+  };
+  if (ExportTrieNode* existing = find(edge)) return existing;
+  node.children.emplace_back(edge, ExportTrieNode{});
+  // `dyld` walks the edges in the order they are written, so the sort has to
+  // happen before the new node is looked up again: `back()` is the largest
+  // edge, not the one just inserted.
+  std::sort(node.children.begin(), node.children.end(),
+            [](const std::pair<char, ExportTrieNode>& a, const std::pair<char, ExportTrieNode>& b) {
+              return a.first < b.first;
+            });
+  return find(edge);
+}
+
+void insertExportName(ExportTrieNode& root, const std::string& name, std::uint64_t address) {
+  ExportTrieNode* node = &root;
+  for (char edge : name) node = trieChild(*node, edge);
+  node->terminal = true;
+  node->address = address;
+}
+
+std::uint32_t ulebSize(std::uint64_t value) {
+  std::uint32_t size = 1;
+  while (value >= 0x80) {
+    value >>= 7;
+    ++size;
+  }
+  return size;
+}
+
+std::uint32_t exportNodeSize(const ExportTrieNode& node) {
+  std::uint32_t size = 1;  // the child count
+  if (node.terminal) {
+    const std::uint32_t terminal = ulebSize(0) + ulebSize(node.address);  // flags, address
+    size += ulebSize(terminal) + terminal;
+  } else {
+    size += 1;  // terminalSize, which is zero
+  }
+  for (const auto& child : node.children) {
+    size += 1 + 1 + ulebSize(child.second.offset);  // one-byte edge, NUL, offset
+  }
+  return size;
+}
+
+void layoutExportTrie(ExportTrieNode& node, std::uint64_t& cursor) {
+  node.offset = cursor;
+  cursor += exportNodeSize(node);
+  for (auto& child : node.children) layoutExportTrie(child.second, cursor);
+}
+
+std::uint64_t exportTrieSize(const ExportTrieNode& node) {
+  std::uint64_t size = exportNodeSize(node);
+  for (const auto& child : node.children) size += exportTrieSize(child.second);
+  return size;
+}
+
+void collectExportOffsets(const ExportTrieNode& node, std::vector<std::uint64_t>& out) {
+  out.push_back(node.offset);
+  for (const auto& child : node.children) collectExportOffsets(child.second, out);
+}
+
+void writeExportTrie(const ExportTrieNode& node, std::vector<std::uint8_t>& out) {
+  if (node.terminal) {
+    const std::uint32_t terminal = ulebSize(0) + ulebSize(node.address);
+    appendUleb(out, terminal);
+    appendUleb(out, 0);  // EXPORT_SYMBOL_FLAGS_KIND_REGULAR
+    appendUleb(out, node.address);
+  } else {
+    out.push_back(0);
+  }
+  out.push_back(static_cast<std::uint8_t>(node.children.size()));
+  for (const auto& child : node.children) {
+    out.push_back(static_cast<std::uint8_t>(child.first));
+    out.push_back(0);
+    appendUleb(out, child.second.offset);
+  }
+  for (const auto& child : node.children) writeExportTrie(child.second, out);
+}
+
 std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inputs,
                                               const LinkOptions& options) {
   if (inputs.empty()) throw LinkError("no input objects");
@@ -417,6 +526,12 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   if ((options.target.arch != Arch::X86_64 && !arm64) || options.target.os != Os::MacOs) {
     throw LinkError("the Mach-O linker supports x86_64-macos-sysv and aarch64-macos-aapcs64 only");
   }
+  const bool library = options.shared;
+  // A dylib is mapped wherever `dyld` slides it, so its `__TEXT` starts at 0 and
+  // every address in it is image-relative -- which is also the form the export
+  // trie records. An executable keeps the fixed `0x100000000` base its
+  // `__PAGEZERO` guard page is cut below.
+  const std::uint64_t textVmaddr = library ? 0 : kTextVmaddr;
   const std::uint32_t stubSize = arm64 ? kStubSizeArm64 : kStubSizeX86;
   const MachObject object = parseMachObject(inputs[0]);
   const std::vector<std::string>& imports = object.imports;
@@ -433,10 +548,18 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   const std::uint32_t dylinkerSize =
       static_cast<std::uint32_t>(alignUp(12 + dylinkerName.size() + 1, 8));
   const std::uint32_t dylibSize = static_cast<std::uint32_t>(alignUp(24 + dylibName.size() + 1, 8));
-  const std::uint32_t sizeofcmds =
-      kSegmentCommandSize + (kSegmentCommandSize + kSectionSize * textSections) +
-      (kSegmentCommandSize + kSectionSize * dataSections) + kSegmentCommandSize + 24 +
-      dylinkerSize + dylibSize + 24 + 24 + 24 + 80 + 48 + 16 + kLinkeditDataCommandSize;
+  // The install name a consumer records when it links against this library. The
+  // writer keeps the bare file name, so `dlopen` finds it by the path it was
+  // handed and a linked consumer records the name it was given.
+  const std::string installName = options.soname.empty() ? "" : options.soname;
+  const std::uint32_t idDylibSize =
+      static_cast<std::uint32_t>(alignUp(24 + installName.size() + 1, 8));
+  const std::uint32_t sizeofcmds = (library ? 0u : kSegmentCommandSize) +  // `__PAGEZERO`
+                                   (kSegmentCommandSize + kSectionSize * textSections) +
+                                   (kSegmentCommandSize + kSectionSize * dataSections) +
+                                   kSegmentCommandSize +
+                                   (library ? idDylibSize : 24 + dylinkerSize) + dylibSize + 24 +
+                                   24 + 24 + 80 + 48 + 16 + kLinkeditDataCommandSize;
 
   // arm64 `adrLong` patched every `adrp`/`add` pair from section offsets, so
   // `__text` has to start on a 4 KiB boundary or each data reference lands one
@@ -515,7 +638,7 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   const std::uint64_t dataBytes = hasData ? object.data.size() : 0;
   const std::uint64_t dataFileSize =
       (hasImports || hasData) ? alignUp(dataSectionOffset + dataBytes, segmentAlignment) : 0;
-  const std::uint64_t dataVmaddr = kTextVmaddr + textFileSize;
+  const std::uint64_t dataVmaddr = textVmaddr + textFileSize;
   const std::uint64_t dataSectionVmaddr = dataVmaddr + dataSectionOffset;
   const std::uint64_t linkeditFileOffset = dataFileOffset + dataFileSize;
   const std::uint64_t linkeditVmaddr = dataVmaddr + dataFileSize;
@@ -556,11 +679,44 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   symbols.push_back(Sym{0, 0, 0, 0, 0});
   for (const MachSymbol* symbol : locals) {
     symbols.push_back(Sym{addName("_" + symbol->name), kNSect, 1, 0,
-                          kTextVmaddr + textFileOffset + symbol->value});
+                          textVmaddr + textFileOffset + symbol->value});
   }
-  symbols.push_back(Sym{addName("__mh_execute_header"), kNExt | kNSect, 1, 0, kTextVmaddr});
-  symbols.push_back(Sym{addName("_main"), kNExt | kNSect, 1, 0,
-                        kTextVmaddr + textFileOffset + object.entryOffset});
+  // The `export fn` names a library publishes, resolved to their image-relative
+  // addresses once: the symbol table and the export trie have to agree, and a
+  // name the object does not define is a caller bug rather than a library that
+  // silently exports nothing.
+  std::vector<std::pair<std::string, std::uint64_t>> libraryExports;
+  for (const std::string& name : options.exports) {
+    if (!library) break;
+    const MachSymbol* found = nullptr;
+    for (const MachSymbol& symbol : object.symbols) {
+      if (symbol.defined && !symbol.local && symbol.name == name) {
+        found = &symbol;
+        break;
+      }
+    }
+    if (found == nullptr) {
+      throw LinkError("exported symbol '" + name + "' is not defined by the object");
+    }
+    libraryExports.emplace_back(name, textVmaddr + textFileOffset + found->value);
+  }
+  // An executable exports its entry point; a library exports those names. The
+  // header symbol ld64 writes is `__mh_execute_header` for one and
+  // `__mh_dylib_header` for the other.
+  std::size_t externalDefined = 0;
+  if (library) {
+    symbols.push_back(Sym{addName("__mh_dylib_header"), kNExt | kNSect, 1, 0, textVmaddr});
+    ++externalDefined;
+    for (const auto& entry : libraryExports) {
+      symbols.push_back(Sym{addName("_" + entry.first), kNExt | kNSect, 1, 0, entry.second});
+      ++externalDefined;
+    }
+  } else {
+    symbols.push_back(Sym{addName("__mh_execute_header"), kNExt | kNSect, 1, 0, textVmaddr});
+    symbols.push_back(Sym{addName("_main"), kNExt | kNSect, 1, 0,
+                          textVmaddr + textFileOffset + object.entryOffset});
+    externalDefined = 2;
+  }
   for (const std::string& import : imports) {
     symbols.push_back(Sym{addName("_" + import), kNExt | kNUndef, 0, 1, 0});
   }
@@ -629,9 +785,9 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
     if (defined != definedSymbols.end()) {
       const MachSymbol& symbol = *defined->second;
       if (symbol.section == 1) {
-        target = kTextVmaddr + textFileOffset + symbol.value;
+        target = textVmaddr + textFileOffset + symbol.value;
       } else if (symbol.section == 2 && hasConst) {
-        target = kTextVmaddr + textFileOffset + symbol.value;
+        target = textVmaddr + textFileOffset + symbol.value;
       } else if (symbol.section == object.dataSection && hasData) {
         target = dataSectionVmaddr + symbol.value;
       } else {
@@ -646,10 +802,10 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
       // A call reaches the import through __stubs; a data reference reaches the
       // non-lazy symbol pointer in __got, exactly like a C compiler's own
       // Mach-O object.
-      target = reloc.branch ? kTextVmaddr + stubsFileOffset + found->second * stubSize
+      target = reloc.branch ? textVmaddr + stubsFileOffset + found->second * stubSize
                             : dataVmaddr + found->second * 8;
     }
-    const std::uint64_t field = kTextVmaddr + textFileOffset + reloc.address;
+    const std::uint64_t field = textVmaddr + textFileOffset + reloc.address;
     if (arm64) {
       if (reloc.type == 2) {  // ARM64_RELOC_BRANCH26
         const std::int64_t delta =
@@ -660,6 +816,13 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
         const std::uint32_t imm26 = static_cast<std::uint32_t>(delta / 4) & 0x03FFFFFFu;
         put32(text, reloc.address, (get32(text, reloc.address) & 0xFC000000u) | imm26);
       } else if (reloc.type == 0) {  // ARM64_RELOC_UNSIGNED
+        if (library) {
+          // A dylib is slid, so an absolute word in it needs a rebase opcode
+          // and the writer emits none: refuse instead of writing an image that
+          // faults the moment dyld moves it.
+          throw LinkError("a Mach-O shared library cannot carry the absolute pointer '" +
+                          reloc.symbol + "' yet: it would need a rebase entry");
+        }
         if (reloc.address + 8 > text.size()) {
           throw LinkError("an arm64 absolute relocation runs past __text");
         }
@@ -705,7 +868,7 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   }
   std::vector<std::uint8_t> stubs(stubsSize, 0);
   for (std::size_t i = 0; i < imports.size(); ++i) {
-    const std::uint64_t stub = kTextVmaddr + stubsFileOffset + i * stubSize;
+    const std::uint64_t stub = textVmaddr + stubsFileOffset + i * stubSize;
     const std::uint64_t slot = dataVmaddr + i * 8;
     if (arm64) {
       // adrp x16, slot@PAGE; ldr x16, [x16, slot@PAGEOFF]; br x16
@@ -721,6 +884,34 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
     }
   }
   const std::vector<std::uint8_t> got(gotSize, 0);
+  // The export trie is what `dlsym` reads, so a library without one exports
+  // nothing however complete its symbol table is. The names are the mangled
+  // ones (`_add`), exactly as `ld64` writes them; `dlsym` adds the underscore a
+  // C consumer does not spell.
+  std::vector<std::uint8_t> exportTrie;
+  if (library) {
+    ExportTrieNode root;
+    insertExportName(root, "__mh_dylib_header", 0);
+    for (const auto& entry : libraryExports) {
+      insertExportName(root, "_" + entry.first, entry.second);
+    }
+    std::vector<std::uint64_t> previous;
+    for (int pass = 0; pass < 16; ++pass) {
+      std::uint64_t cursor = 0;
+      layoutExportTrie(root, cursor);
+      std::vector<std::uint64_t> current;
+      collectExportOffsets(root, current);
+      if (current == previous && cursor == exportTrieSize(root)) break;
+      previous = std::move(current);
+      if (pass == 15) {
+        throw LinkError("internal: the export trie layout did not settle");
+      }
+    }
+    writeExportTrie(root, exportTrie);
+    if (exportTrie.size() != exportTrieSize(root)) {
+      throw LinkError("internal: the export trie size moved between layout and emission");
+    }
+  }
   const std::uint64_t symoff = linkeditFileOffset;
   const std::uint64_t stroff = symoff + symtab.size();
   const std::uint64_t indirectsymoff = stroff + strtab.size();
@@ -730,7 +921,8 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   // the offset is known before the signature is built and the slot count
   // follows from it. That is the fixed point, and it settles in one step
   // because nothing below the signature depends on its size.
-  const std::uint64_t functionStartsOffset = bindoff + bind.size();
+  const std::uint64_t exportTrieOffset = bindoff + bind.size();
+  const std::uint64_t functionStartsOffset = exportTrieOffset + exportTrie.size();
   const std::uint64_t signatureOffset =
       codesign::alignSignatureOffset(functionStartsOffset + functionStarts.size());
   const std::uint32_t signatureSlots = codesign::codeSlots(signatureOffset);
@@ -743,8 +935,10 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   put32(out, 0, kMagic64);
   put32(out, 4, arm64 ? kCpuArm64 : kCpuX86_64);
   put32(out, 8, arm64 ? kCpuSubtypeArm64All : kCpuSubtypeX86_64All);
-  put32(out, 12, kFileTypeExecute);
-  put32(out, 16, 14);  // ncmds
+  put32(out, 12, library ? kFileTypeDylib : kFileTypeExecute);
+  // An executable carries `__PAGEZERO`, `LC_MAIN` and `LC_LOAD_DYLINKER`; a
+  // library replaces the last two with its `LC_ID_DYLIB` and has no guard page.
+  put32(out, 16, library ? 12 : 14);  // ncmds
   put32(out, 20, sizeofcmds);
   put32(out, 24, arm64 ? kMhArm64Flags : kMhFlags);
   put32(out, 28, 0);
@@ -772,9 +966,9 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
     cmd += kSegmentCommandSize + kSectionSize * nsects;
     return base;
   };
-  segment("__PAGEZERO", 0, 0x100000000ull, 0, 0, 0, 0, 0);
+  if (!library) segment("__PAGEZERO", 0, 0x100000000ull, 0, 0, 0, 0, 0);
   const std::size_t textCommand =
-      segment("__TEXT", kTextVmaddr, textFileSize, 0, textFileSize, 5, 5, textSections);
+      segment("__TEXT", textVmaddr, textFileSize, 0, textFileSize, 5, 5, textSections);
   std::size_t section = textCommand + kSegmentCommandSize;
   const auto writeSection = [&](const std::string& name, const std::string& seg, std::uint64_t addr,
                                 std::uint64_t size, std::uint32_t offset, std::uint32_t align,
@@ -794,24 +988,24 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
     put32(out, section + 76, 0);
     section += kSectionSize;
   };
-  writeSection("__text", "__TEXT", kTextVmaddr + textFileOffset, object.text.size(),
+  writeSection("__text", "__TEXT", textVmaddr + textFileOffset, object.text.size(),
                static_cast<std::uint32_t>(textFileOffset), arm64 ? 12 : 4, kTextAttributes, 0, 0);
   if (hasConst) {
-    writeSection("__const", "__TEXT", kTextVmaddr + constFileOffset, object.rodata.size(),
+    writeSection("__const", "__TEXT", textVmaddr + constFileOffset, object.rodata.size(),
                  static_cast<std::uint32_t>(constFileOffset), 3, 0, 0, 0);
   }
   if (hasImports) {
     // `reserved1` of a stub section is the index of its first entry in the
     // indirect symbol table, which starts with the stub block, so it is 0.
     // `reserved2` is the stub's stride, which dyld needs to walk the section.
-    writeSection("__stubs", "__TEXT", kTextVmaddr + stubsFileOffset, stubsSize,
+    writeSection("__stubs", "__TEXT", textVmaddr + stubsFileOffset, stubsSize,
                  static_cast<std::uint32_t>(stubsFileOffset), 1,
                  kSectionTypeSymbolStubs | kSectionAttributesPureInstructions |
                      kSectionAttributesSomeInstructions,
                  0, stubSize);
   }
   if (hasUnwind) {
-    writeSection("__unwind_info", "__TEXT", kTextVmaddr + unwindFileOffset, unwindSize,
+    writeSection("__unwind_info", "__TEXT", textVmaddr + unwindFileOffset, unwindSize,
                  static_cast<std::uint32_t>(unwindFileOffset), 2, 0, 0, 0);
   }
   const std::size_t dataCommand =
@@ -832,16 +1026,30 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   }
   segment("__LINKEDIT", linkeditVmaddr, linkeditVmsize, linkeditFileOffset, linkeditSize, 1, 1, 0);
 
-  put32(out, cmd, kMain);
-  put32(out, cmd + 4, 24);
-  put64(out, cmd + 8, textFileOffset + object.entryOffset);
-  put64(out, cmd + 16, 0);
-  cmd += 24;
-  put32(out, cmd, kLoadDylinker);
-  put32(out, cmd + 4, dylinkerSize);
-  put32(out, cmd + 8, 12);
-  writeName(cmd + 12, dylinkerName, dylinkerName.size() + 1);
-  cmd += dylinkerSize;
+  if (library) {
+    // The install name: what a consumer that links against this library records
+    // and what `dlopen` reports. The version pair is the one ld64 writes when
+    // none was asked for.
+    put32(out, cmd, kIdDylib);
+    put32(out, cmd + 4, idDylibSize);
+    put32(out, cmd + 8, 24);
+    put32(out, cmd + 12, 0);        // timestamp
+    put32(out, cmd + 16, 0x10000);  // current version
+    put32(out, cmd + 20, 0x10000);  // compatibility version
+    writeName(cmd + 24, installName, installName.size() + 1);
+    cmd += idDylibSize;
+  } else {
+    put32(out, cmd, kMain);
+    put32(out, cmd + 4, 24);
+    put64(out, cmd + 8, textFileOffset + object.entryOffset);
+    put64(out, cmd + 16, 0);
+    cmd += 24;
+    put32(out, cmd, kLoadDylinker);
+    put32(out, cmd + 4, dylinkerSize);
+    put32(out, cmd + 8, 12);
+    writeName(cmd + 12, dylinkerName, dylinkerName.size() + 1);
+    cmd += dylinkerSize;
+  }
   put32(out, cmd, kLoadDylib);
   put32(out, cmd + 4, dylibSize);
   put32(out, cmd + 8, 24);
@@ -875,8 +1083,9 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   put32(out, cmd + 8, 1);                                               // ilocalsym
   put32(out, cmd + 12, static_cast<std::uint32_t>(locals.size()));      // nlocalsym
   put32(out, cmd + 16, static_cast<std::uint32_t>(1 + locals.size()));  // iextdefsym
-  put32(out, cmd + 20, 2);                                              // nextdefsym
-  put32(out, cmd + 24, static_cast<std::uint32_t>(3 + locals.size()));  // iundefsym
+  put32(out, cmd + 20, static_cast<std::uint32_t>(externalDefined));    // nextdefsym
+  put32(out, cmd + 24,
+        static_cast<std::uint32_t>(1 + locals.size() + externalDefined));  // iundefsym
   put32(out, cmd + 28, static_cast<std::uint32_t>(imports.size()));
   put32(out, cmd + 32, 0);
   put32(out, cmd + 36, 0);
@@ -901,8 +1110,8 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   put32(out, cmd + 28, 0);
   put32(out, cmd + 32, 0);
   put32(out, cmd + 36, 0);
-  put32(out, cmd + 40, 0);
-  put32(out, cmd + 44, 0);
+  put32(out, cmd + 40, static_cast<std::uint32_t>(exportTrieOffset));   // export_off
+  put32(out, cmd + 44, static_cast<std::uint32_t>(exportTrie.size()));  // export_size
   cmd += 48;
   put32(out, cmd, kLcFunctionStarts);
   put32(out, cmd + 4, 16);
@@ -929,6 +1138,9 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   std::memcpy(out.data() + stroff, strtab.data(), strtab.size());
   if (!indirect.empty()) std::memcpy(out.data() + indirectsymoff, indirect.data(), indirect.size());
   if (!bind.empty()) std::memcpy(out.data() + bindoff, bind.data(), bind.size());
+  if (!exportTrie.empty()) {
+    std::memcpy(out.data() + exportTrieOffset, exportTrie.data(), exportTrie.size());
+  }
   std::memcpy(out.data() + functionStartsOffset, functionStarts.data(), functionStarts.size());
 
   // The header, every load command and every table above are final, so the
@@ -938,8 +1150,12 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
   const std::vector<std::uint8_t> code(out.begin(), out.begin() + signatureOffset);
   // The main executable starts at the beginning of __TEXT and spans the same
   // pages; the kernel reads the entry point from these on arm64.
-  const std::vector<std::uint8_t> signature = codesign::adHocSignature(
-      code, kSignatureIdentifier, 0, textFileSize, codesign::kExecSegMainBinary);
+  // Only a main executable carries an exec segment: a dylib has no entry point
+  // for the kernel to read out of it.
+  const std::vector<std::uint8_t> signature =
+      library ? codesign::adHocSignature(code, kSignatureIdentifier, 0, 0, 0)
+              : codesign::adHocSignature(code, kSignatureIdentifier, 0, textFileSize,
+                                         codesign::kExecSegMainBinary);
   if (signature.size() != signatureBytes) {
     throw LinkError("internal: the signature size moved between layout and emission");
   }

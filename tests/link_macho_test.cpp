@@ -253,6 +253,143 @@ void testDataImport() {
   }
 }
 
+// Decodes an export trie into (name, address) pairs, the way `dyld` walks it.
+void walkExportTrie(const std::vector<std::uint8_t>& trie, std::size_t node,
+                    const std::string& prefix,
+                    std::vector<std::pair<std::string, std::uint64_t>>& out) {
+  const auto uleb = [&trie](std::size_t& at) {
+    std::uint64_t value = 0;
+    int shift = 0;
+    while (at < trie.size()) {
+      const std::uint8_t byte = trie[at++];
+      value |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
+      shift += 7;
+      if ((byte & 0x80) == 0) break;
+    }
+    return value;
+  };
+  std::size_t at = node;
+  const std::uint64_t terminal = uleb(at);
+  if (terminal != 0) {
+    uleb(at);  // flags
+    const std::uint64_t address = uleb(at);
+    out.emplace_back(prefix, address);
+  }
+  const std::uint8_t children = at < trie.size() ? trie[at++] : 0;
+  std::vector<std::pair<std::string, std::size_t>> edges;
+  for (std::uint8_t i = 0; i < children; ++i) {
+    std::string edge;
+    while (at < trie.size() && trie[at] != 0) edge.push_back(static_cast<char>(trie[at++]));
+    ++at;  // the NUL
+    edges.emplace_back(edge, static_cast<std::size_t>(uleb(at)));
+  }
+  for (const auto& edge : edges) walkExportTrie(trie, edge.second, prefix + edge.first, out);
+}
+
+void testSharedLibrary() {
+  // Two entry points and an import: a library keeps the import, publishes both
+  // names through the export trie and has no entry point at all.
+  const std::vector<std::uint8_t> text = {0xC3, 0xC3, 0xE8, 0, 0, 0, 0, 0xC3};
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macX64(), text, {}, {{3, "write", true}},
+                             {{"add", 0}, {"scale", 1}, {"oskel_module_init", 2}});
+  LinkOptions options;
+  options.target = Target::macX64();
+  options.shared = true;
+  options.soname = "libexpfn.dylib";
+  options.exports = {"add", "scale", "oskel_module_init"};
+  const std::vector<std::uint8_t> image =
+      linkHostedExecutable(std::vector<LinkInput>{{"lib.obj", object}}, options);
+
+  check(read32(image, 0) == 0xFEEDFACF, "MH_MAGIC_64");
+  check(read32(image, 12) == 6, "MH_DYLIB");
+  check(read32(image, 16) == 12, "twelve load commands");
+  check(findCommand(image, 0x80000028) == 0, "a library has no LC_MAIN");
+  check(findCommand(image, 0xE) == 0, "a library has no LC_LOAD_DYLINKER");
+  check(findCommand(image, 0x19) != 0 && !contains(image, 0, 0x1000, "__PAGEZERO"),
+        "a library has no __PAGEZERO");
+  check(contains(image, 0, image.size(), "libSystem.B.dylib"), "a library still imports libSystem");
+  check(contains(image, 0, image.size(), "_write"), "the import is undefined, not exported");
+
+  const std::size_t idDylib = findCommand(image, 0xD);
+  check(idDylib != 0, "LC_ID_DYLIB is present");
+  if (idDylib != 0) {
+    const std::uint32_t nameOffset = read32(image, idDylib + 8);
+    check(std::string(reinterpret_cast<const char*>(image.data() + idDylib + nameOffset)) ==
+              "libexpfn.dylib",
+          "LC_ID_DYLIB names the library");
+  }
+
+  const MachSection textSection = findSection(image, "__text");
+  // `dyld` slides the image, so `__TEXT` starts at 0 and every address in the
+  // export trie is an offset from it.
+  std::uint64_t textSegmentVmaddr = 1;
+  {
+    const std::uint32_t count = read32(image, 16);
+    std::size_t command = 0x20;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      if (read32(image, command) == 0x19 &&
+          std::strncmp(reinterpret_cast<const char*>(image.data() + command + 8), "__TEXT", 6) ==
+              0) {
+        textSegmentVmaddr = read64(image, command + 24);
+      }
+      command += read32(image, command + 4);
+    }
+  }
+  check(textSegmentVmaddr == 0, "__TEXT is image-relative");
+
+  const std::size_t dysymtab = findCommand(image, 0xB);
+  check(dysymtab != 0 && read32(image, dysymtab + 20) == 4,
+        "DYSYMTAB counts the header and the three exports");
+  check(contains(image, 0, image.size(), "__mh_dylib_header"), "exports __mh_dylib_header");
+
+  // The export trie is the only thing `dlsym` reads.
+  const std::size_t dyldInfo = findCommand(image, 0x80000022);
+  check(dyldInfo != 0, "LC_DYLD_INFO_ONLY is present");
+  if (dyldInfo == 0) return;
+  const std::uint32_t exportOffset = read32(image, dyldInfo + 40);
+  const std::uint32_t exportSize = read32(image, dyldInfo + 44);
+  check(exportSize != 0, "the export trie is not empty");
+  std::vector<std::pair<std::string, std::uint64_t>> exports;
+  const std::vector<std::uint8_t> trie(image.begin() + exportOffset,
+                                       image.begin() + exportOffset + exportSize);
+  walkExportTrie(trie, 0, "", exports);
+  check(exports.size() == 4, "the trie holds the header and the three exports");
+  for (const char* name : {"_add", "_scale", "_oskel_module_init", "__mh_dylib_header"}) {
+    const auto found = std::find_if(
+        exports.begin(), exports.end(),
+        [name](const std::pair<std::string, std::uint64_t>& entry) { return entry.first == name; });
+    check(found != exports.end(), std::string("the trie exports ") + name);
+    if (found != exports.end() && std::string(name) != "__mh_dylib_header") {
+      // The addresses are image-relative and inside __text.
+      check(textSection.found && found->second >= textSection.addr &&
+                found->second < textSection.addr + textSection.size,
+            std::string("the trie address of ") + name + " lands in __text");
+    }
+  }
+  const auto add = std::find_if(
+      exports.begin(), exports.end(),
+      [](const std::pair<std::string, std::uint64_t>& entry) { return entry.first == "_add"; });
+  const auto scale = std::find_if(
+      exports.begin(), exports.end(),
+      [](const std::pair<std::string, std::uint64_t>& entry) { return entry.first == "_scale"; });
+  check(add != exports.end() && scale != exports.end() && add->second != scale->second,
+        "each export keeps its own address");
+
+  check(findCommand(image, 0x1D) != 0, "the library carries a signature");
+
+  // An export the object does not define is reported, not published.
+  LinkOptions missing = options;
+  missing.exports = {"nope"};
+  bool rejected = false;
+  try {
+    linkHostedExecutable(std::vector<LinkInput>{{"lib.obj", object}}, missing);
+  } catch (const LinkError& error) {
+    rejected = std::string(error.what()).find("exported symbol 'nope'") != std::string::npos;
+  }
+  check(rejected, "an export the object does not define is reported by name");
+}
+
 void testRelocatable() {
   // `main` calls `helper`, which a second object defines, and `write`, which
   // stays undefined. `-r` merges the two objects and keeps both relocations;
@@ -756,6 +893,7 @@ void testUnwindInfo() {
 int main() {
   testHello();
   testDataImport();
+  testSharedLibrary();
   testRelocatable();
   testRelocatableArm64();
   testWritableData();
