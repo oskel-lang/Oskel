@@ -215,12 +215,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/hosted/export_fn_loader.c` follows and
     `oskel.build_library_shared_own_windows` runs. `link_pe_test`'s
     `testSharedLibrary` pins the header, the export directory and the ordinal
-    pairing that a table written in declaration order would get wrong. What
-    remains of the slice is the Mach-O half: a `MH_DYLIB` with `LC_ID_DYLIB`
-    and an export trie, which `--emit-shared --linker own` refuses by name
-    today. It cannot be executed on the Linux development host, so it is
-    unblocked by a structural `link_macho_test` case plus the `macos-15-intel`
-    runner -- the shape PHASE 10.3's containers already follow.
+    pairing that a table written in declaration order would get wrong.
+    macOS closes the set: `--emit-shared --linker own` writes an `MH_DYLIB` with
+    `__TEXT` at 0 and no `__PAGEZERO` (a library is always slid, so every
+    address in it is image-relative), `LC_ID_DYLIB` naming the output file
+    instead of the `LC_MAIN` + `LC_LOAD_DYLINKER` pair, and the export trie
+    `LC_DYLD_INFO_ONLY` points at -- one node per byte of the mangled name, each
+    terminal a `flags`/`address` ULEB128 pair, each edge a NUL-terminated string
+    plus the child's own ULEB128 offset. Because an offset is itself encoded,
+    the layout runs to a fixed point in pre-order and the writer refuses an
+    image whose emitted size disagrees with the laid-out one. A relocation that
+    stores an **absolute** address is refused by name instead of being written
+    into a slid image with no rebase stream; nothing reaches it today, because
+    the x86-64 object has no absolute relocation and the arm64 lowering emits
+    none. `link_macho_test`'s `testSharedLibrary` decodes the trie back into
+    names and addresses on every host, `link_macho_arm64_test` pins the arm64
+    container (16 KiB segment boundaries included), and
+    `oskel.build_library_shared_own_macos` runs a `dlopen`/`dlsym` caller on
+    `macos-15-intel`.
     Remaining gaps, and what unblocks each. The `gnu2` **TLSDESC** dialect
     (`GOTPC32_TLSDESC`/`TLSDESC`/`TLSDESC_CALL`) is refused by name, because its
     descriptor is a pair of words the loader's resolver authors at run time and

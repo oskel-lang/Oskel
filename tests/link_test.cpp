@@ -1897,17 +1897,23 @@ static void testSharedLibrary() {
   }
   check(windowsWritten, "a Windows shared library is written with the DLL flag");
 
-  // The Mach-O writer has no dylib container yet, so it says so instead of
-  // writing a library no consumer can link against.
-  bool macRejected = false;
+  // macOS has its own container too: an `MH_DYLIB` with `LC_ID_DYLIB` and an
+  // export trie (`link_macho_test`'s `testSharedLibrary`). The Mach-O writer
+  // takes a Mach-O object, which is why this case builds its own.
+  const std::vector<std::uint8_t> mach =
+      buildRelocatableObject(Target::macX64(), {0xC3}, {}, {}, {{"add", 0}});
+  LinkOptions mac = options;
+  mac.target = Target::macX64();
+  mac.soname = "libadd.dylib";
+  bool macWritten = false;
   try {
-    LinkOptions mac = options;
-    mac.target = Target::macX64();
-    linkHostedExecutable(std::vector<LinkInput>{{"add.o", object}}, mac);
-  } catch (const LinkError& error) {
-    macRejected = std::string(error.what()).find("x86_64-linux-sysv") != std::string::npos;
+    const std::vector<std::uint8_t> dylib =
+        linkHostedExecutable(std::vector<LinkInput>{{"add.o", mach}}, mac);
+    macWritten = read32(dylib, 0) == 0xFEEDFACF && read32(dylib, 12) == 6;
+  } catch (const LinkError&) {
+    macWritten = false;
   }
-  check(macRejected, "a macOS shared library is refused by name");
+  check(macWritten, "a macOS shared library is written as `MH_DYLIB`");
 
   // `--pie` and a library are different artefacts: one has an entry point.
   bool pieRejected = false;

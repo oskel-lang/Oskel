@@ -147,7 +147,25 @@ follow from the image being mapped by the loader instead of by the kernel at a
 fixed base: `IMAGE_FILE_DLL` with no entry point, and a `.reloc` table with
 `IMAGE_FILE_RELOCS_STRIPPED` cleared, because a DLL can land anywhere and every
 absolute word needs its delta. The own linker writes no import library, so a
-consumer resolves the exports at run time. macOS still needs the host linker.
+consumer resolves the exports at run time.
+
+On `x86_64-macos-sysv` the own linker writes the `MH_DYLIB`. The piece the host
+linker used to contribute here is the **export trie**: `dlsym` reads
+`LC_DYLD_INFO_ONLY.export_off`/`export_size` and nothing else, so a library
+without one exports nothing however complete its symbol table is. It is a
+prefix-compressed tree with one node per byte of the mangled name (`_add`, as
+`ld64` writes it): `uleb128 terminalSize`, then `flags` and the image-relative
+`address` for a node that exports something, then a one-byte child count and
+one `{edge, NUL, uleb128 childOffset}` per child. Because the offset is itself
+encoded, a node's size depends on where its children land, so the layout runs to
+a fixed point -- pre-order placement settles in two or three passes -- and the
+writer refuses an image whose emitted size disagrees with the laid-out one. Two
+more differences follow from the container being slid by `dyld`: `__TEXT` starts
+at 0 with no `__PAGEZERO` (so every address in the file is image-relative, which
+is exactly what the trie records), and `LC_ID_DYLIB` replaces `LC_MAIN` +
+`LC_LOAD_DYLINKER` because a library has no entry point. A relocation that
+stores an absolute address is refused by name: a slid image would need a rebase
+stream, and this writer emits none.
 
 ## 6. `--emit-header`
 
