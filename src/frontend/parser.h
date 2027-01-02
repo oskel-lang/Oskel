@@ -15,8 +15,9 @@
 
 /**
  * The attributes parsed before a declaration. `@MustUse`, `@Test`,
- * `@Deprecated` and `@Public` have compiler semantics; the rest are user
- * annotations validated against `@interface`.
+ * `@Deprecated`, `@Public` and the effect annotations (`@Pure`, `@IO`,
+ * `@Blocking`) have compiler semantics; the rest are user annotations validated
+ * against `@interface`.
  */
 struct AttributeSet {
   bool mustUse = false;
@@ -31,6 +32,8 @@ struct AttributeSet {
    * `@Public`: a top-level `_`-prefixed name is exported by its own module.
    */
   bool isPublic = false;
+  /** `@Pure`, `@IO`, `@Blocking` (`docs/language.md` §7.7.4). */
+  EffectAttributes effects;
   std::vector<AnnotationUse> annotations;
 };
 
@@ -766,8 +769,11 @@ class Parser {
   StmtPtr parseAnnotationDecl();
   /**
    * `extern "C" { fn ...; }` or `extern fn ...;` (PHASE 6.6): C declarations.
+   * An effect annotation before the single-declaration form describes that
+   * declaration; the block form takes them on each member, because a whole
+   * block cannot have one effect set.
    */
-  StmtPtr parseExternDecl();
+  StmtPtr parseExternDecl(EffectAttributes blockEffects = EffectAttributes());
   /**
    * `asm fn name(params): ret { mnemonic operands; ... }` (PHASE 13). The
    * declaration is a native binding whose body is x86-64 assembly. It is
@@ -775,14 +781,14 @@ class Parser {
    * the instructions target-neutral, the AOT backend assembles them and the VM
    * reports that they need a native build.
    */
-  StmtPtr parseAsmDecl();
+  StmtPtr parseAsmDecl(AttributeSet attributes = AttributeSet());
   AsmInstruction parseAsmInstruction();
   AsmOperand parseAsmOperand();
   /**
    * One bodyless `fn name(params): ret;` in an `extern` declaration. The caller
    * has already consumed the `fn`.
    */
-  FnDeclStmt parseExternFnDecl(DocComment doc = {});
+  FnDeclStmt parseExternFnDecl(DocComment doc = {}, EffectAttributes effects = EffectAttributes());
   /**
    * `struct Name { field: T; ... }` (PHASE 6.5). A data-only declaration.
    */

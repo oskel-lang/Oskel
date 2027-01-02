@@ -31,6 +31,11 @@ library in [../std](../std), and the portability of each facility in
 ## Modules, annotations and interop
 
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
+- Effect annotations `@Pure`, `@IO` and `@Blocking`: the compiler propagates the
+  two effects over the call graph and rejects a `@Pure` function that does IO or
+  blocks, reports an `async fn` that may block, and reports an annotation its
+  body does not justify. They are compile-time metadata, so the image is
+  identical with and without them (language.md §7.7.4).
 - User-defined annotations: `@interface Route { path: string = "/"; }` and
   `@Route(path = "/users")` before a top-level `fn`, `async fn`, `native fn`,
   `struct`, `class` or `enum`. The parser validates every use (unknown field,

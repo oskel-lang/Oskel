@@ -1,0 +1,9 @@
+// expect-exit: 65
+// An effect describes a body, and a struct has none.
+@IO struct S {
+  a: int;
+}
+
+fn main(): void {
+  print(S { a: 1 }.a);
+}

@@ -1,0 +1,12 @@
+// expect-exit: 0
+// expect-message: is redundant
+// `@IO` promises the function does IO. An annotation drift (the body stops
+// doing it, or never did) is reported so the declarations keep describing the
+// program.
+@IO fn compute(a: int): int {
+  return a + 1;
+}
+
+fn main(): void {
+  print(compute(1));
+}

@@ -10,6 +10,25 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The effect model: `@Pure`, `@IO` and `@Blocking`.** An annotation now
+  describes what a function body does to the world. `@IO` (it reaches the
+  operating system) and `@Blocking` (it can wait) combine, and `@Pure` is the
+  empty set. The compiler walks the call graph to a fixed point -- so an effect
+  reaches every caller at any depth, and `let write = print; write("x")` is
+  attributed to the builtin it binds, which is how the standard library captures
+  what it uses -- and checks it on the front end, before the program runs. A
+  `@Pure` function that does IO or blocks is a **compile error** (exit 65,
+  `pure-violation`); an `async fn` that may block is reported (`blocking-call`,
+  because the cooperative scheduler cannot preempt it); a `@Pure` function that
+  calls a value the compiler cannot name is reported as unverified; and an
+  `@IO`/`@Blocking` the body does not justify is reported as redundant. A host
+  binding (`extern "C"`, `native fn`, `asm fn`) may do anything unless its
+  declaration narrows it, so an FFI call nobody described can no longer hide in
+  an async body. The annotations are compile-time metadata: they emit no
+  bytecode, so the VM, both AOT emitters and WebAssembly answer byte for byte --
+  `tests/native_build_effects.oskl` pins that. The reference is
+  [docs/language.md §7.7.4](docs/language.md), and `include/effects.h` owns the
+  builtin table.
 - **`Select.withSearchMode("fuzzy")`.** A searchable `Select` can now match
   the query's characters in order instead of requiring a contiguous substring,
   so `ape` finds `Apple`, `Grape` and `Pineapple` while the default substring

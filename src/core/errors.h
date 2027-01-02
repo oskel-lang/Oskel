@@ -39,6 +39,10 @@ inline constexpr const char* kUnsupported = "unsupported";
 inline constexpr const char* kConstant = "constant";
 inline constexpr const char* kModule = "module";
 inline constexpr const char* kInternal = "internal";
+// A function declared `@Pure` calls something that may do IO or block
+// (`docs/language.md` §7.7.4): the declaration is a contract, so the violation
+// is an error, and only a program that opted into the annotation can see it.
+inline constexpr const char* kPureViolation = "pure-violation";
 
 // Warnings.
 inline constexpr const char* kUnusedMustUse = "unused-must-use";
@@ -46,6 +50,13 @@ inline constexpr const char* kDeprecated = "deprecated";
 inline constexpr const char* kNoSuchField = "no-such-field";
 inline constexpr const char* kDuplicateCase = "duplicate-case";
 inline constexpr const char* kIntOverflow = "int-overflow";
+// `@Pure` on a function that calls a value the compiler cannot name: the
+// contract is unverifiable at that site, not broken.
+inline constexpr const char* kEffectUnverifiable = "effect-unverifiable";
+// `@IO`/`@Blocking` the body does not justify: annotation drift.
+inline constexpr const char* kEffectRedundant = "effect-redundant";
+// An `async fn` calling something that may block the scheduler's own thread.
+inline constexpr const char* kBlockingCall = "blocking-call";
 
 }  // namespace diag
 
