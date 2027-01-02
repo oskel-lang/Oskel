@@ -1406,13 +1406,11 @@ std::vector<std::uint8_t> linkWindowsExecutable(
       const std::uint32_t page = baseRelocations[index].rva & ~0xFFFu;
       const std::size_t blockStart = reloc.size();
       reloc.resize(blockStart + 8, 0);
-      std::uint32_t count = 0;
       while (index < baseRelocations.size() && (baseRelocations[index].rva & ~0xFFFu) == page) {
         const std::uint16_t entry = static_cast<std::uint16_t>((baseRelocations[index].type << 12) |
                                                                (baseRelocations[index].rva & 0xFu));
         reloc.push_back(static_cast<std::uint8_t>(entry & 0xFF));
         reloc.push_back(static_cast<std::uint8_t>(entry >> 8));
-        ++count;
         ++index;
       }
       while ((reloc.size() - blockStart) % 4 != 0) reloc.push_back(0);

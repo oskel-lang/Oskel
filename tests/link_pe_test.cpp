@@ -778,7 +778,8 @@ void testSharedLibraryRelocations() {
   check(blockSize == 12, "one entry pads its block to four bytes");
   const std::uint16_t entry = read16(dll, relocRaw + 8);
   check((entry >> 12) == 10, "the entry is DIR64, not HIGHLOW");
-  check((entry & 0xFFF) == (dataRva & 0xFFF), "the entry names the field's offset inside the page");
+  check((entry & 0xFFFu) == (dataRva & 0xFFFu),
+        "the entry names the field's offset inside the page");
   const std::uint32_t directorySize = read32(dll, 0x58 + 112 + 5 * 8 + 4);
   check(directorySize == 12, "the base relocation directory covers the block");
 }
