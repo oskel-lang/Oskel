@@ -571,6 +571,7 @@ driver written in the test. The SQLite driver has its own gates:
 |------|----------------|
 | `tests/107_std_database.oskl` | the full API on the VM |
 | `oskel.build_hosted_database` | the same file through `oskel build --mode hosted --link-lib sqlite3`, output identical to the VM |
+| `oskel.build_hosted_database_own` | the same file on Windows through `--linker own`, which reads `sqlite3.dll`'s export table because the vendor ships no import library |
 | `oskel.build_database_freestanding` | exit 65 and a symbol-naming message on a freestanding target |
 | `oskel.build_database_rejects_wasm` | the same refusal on WebAssembly |
 | `tests/native_build_database.oskl` | the API over a fake driver on the VM, native and WASM |
@@ -582,7 +583,9 @@ driver written in the test. The SQLite driver has its own gates:
 
 The PostgreSQL fixture is skipped when `OSKEL_TEST_POSTGRES_URL` is unset; CI
 installs PostgreSQL on every matrix runner and sets the URL, so the test runs
-there instead of skipping.
+there instead of skipping. The SQLite3 fixtures are skipped when the engine has
+no SQLite3 at all; on Windows that means no `sqlite3.dll` on `PATH` (see
+[SQLite](sqlite.md#windows)).
 
 ## Threading
 

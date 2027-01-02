@@ -142,9 +142,11 @@ library in [../std](../std), and the portability of each facility in
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
-  SQLite3 when CMake finds it, a native binary uses
-  `oskel build --mode hosted --link-lib sqlite3`, and a freestanding image
-  rejects the used symbols with exit 65. See [SQLite](sqlite.md).
+  SQLite3 when CMake finds it (and on Windows loads `sqlite3.dll` on demand), a
+  native binary uses `oskel build --mode hosted --link-lib sqlite3`
+  (`--linker own` on Windows, where no import library is needed), and a
+  freestanding image rejects the used symbols with exit 65. See
+  [SQLite](sqlite.md).
 
 ## Execution engines and targets
 

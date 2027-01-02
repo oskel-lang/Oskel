@@ -197,6 +197,15 @@ may change between minor versions.
   everywhere).
 
 ### Fixed
+- **`std.sqlite` works on Windows, and `oskel.exe` no longer needs the DLL to
+  start.** The bindings failed with `extern "C" symbol 'sqlite3_open' was not
+  found in the host` even with `sqlite3.dll` on `PATH` or beside the executable,
+  because the engine only preloaded libpq: `PlatformPosix::lookupSymbol` now
+  walks `optionalHostLibraries` (libpq, SQLite3) and loads the module with
+  `LoadLibraryA` the first time a symbol of its prefix is asked for. CMake
+  accepts the DLL-only Windows layout (`OSKEL_SQLITE_DLL`, searched on `PATH`),
+  copies the DLL beside the engine and registers the runtime fixtures, and the
+  hosted parity runs through `--linker own`.
 - **`selfhost_ast_parity` names the corpus in batches.** The gate handed all
   837 files of `compiler/tests/ast_corpus.txt` to one command line, which is
   27 000 characters of paths before the repository prefix is added and past

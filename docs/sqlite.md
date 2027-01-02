@@ -32,21 +32,48 @@ SQLite is a host library, so the module is not part of the portable surface.
 | Engine | How it works |
 | --- | --- |
 | VM (`oskel`) | The engine links SQLite3 when CMake finds it (`find_package(SQLite3)`, `OSKEL_ENABLE_SQLITE=ON` by default) and resolves `sqlite3_*` through `Platform::lookupSymbol`. |
-| `oskel build --mode hosted` | Link the library explicitly: `oskel build app.oskl --mode hosted --link-lib sqlite3`. The hosted image links the host C library. |
+| VM (`oskel`, Windows) | The engine carries no SQLite3 import: `lookupSymbol` loads `sqlite3.dll` on demand (`LoadLibraryA`), so the DLL on `PATH` -- or beside `oskel.exe` -- is the whole requirement. |
+| `oskel build --mode hosted` (Linux, macOS) | Link the library explicitly: `oskel build app.oskl --mode hosted --link-lib sqlite3`. The hosted image links the host C library. |
+| `oskel build --mode hosted` (Windows) | `oskel build app.oskl --mode hosted --linker own --link-lib sqlite3`: the own linker reads the DLL's export table, so no `sqlite3.lib` is needed. The host linker would need the import library Windows toolchains do not ship. |
 | `oskel build` (freestanding) | Rejected with exit 65 and the dedicated message `extern "C" symbol '...' cannot be resolved by the AOT backend`. It never emits a mis-compiled image. |
 | `--target wasm32-freestanding-wasm` | No binding. |
 
 On Linux the engine links SQLite3 with `-Wl,--no-as-needed`: the symbols are
 reached with `dlsym(RTLD_DEFAULT)`, so a library nothing references at link
-time must not be dropped by `--as-needed`. On Windows the imported DLL is
-copied beside the engine; the hosted AOT test is not registered there because
-the Windows runner has no SQLite3 package.
+time must not be dropped by `--as-needed`.
 
-If CMake does not find SQLite3, the module and its bindgen check still build
-and run; only the runtime fixtures (`80_std_sqlite`,
-`oskel.build_hosted_sqlite`) are skipped. The freestanding rejection
-(`oskel.build_sqlite_freestanding`) still runs because it only needs the
-compiler.
+## Windows
+
+Windows SQLite is distributed as the DLL alone -- `sqlite3.dll` and a `.def`,
+with no `sqlite3.lib` and no header -- so `find_package(SQLite3)` finds nothing
+even where the runtime is installed, and neither an MSVC toolchain nor a mingw
+sysroot carries an import library to link against. Oskel needs neither:
+
+- **The VM loads the DLL on demand.** `PlatformPosix::lookupSymbol` walks
+  `optionalHostLibraries` (`src/core/platform_posix.cpp`) and calls
+  `LoadLibraryA` for a name no statically linked symbol answered, which is the
+  same path libpq takes. Nothing is linked into `oskel.exe`, so a program that
+  does not import `std.sqlite` never opens the DLL. `PATH` and the directory of
+  the executable are both searched, so a copy beside `oskel.exe` works and so
+  does an install shim that only sets `PATH`.
+- **A native image needs `--linker own`.** `--link-lib sqlite3` names the DLL;
+  the own linker reads its export table and records an import descriptor naming
+  `sqlite3.dll`, so the image binds at load time with no import library
+  involved. See [the linker](linker.md#--link-lib-names-the-dll).
+- **The host linker still needs the vendor's `.lib`.** `cl`/`ld` consume an
+  import library and cannot link a DLL; when one is missing the link reports it
+  and names `--linker own` instead of stopping at
+  `LNK1181: cannot open input file 'sqlite3.lib'`.
+
+CMake accepts the DLL-only layout: when `find_package(SQLite3)` fails on
+Windows, `OSKEL_SQLITE_DLL` is searched on `PATH` (override it with
+`-DOSKEL_SQLITE_DLL=<path>`), the DLL is copied beside the engine, and the
+runtime fixtures are registered. Without the DLL the module and its bindgen
+check still build and run; only the runtime fixtures (`80_std_sqlite`,
+`oskel.build_hosted_sqlite`, `oskel.build_hosted_sqlite_own`,
+`oskel.build_hosted_database`, `oskel.build_hosted_database_own`) are skipped.
+The freestanding rejection (`oskel.build_sqlite_freestanding`) still runs
+because it only needs the compiler.
 
 ## API
 

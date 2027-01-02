@@ -50,6 +50,7 @@
 #include "native/codegen.h"
 #include "native/elf.h"
 #include "native/link.h"
+#include "native/linker_files.h"
 #include "native/lower.h"
 #include "native/object.h"
 #include "native/pe.h"
@@ -211,6 +212,52 @@ bool isSafeLinkLibName(const std::string& name) {
     if (!ok) return false;
   }
   return true;
+}
+
+// Why a Windows host link could not find a `--link-lib`, when the reason is
+// that the library ships as a DLL and nothing else.
+//
+// `cl` and `ld` consume an *import library* (`sqlite3.lib`,
+// `libsqlite3.dll.a`), and a vendor's Windows download is usually the DLL alone
+// -- SQLite's is `sqlite3.dll` plus a `.def`, and neither an MSVC toolchain nor
+// a mingw sysroot carries the `.lib`. The failure that produces is
+// `LNK1181: cannot open input file 'sqlite3.lib'` or `cannot find -lsqlite3`,
+// which names a file the user never wrote and does not have. The own linker
+// needs no import library: it reads the DLL's export table (`--linker own`).
+// Empty when every named library is an import library or no DLL matches, so a
+// working link is never told anything.
+std::string windowsImportLibraryHint(const std::vector<std::string>& linkLibs,
+                                     const std::vector<std::string>& libraryPaths,
+                                     const std::string& tool) {
+  std::string hint;
+  for (const std::string& lib : linkLibs) {
+    if (lib.find('/') != std::string::npos || lib.find('\\') != std::string::npos) continue;
+    if (lib.size() > 4 && (lib.compare(lib.size() - 4, 4, ".lib") == 0 ||
+                           lib.compare(lib.size() - 3, 3, ".a") == 0)) {
+      continue;
+    }
+    // An import library the linker will find makes this a normal link.
+    bool hasImportLibrary = false;
+    for (const std::string& directory : libraryPaths) {
+      if (directory.empty()) continue;
+      for (const std::string& candidate :
+           {directory + "/" + lib + ".lib", directory + "/lib" + lib + ".dll.a",
+            directory + "/lib" + lib + ".a"}) {
+        if (oskel::linkfs::exists(candidate)) hasImportLibrary = true;
+      }
+    }
+    if (hasImportLibrary) continue;
+    const std::string dll = findWindowsLibraryDll(lib, libraryPaths);
+    if (dll.empty()) continue;
+    hint += "  '--link-lib " + lib + "' names no import library (" + lib + ".lib, lib" + lib +
+            ".dll.a), and " + oskel::linkfs::baseName(dll) +
+            " is a DLL: build with '--linker own', which reads the DLL's export table and "
+            "needs no import library\n";
+    hint += "  (the host linker " + tool +
+            " cannot link a DLL; name the import library the vendor ships if it has one)\n";
+    break;
+  }
+  return hint;
 }
 
 // Runs a link command and returns its exit status. On Windows `std::system`
@@ -594,6 +641,9 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
   const int status = runHostedLinkCommand(command);
   if (status != 0) {
     std::string message = tool + ": linking the hosted binary failed (command: " + command + ")\n";
+    if (target.os == Os::Windows) {
+      message += windowsImportLibraryHint(linkLibs, libraryPaths, compiler);
+    }
     platformPosix().writeErr(message.data(), message.size());
     return 65;
   }
@@ -698,6 +748,9 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
   const int status = runHostedLinkCommand(command);
   if (status != 0) {
     std::string message = tool + ": linking the shared library failed (command: " + command + ")\n";
+    if (target.os == Os::Windows) {
+      message += windowsImportLibraryHint(linkLibs, libraryPaths, compiler);
+    }
     platformPosix().writeErr(message.data(), message.size());
     return 65;
   }

@@ -53,13 +53,15 @@ needs the bundled SDL3 and Skia libraries.
   and Skia bridge and therefore a hosted build.
 - `std.database` is pure Oskel and portable; its drivers are host bindings.
   `std.database.sqlite` uses SQLite3 and `std.database.postgres` uses libpq:
-  the VM links each library when CMake finds it, a native binary needs
-  `--mode hosted --link-lib sqlite3` (or `pq`), and a freestanding image
+  the VM links each library when CMake finds it (on Windows it loads the DLL on
+  demand instead, because the vendor ships no import library), a native binary
+  needs `--mode hosted --link-lib sqlite3` (or `pq`), and a freestanding image
   rejects the used symbols with exit 65. WASM has no binding for either
   driver, but the core module runs there.
 - `std.sqlite` is a host binding over SQLite3: the VM links the library when
-  CMake finds it, a native binary needs `--mode hosted --link-lib sqlite3`, and
-  a freestanding image rejects the used symbols with exit 65. WASM has no
+  CMake finds it, a native binary needs `--mode hosted --link-lib sqlite3`
+  (`--linker own` on Windows, where `--link-lib` names `sqlite3.dll`), and a
+  freestanding image rejects the used symbols with exit 65. WASM has no
   binding.
 - `std.thread` needs real OS threads: the VM and a hosted image have them, and
   a freestanding or WASM destination rejects the module by name.

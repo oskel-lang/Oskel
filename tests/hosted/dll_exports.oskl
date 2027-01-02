@@ -1,0 +1,24 @@
+// The library half of `oskel.build_hosted_own_dll_import` (PHASE 10.3a.1).
+//
+// `oskel build --mode hosted --emit-shared --linker own` closes this file into
+// a DLL whose export table publishes these three names, and
+// `tests/hosted/dll_consumer.oskl` links against that DLL with
+// `--link-lib <the dll>` -- no import library and no C toolchain in between.
+//
+// `oskel_dll_calls` keeps module state between calls, which is what proves the
+// consumer reaches the same loaded module twice instead of a copy per call.
+
+var calls = 0;
+
+export fn oskel_dll_add(a: int, b: int): int {
+    return a + b;
+}
+
+export fn oskel_dll_scale(value: double, factor: double): double {
+    return value * factor;
+}
+
+export fn oskel_dll_calls(): int {
+    calls = calls + 1;
+    return calls;
+}

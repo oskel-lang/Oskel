@@ -2323,6 +2323,39 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `push rbp`); a helper with a different prologue is left out rather than
   described wrongly, and a `push` that happens after the `sub` (mid-body) is
   not part of the prologue.
+- **`--link-lib` names the DLL on Windows (PHASE 10.3a.1), because the DLL is
+  all a vendor ships.** SQLite's Windows download is `sqlite3.dll` plus a
+  `.def`: no `sqlite3.lib`, no header, and neither an MSVC toolchain nor a mingw
+  sysroot carries the import library, which is what `LNK1181: cannot open input
+  file 'sqlite3.lib'` was. The import library exists for the host linker's
+  sake, so `linkWindowsExecutable` searches the `-L` directories and then
+  `PATH` for `<name>.dll` (`findImportDll`), reads its export directory
+  (`readDllExports`) and turns each named export into an import this image may
+  bind: the descriptor names the DLL the entry named, and the entry's
+  `IMAGE_IMPORT_BY_NAME` hint is the export's **index in the address table**
+  (0-based, not the ordinal -- the loader tries that entry first and falls back
+  to the name search). A symbol no `--link-lib` DLL provides falls through to
+  `dllForImport`'s runtime tables as before, so a program naming no library of
+  its own keeps its bytes. An entry with a path separator or a `.dll` suffix is
+  taken as written and must exist; a name that matches no DLL is folded into
+  the undefined-symbol message (`... has no known import DLL, and '--link-lib
+  sqlite3' names no DLL`), because the alternative is an image the loader
+  refuses to bind. `findWindowsLibraryDll` (`include/native/link.h`) is the same
+  search for the *host*-link diagnosis, so the two cannot disagree about where
+  the DLL is. Fixture: `oskel.build_hosted_own_dll_import`
+  (`tests/build_dll_import.cmake`) builds the DLL from `tests/hosted/
+  dll_exports.oskl` with `--emit-shared --linker own`, links
+  `tests/hosted/dll_consumer.oskl` against it and runs it -- no vendor binary,
+  no import library, no C toolchain.
+- **The host linker still needs the vendor's import library.** `cl` and `ld`
+  consume `.lib`/`.dll.a` and cannot link a DLL, so `--link-lib sqlite3` on the
+  default (`host`) path fails where the vendor ships only the DLL. The failure
+  now explains itself (`windowsImportLibraryHint` in
+  `src/frontend/cli_emit.cpp`): it names the missing `sqlite3.lib`, says the
+  library is a DLL and points at `--linker own`. Writing the import library
+  ourselves is BACKLOG §6 item 84; `buildArchive` cannot host it yet, because
+  it builds the MSVC symbol index by parsing real COFF members and a short
+  import object is not one.
 - **An arm64 image is laid out in 16 KiB granules and signed in 4 KiB ones.**
   The kernel maps memory in 16 KiB pages while `LC_CODE_SIGNATURE` hashes 4 KiB
   pages, so a segment boundary that is only 4 KiB aligned puts `__TEXT`
@@ -3526,6 +3559,24 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `oskel.build_hosted_sqlite` is the x86-64 Linux/macOS AOT parity run;
   `oskel.build_sqlite_freestanding` pins the exit-65 rejection on Linux and
   Windows.
+- **Windows has no SQLite3 package to find, and needs none.** The vendor ships
+  `sqlite3.dll` and a `.def` alone, so `find_package(SQLite3)` reports nothing
+  and a `.lib` does not exist to link against. Two halves answer it, and both
+  are the libpq pattern:
+  (1) `oskel.exe` does not import SQLite3 at all: `lookupSymbol` walks
+  `optionalHostLibraries` (`src/core/platform_posix.cpp`) and `LoadLibraryA`s
+  the DLL when a claimed prefix (`sqlite3_`, `PQ`) is first asked for, so a copy
+  beside the executable or on `PATH` is the whole installation and a program
+  that never imports `std.sqlite` never opens the module. The flag needs no
+  lock because a binding is resolved while the chunk loads, on one thread.
+  (2) CMake's SQLite block falls back to `find_file(OSKEL_SQLITE_DLL NAMES
+  sqlite3.dll HINTS ENV PATH)`, copies the DLL beside the engine and sets
+  `OSKEL_SQLITE_FOUND`, so the Windows fixtures are registered where a user has
+  the runtime; `oskel.build_hosted_sqlite_own` and
+  `oskel.build_hosted_database_own` are the same parity through `--linker own`.
+  Never make a Windows build depend on an import library: linking it would make
+  every copy of `oskel.exe` need the DLL at startup, including the tests that
+  run the image with no compiler.
 - The module is host-only: no WASM binding, and the freestanding image must
   never emit a mis-compiled program. `docs/sqlite.md` is the user reference.
 
