@@ -1,0 +1,12 @@
+// expect-exit: 0
+// expect-message: not verified here
+// A `@Pure` function that calls a value cannot be proven: the callee is chosen
+// at run time, so no engine can tell what it does. The compiler says so instead
+// of pretending the contract holds.
+@Pure fn apply(f: fn(int): int, v: int): int {
+  return f(v);
+}
+
+fn main(): void {
+  print(apply((x: int) => x + 1, 1));
+}

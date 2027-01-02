@@ -23,7 +23,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 14 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 9 | 1 | 61 | 21 |
@@ -66,6 +66,22 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
     host never registered fails only at run time. Warn when the host lacks it.
+
+19. **[P2]** The effect model (`docs/language.md` §7.7.4) stops at three places,
+   each with the reason it stops. A **member call** (`xs.push(i)`,
+   `obj.method()`) resolves its body from the receiver at run time, so the
+   flush has no declaration to name and attributes nothing;
+   covering it means recording a per-class member table the way
+   `include/native/methods.h` does for the builtin bound methods, and it should
+   start with the `std` classes that wrap a builtin (`std.fs.File`,
+   `std.http.client`). **Referential transparency** is not part of `@Pure` --
+   writing a global, mutating an argument or pushing to a captured array is still
+   allowed in a `@Pure` body -- and proving it needs the ownership analysis
+   BACKLOG §6 item 42 asks for. And the four diagnostics are warnings except
+   `pure-violation`; a consumer that wants them fatal (CI, a library) has no
+   switch, because the compiler has no `-Werror` for a diagnostic code at all. Do
+   not add one for effects alone: it is the same switch for `@MustUse`,
+   `@Deprecated` and the unused-variable warning, and it belongs in one change.
 
 ---
 
@@ -199,12 +215,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/hosted/export_fn_loader.c` follows and
     `oskel.build_library_shared_own_windows` runs. `link_pe_test`'s
     `testSharedLibrary` pins the header, the export directory and the ordinal
-    pairing that a table written in declaration order would get wrong. What
-    remains of the slice is the Mach-O half: a `MH_DYLIB` with `LC_ID_DYLIB`
-    and an export trie, which `--emit-shared --linker own` refuses by name
-    today. It cannot be executed on the Linux development host, so it is
-    unblocked by a structural `link_macho_test` case plus the `macos-15-intel`
-    runner -- the shape PHASE 10.3's containers already follow.
+    pairing that a table written in declaration order would get wrong.
+    macOS closes the set: `--emit-shared --linker own` writes an `MH_DYLIB` with
+    `__TEXT` at 0 and no `__PAGEZERO` (a library is always slid, so every
+    address in it is image-relative), `LC_ID_DYLIB` naming the output file
+    instead of the `LC_MAIN` + `LC_LOAD_DYLINKER` pair, and the export trie
+    `LC_DYLD_INFO_ONLY` points at -- one node per byte of the mangled name, each
+    terminal a `flags`/`address` ULEB128 pair, each edge a NUL-terminated string
+    plus the child's own ULEB128 offset. Because an offset is itself encoded,
+    the layout runs to a fixed point in pre-order and the writer refuses an
+    image whose emitted size disagrees with the laid-out one. A relocation that
+    stores an **absolute** address is refused by name instead of being written
+    into a slid image with no rebase stream; nothing reaches it today, because
+    the x86-64 object has no absolute relocation and the arm64 lowering emits
+    none. `link_macho_test`'s `testSharedLibrary` decodes the trie back into
+    names and addresses on every host, `link_macho_arm64_test` pins the arm64
+    container (16 KiB segment boundaries included), and
+    `oskel.build_library_shared_own_macos` runs a `dlopen`/`dlsym` caller on
+    `macos-15-intel`.
     Remaining gaps, and what unblocks each. The `gnu2` **TLSDESC** dialect
     (`GOTPC32_TLSDESC`/`TLSDESC`/`TLSDESC_CALL`) is refused by name, because its
     descriptor is a pair of words the loader's resolver authors at run time and

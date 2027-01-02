@@ -2830,8 +2830,8 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   with `DF_1_NOW` instead of `DF_1_PIE`, the `export fn` names defined in
   `.dynsym` and `.hash` indexing only what the library defines -- a consumer
   asking for a name the library *imports* must not be handed the import. A copy
-  relocation has no meaning in a library, so a data import is refused by name,
-  and macOS still refuses `--linker own` here by name. On
+  relocation has no meaning in a library, so a data import is refused by name.
+  On
   `x86_64-windows-win64` the own linker writes the DLL (PHASE 10.3f):
   `IMAGE_FILE_DLL`, no entry point, a `.reloc` section with
   `IMAGE_FILE_RELOCS_STRIPPED` cleared -- an executable is mapped at
@@ -2846,12 +2846,24 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `tests/hosted/export_fn_loader.c` is that consumer, and it also works on
   POSIX through `dlopen`, which is what `-DOSKEL_LOADER` selects in
   `tests/build_library_shared.cmake`. A library build with `--linker own` needs
-  no C toolchain; the caller still does. Tests:
+  no C toolchain; the caller still does. On `x86_64-macos-sysv` the own linker
+  writes the `MH_DYLIB`: `__TEXT` at 0 and no `__PAGEZERO` (a library is always
+  slid, so every address in it is image-relative), `LC_ID_DYLIB` in place of
+  the `LC_MAIN` + `LC_LOAD_DYLINKER` pair, and the export trie
+  `LC_DYLD_INFO_ONLY` points at -- one node per byte of the mangled name, each
+  terminal a `flags`/`address` ULEB128 pair and each edge a NUL-terminated
+  string plus the child's own ULEB128 offset, so the layout runs to a fixed
+  point in pre-order and the writer refuses an image whose emitted size
+  disagrees with the laid-out one. `dlsym` reads that trie and nothing else, so
+  a library without one exports nothing however complete its symbol table is.
+  A relocation that stores an absolute address is refused by name: a slid image
+  needs a rebase stream, and this writer emits none. Tests:
   `oskel.build_library_shared` (Linux, the execution gate),
   `oskel.build_library_shared_own` (x86-64 Linux, the own writer),
   `oskel.build_library_shared_own_windows` (the own DLL, opened by path),
-  `oskel.build_library_shared_macos` (links, skips the run on arm64) and
-  `oskel.build_library_shared_windows`.
+  `oskel.build_library_shared_own_macos` (the own dylib, `dlopen`ed, skipping
+  the run on arm64), `oskel.build_library_shared_macos` (links, skips the run on
+  arm64) and `oskel.build_library_shared_windows`.
 - `--emit-header <file>` writes the C header of a library build: one prototype
   per `export fn` plus `oskel_module_init`, from the chunk's own export list
   (`renderExportHeader` in `src/frontend/export_header.cpp`), so the header

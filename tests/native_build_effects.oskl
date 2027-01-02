@@ -1,0 +1,35 @@
+// The effect annotations are erased: what the program prints is the same on the
+// VM and in the image, because the model is a front-end analysis and emits no
+// bytecode (docs/language.md §7.7.4). `native_build_effects` runs both engines
+// over this file and compares them.
+@Pure fn square(x: int): int {
+  return x * x;
+}
+
+@Pure fn sumSquares(n: int): int {
+  var total = 0;
+  var i = 1;
+  while (i <= n) {
+    total = total + square(i);
+    i = i + 1;
+  }
+  return total;
+}
+
+@IO fn banner(text: string): void {
+  print("== " + text);
+}
+
+/// Never called: it exists so the file carries a `@Blocking` declaration its
+/// body justifies, without depending on what the run's stdin holds.
+@Blocking fn waitForLine(): any {
+  return input();
+}
+
+fn main(): void {
+  banner("effects");
+  print(sumSquares(1));
+  print(sumSquares(4));
+  print(square(0));
+  print(square(-3));
+}

@@ -1,0 +1,13 @@
+// expect-exit: 65
+// A binding keeps the effect of what it holds: `let write = print;` is still a
+// call into the host when `write` is called, so a `@Pure` function cannot make
+// one. Without this the standard library's own capture idiom would hide every
+// builtin behind a local name.
+@Pure fn announce(): void {
+  let write = print;
+  write("side effect");
+}
+
+fn main(): void {
+  announce();
+}

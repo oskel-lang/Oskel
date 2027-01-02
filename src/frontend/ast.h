@@ -884,6 +884,20 @@ struct Deprecation {
   bool forRemoval = false;
 };
 
+/**
+ * `@Pure`/`@IO`/`@Blocking` (`docs/language.md` §7.7.4): the effects a function
+ * declares. Compile-time metadata only -- the analysis that reads it
+ * (`include/effects.h`) emits no code, so the bytecode of a program is the same
+ * with and without the annotations. `any` separates "no annotation" from
+ * `@Pure`, whose set is empty: `@IO` alone narrows a host binding to IO instead
+ * of replacing its default with nothing.
+ */
+struct EffectAttributes {
+  bool pure = false;
+  bool any = false;
+  unsigned bits = 0;
+};
+
 struct FnDeclStmt {
   /**
    * `body` follows the same convention as LambdaExpr::body: always a
@@ -917,6 +931,15 @@ struct FnDeclStmt {
    * only; never reaches the bytecode.
    */
   Deprecation deprecation;
+  /**
+   * `@Pure fn f() ...` / `@IO` / `@Blocking` (`docs/language.md` §7.7.4): the
+   * effects the declaration claims. `@Pure` is a contract the compiler checks
+   * against the body and its callees; `@IO`/`@Blocking` are propagated to the
+   * callers, and on a host binding they replace the conservative default. Like
+   * every other attribute this is compile-time metadata and never reaches the
+   * bytecode.
+   */
+  EffectAttributes effects;
   /**
    * `@Test fn name() ...`: a test entry point for `oskelp test`. The function
    * is ordinary code; the flag only lets the compiler list it for the test

@@ -1,0 +1,14 @@
+// expect-exit: 65
+// The effects of a callee reach its caller: a function declared `@Pure` cannot
+// call one that does IO, however deep the chain is.
+fn helper(): void {
+  print("io");
+}
+
+@Pure fn caller(): void {
+  helper();
+}
+
+fn main(): void {
+  caller();
+}

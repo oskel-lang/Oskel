@@ -88,6 +88,7 @@ The language surface this reference documents is implemented on the development 
    - [7.7.1 `@Deprecated`](#771-deprecated)
    - [7.7.2 `@Public`](#772-public)
    - [7.7.3 `@Override`](#773-override)
+   - [7.7.4 `@Pure`, `@IO` and `@Blocking`](#774-pure-io-and-blocking)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
    - [8.1 Literals and indexes](#81-literals-and-indexes)
@@ -3525,7 +3526,8 @@ declaration is an error too, as is giving it arguments or repeating it. Like
 `@MustUse`, `@Deprecated`, `@Test` and `@Public`, the name `Override` is
 reserved and cannot be declared as an `@interface`.
 
-`@MustUse`, `@Deprecated`, `@Test`, `@Public` and `@Override` are built in.
+`@MustUse`, `@Deprecated`, `@Test`, `@Public`, `@Override`, `@Pure`, `@IO` and
+`@Blocking` are built in.
 Other attributes are user-defined annotations (§7.8), and an attribute must
 precede a `fn`, `async fn`, `native fn`, `struct`, `class` or `enum`
 declaration (or a top-level `let`, `var` or `const`, for `@Public`; or a class
@@ -3533,6 +3535,187 @@ method, for `@Override`). An unknown attribute is a compile error rather than
 being silently ignored, so a typo cannot drop a check. Attribute names are
 `PascalCase` (`@MustUse`), so they are never confused with the `camelCase` of
 ordinary identifiers.
+
+### 7.7.4 `@Pure`, `@IO` and `@Blocking`
+
+An **effect** is something a function body does to the world beyond computing a
+value. Oskel names two of them, and the annotations describe which ones a
+function may have:
+
+| Annotation | Effect(s) the declaration permits |
+|---|---|
+| `@Pure` | none: no IO, and it never blocks |
+| `@IO` | may do IO (print, read or write a file, the network, a C library call) |
+| `@Blocking` | may block (a sleep, a socket read, a host call that waits) |
+
+The two effects answer different questions, which is why both exist and why they
+combine. `@IO` says *the call reaches the operating system*; `@Blocking` says
+*the call can wait*. A `writeFile` is both; `print` is IO but does not block in
+any way a scheduler cares about; `std.thread.pause(1)` blocks. A function that
+carries both is written with the two annotations:
+
+```oskel
+@IO
+@Blocking
+fn fetchLine(handle: int): any {
+  return fsRead(handle, 4096);
+}
+```
+
+`@Pure` is the empty set, so it **contradicts** `@IO`/`@Blocking` rather than
+combining with them, and applying the same annotation twice is an error rather
+than a stronger claim.
+
+```oskel
+@Pure fn square(x: int): int { return x * x; }
+
+@IO fn announce(text: string): void { print(text); }
+
+@Pure @IO fn wrong(): void {}     // error: '@Pure' cannot be combined with '@IO' or '@Blocking'
+```
+
+The annotations apply to a function and only to a function: a top-level `fn`, an
+`async fn`, a `native fn`, an `extern "C"` declaration or an `asm fn`. A
+`struct`, `class`, `enum`, `let`, `init`, field or class method is rejected with
+`'@Pure', '@IO' and '@Blocking' apply only to a function`, and so is a lambda
+(effects describe a declaration, not a value). Neither annotation takes
+arguments, and `Pure`, `IO` and `Blocking` are reserved names, so an
+`@interface IO` is an error. Like every other annotation they are compile-time
+metadata: they emit no bytecode and the compiled image is identical with and
+without them, so the VM, `oskel build`, WASM and the arm64 lowering behave the
+same (§7.8).
+
+#### What the compiler checks
+
+The analysis runs on the front end, once the whole chunk and every module it
+imports are compiled, and it walks the call graph to a **fixed point**, so an
+effect reaches every caller at any depth:
+
+```oskel
+fn helper(): void { print("io"); }        // IO, because it calls 'print'
+
+@Pure fn caller(): void { helper(); }     // error: 'caller' is declared '@Pure' but calls 'helper', which may do IO
+```
+
+Four diagnostics come out of it:
+
+| Diagnostic | Severity | When |
+|---|---|---|
+| `pure-violation` | **error** (exit 65) | a `@Pure` function calls something that may do IO or block |
+| `effect-unverifiable` | warning | a `@Pure` function calls a value the compiler cannot name |
+| `effect-redundant` | warning | `@IO`/`@Blocking` the body does not justify |
+| `blocking-call` | warning | an `async fn` calls something that may block |
+
+A `@Pure` contradiction **fails the compile**, before the program runs: the
+declaration promises something the body does not hold, and an engine that
+started anyway would report an error the author already denied. The other three
+are warnings, because the annotation may still be the right description of a
+program whose shape the compiler cannot see.
+
+The `blocking-call` warning is the one a cooperative scheduler needs. `async fn`
+in Oskel is cooperatively scheduled on the program's own thread, so a blocking
+call inside an async body stops **every** other task with it, and nothing at run
+time can say so. The compiler says it:
+
+```oskel
+import std.thread;
+
+async fn pause(): void {
+  std.thread.pause(1);      // warning: 'async fn pause' calls 'std.thread.pause', which may block
+}
+```
+
+`effect-unverifiable` is the honest half of `@Pure`. A call through a value
+(`f(v)`, where `f` is a parameter or a lambda) or through an expression
+(`(cond ? f : g)(x)`) names no declaration, so no analysis can prove anything
+about it:
+
+```oskel
+@Pure fn apply(f: fn(int): int, v: int): int {
+  return f(v);              // warning: '@Pure' on function 'apply' is not verified here
+}
+```
+
+#### Which bodies carry an effect
+
+A declaration with no body to inspect — `native fn`, `extern "C"`, `asm fn` —
+may do **anything**, because the C library is not described by any Oskel
+declaration. Its effects are therefore `@IO` and `@Blocking` unless the
+declaration says otherwise, and the annotation is how the author narrows it:
+
+```oskel
+@IO extern fn abs(x: int): int;        // reaches the C library, never blocks
+
+@Pure fn magnitude(x: int): int {      // accepted: 'abs' is declared IO only
+  return abs(x);
+}
+```
+
+An `extern` left unannotated is refused in a `@Pure` function and reported in an
+`async` one, which is the check that catches an FFI call nobody described.
+A builtin's effects are the compiler's own table (`src/frontend/effects.cpp`,
+behind `include/effects.h`), and a builtin the table does not carry is assumed to
+have none, because the default has to be "nothing observable" for `len`, `str`,
+`type` or `push` to be usable in a `@Pure` function. The table is short and
+explicit for that reason, and CTest `effect_table` compares every name in it
+against the runtime's `addNative` registry, so a renamed builtin cannot leave a
+dead entry behind. It also refuses a name that
+`include/builtin_purity.h` calls free of side effects: the AOT backend reads
+that header to decide it may drop a call, so a name in both lists would be
+promised pure by one analysis and effectful by the other. It carries the console
+and the process (`print`, `eprint`, `write`, `input`, `exit`), the clock and
+entropy (`time`, `clock`, `randomBytes`, and `random`/`seed`, whose answer is not
+a computation of their arguments), the file system (the `fs*` family and
+`readFile`/`writeFile`/`fileExists`), the loader and the C surface (`dlopen`,
+`dlsym`, `cfn`, `cErrno`, `cSetErrno`), the thread and synchronization state
+(`threadStart`, `mutexCreate`, `channelCreate`, `channelClose`), and the park
+the scheduler itself uses (`$wait`). The blocking half is the calls that can
+wait: `write`, `input`, the file system, `threadSleep`, `threadJoin`,
+`mutexLock`, `channelSend`/`channelReceive`, `dlopen`, `cfn` and `$wait`.
+
+Two names are deliberately **not** effects. `panic` is the language's failure
+path, and a `@Pure` function may raise an error value, so it is not IO.
+`args`, `platform`, `arch` and `memSize` describe the process the program is
+already running in and answer the same value every call, so a `@Pure` function
+may read them.
+
+A **binding keeps the effect of what it holds**, which is what makes the
+standard library analysable. `let write = print;` then `write("x")` is still a
+call into the host, and the module capture idiom (`let _threadSleep =
+threadSleep;`) is exactly how `std.thread.pause` reaches a sleep, so without
+this rule the language's own blocking wrappers would look harmless:
+
+```oskel
+@Pure fn announce(): void {
+  let write = print;
+  write("side effect");     // error: 'announce' is declared '@Pure' but calls 'write', which may do IO
+}
+```
+
+#### What it does not check
+
+The model is **annotations the compiler validates where it can**, not a formal
+effect system (no Koka/Frank rows, no handlers, no inference of a fresh effect
+variable). The three gaps are deliberate and recorded in `docs/BACKLOG.md`:
+
+- **Referential transparency is not checked.** `@Pure` promises no IO and no
+  blocking; it does not promise the body is free of side effects a program sees
+  in its own values — writing a global, mutating an argument, pushing to an
+  array captured by a closure. That half needs an ownership or `const` analysis.
+- **A member call carries nothing.** `xs.push(i)` and `obj.method()` resolve
+  their body from the receiver at run time, so no declaration is named and no
+  effect is attributed.
+- **A call through a value is only reported** (the `effect-unverifiable`
+  warning), never proven. A `@Pure` function that takes a callback can be
+  written; the compiler says the contract stops at the call.
+
+What the model buys is worth being exact about, because it is the reason it
+exists: an `async fn` that blocks is reported at compile time, an object that
+forgot to declare an FFI call is caught, a `@Pure` declaration cannot drift, and
+the AOT backend — the shipped product — gains a proof about the functions it can
+specialize, since a `@Pure` function neither reads state outside its arguments
+nor blocks. It is the first consumer of a type-level contract the compiler can
+see, next to the declared `int`/`double` signatures of §4.6.
 
 ---
 

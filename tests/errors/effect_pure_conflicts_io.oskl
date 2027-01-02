@@ -1,0 +1,11 @@
+// expect-exit: 65
+// `@Pure` is the empty effect set, so it contradicts `@IO` and `@Blocking`
+// rather than combining with them.
+@Pure
+@IO
+fn f(): void {
+}
+
+fn main(): void {
+  f();
+}

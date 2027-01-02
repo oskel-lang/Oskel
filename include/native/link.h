@@ -110,19 +110,24 @@ struct LinkOptions {
   bool pie = false;
   /**
    * `--emit-shared` closes the inputs into a shared library instead of an
-   * executable (PHASE 10.6): `ET_DYN` with no `PT_INTERP`, no `_start` and no
-   * entry point, the names in `exports` defined in `.dynsym` and indexed by
-   * `.hash` so a consumer's relocation and `dlsym` find them, and a
-   * `DT_SONAME` of `soname`. Every absolute word the image stores is an
-   * `R_X86_64_RELATIVE`, exactly like `--pie`, and a data import is refused
-   * because a shared library cannot carry a copy relocation. Only the
-   * x86-64 Linux writer implements it; the PE and Mach-O writers refuse it by
-   * name.
+   * executable (PHASE 10.6). Each container keeps its own form: ELF is `ET_DYN`
+   * with no `PT_INTERP`, no `_start` and no entry point, the names in `exports`
+   * defined in `.dynsym` and indexed by `.hash` so a consumer's relocation and
+   * `dlsym` find them, and a `DT_SONAME` of `soname` (every absolute word is an
+   * `R_X86_64_RELATIVE`, and a data import is refused because a library cannot
+   * carry a copy relocation); PE is `IMAGE_FILE_DLL` with a `.reloc` table and
+   * an `IMAGE_EXPORT_DIRECTORY` (PHASE 10.3f); Mach-O is an `MH_DYLIB` with
+   * `LC_ID_DYLIB` and the export trie `dlsym` reads, `__TEXT` at 0 because dyld
+   * slides it. A relocation that stores an absolute address is refused by the
+   * Mach-O writer, which emits no rebase stream.
    */
   bool shared = false;
   /** The names a shared library defines for its consumer (`export fn`). */
   std::vector<std::string> exports;
-  /** The `DT_SONAME` a shared library records; empty records none. */
+  /**
+   * The `DT_SONAME` a shared library records, or the Mach-O install name
+   * (`LC_ID_DYLIB`); empty records none.
+   */
   std::string soname;
 };
 

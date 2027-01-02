@@ -12,6 +12,7 @@
 
 #include "bytecode.h"
 #include "core/errors.h"
+#include "effects.h"
 #include "ffi_types.h"
 #include "frontend/ast.h"
 #include "frontend/parser.h"
@@ -1280,6 +1281,42 @@ class Compiler {
   void flushDeferredDeprecations();
 
   /**
+   * Records (or finds) the effect node of a function declaration and returns
+   * its index, or -1 for a synthesized proto (`$class$fields$X`, a class
+   * constructor), which has no signature the author wrote. A function of a
+   * module is registered under `<module>.<name>` as well, so a qualified call
+   * resolves through the same table.
+   */
+  int registerEffectFunction(const FnDeclStmt& fn, int line, int col);
+  /** Attributes a direct call to the function currently being compiled. */
+  void noteEffectCall(const std::string& name, int line, int col, bool local = false);
+  /** Attributes an effect found in the body itself (a builtin, a host binding). */
+  void addBodyEffect(effects::Function& node, const std::string& source, unsigned bits, int line,
+                     int col);
+  /**
+   * Records `let name = <builtin>;` (or a host binding) as an alias node, so a
+   * call through the alias carries the effect.
+   */
+  void noteAliasEffect(const std::string& name, const Expr& init);
+  /** Attributes a call whose callee is a value, which no engine can resolve. */
+  void noteEffectUnknownCall(int line, int col);
+  /**
+   * Resolves every recorded call against the declarations, the module exports
+   * and the builtin table, runs the analysis and reports its diagnostics. A
+   * `@Pure` that the body contradicts is a compile error; the rest are
+   * warnings. Called once the whole chunk is compiled, beside
+   * `flushModuleNativeUses`.
+   */
+  void flushEffects();
+  /**
+   * Attributes the qualified calls already in `pendingModuleUses_` to the
+   * function each appears in. Run by `flushModuleNativeUses` for the program and
+   * by `importModule` for a module's own body, whose queue never reaches the
+   * program's pass.
+   */
+  void attributeQualifiedEffectCalls();
+
+  /**
    * Registers the `@Deprecated` flag of every function declared directly in
    * `block`, so a hoisted function compiled before the declaration is checked
    * against it.
@@ -1453,6 +1490,14 @@ class Compiler {
    * is checked whatever the declaration order (PHASE 6.7.5).
    */
   void registerMustUseDecls(const BlockStmt& block);
+  /**
+   * Registers the effects of every host binding declared directly in `block`
+   * (`native fn`, `asm fn`, and the members of an `extern "C"` block), so a
+   * hoisted function that calls one is attributed before the declaration is
+   * reached. A binding with no annotation may do anything; `@Pure`, `@IO` and
+   * `@Blocking` replace that default.
+   */
+  void registerHostEffects(const BlockStmt& block);
   /**
    * Compiles an `extern "C" { ... }` block (PHASE 6.6): each declaration
    * follows the `native fn` path, so the block emits no bytecode of its own.
@@ -1877,8 +1922,78 @@ class Compiler {
     NativeCallArgs callArgs;     // valid only when `isCall`
     int line = 0;
     int col = 0;
+    // The effect node of the function the call appears in, so the resolved
+    // callee is attributed to it once the whole chunk is compiled.
+    int effectTarget = -1;
   };
   std::vector<PendingModuleUse> pendingModuleUses_;
+
+  /**
+   * A direct call recorded while a body is compiled (`print(...)`, `f(...)`),
+   * resolved by `flushEffects` when every declaration and every module is
+   * known. Resolution is deferred for the same reason the qualified uses are:
+   * a hoisted function is compiled before the declarations that follow it, and
+   * a bare name may be a wildcard import whose binding is only recorded when
+   * its `import` statement is reached.
+   */
+  struct PendingEffectCall {
+    std::string name;
+    /**
+     * The module the call was compiled in (`modulePath_`), empty at a program's
+     * top level. A module's functions are keyed by `<module>.<name>`, so this is
+     * what tells a call to the module's own `helper` from a program global of
+     * the same name.
+     */
+    std::string context;
+    int line = 0;
+    int col = 0;
+    int target = -1;
+    /**
+     * The callee resolved to a local (or upvalue) binding. The name may still be
+     * a known alias of a builtin (`let say = print;`), which is how the standard
+     * library captures one; when it is not, the body is unknown and a `@Pure`
+     * contract cannot be proven across it.
+     */
+    bool local = false;
+  };
+  std::vector<PendingEffectCall> pendingEffectCalls_;
+
+  /**
+   * The effect model's nodes (`include/effects.h`): one per named function, plus
+   * one alias per module-qualified name so a qualified call resolves through the
+   * same table. The analysis runs at the end of `compileTopLevelBody`, once the
+   * call graph is complete.
+   */
+  std::vector<effects::Function> effectFunctions_;
+  std::unordered_map<std::string, std::size_t> effectIndex_;
+  /**
+   * Bindings whose value is a builtin or a host binding (`let say = print;`,
+   * `let _sleep = threadSleep;`), keyed like a function. A module captures the
+   * builtin it uses this way, so without these a call through the alias would
+   * name no body and `std.thread.pause` would look harmless.
+   */
+  std::unordered_map<std::string, std::size_t> effectAliases_;
+  /**
+   * The effects of every host binding (`native fn`, `extern "C"`, `asm fn`) by
+   * name, from the declaration's annotation or the conservative default. A call
+   * to one contributes them to the caller's body instead of adding a graph edge,
+   * because a host binding has no body to analyse.
+   */
+  std::unordered_map<std::string, unsigned> hostEffects_;
+  /** The function whose body is being compiled, or -1 (the root chunk). */
+  int effectTarget_ = -1;
+  /**
+   * True while the compiler's own scaffolding is compiled (the async prelude).
+   * Its helpers park on `$wait` and read `clock()`, so analysing them would mark
+   * every `async fn` -- which calls `await` -- as doing IO, and the whole check
+   * would fire on the scheduler the annotations are meant to protect.
+   */
+  bool muteEffects_ = false;
+  /**
+   * How many nodes the last `flushEffects` reported, so a REPL session reports
+   * each function once instead of repeating every entry's diagnostics.
+   */
+  std::size_t effectReportedCount_ = 0;
 
   /**
    * Bare reads of a name that resolved to a global at the point of use, queued

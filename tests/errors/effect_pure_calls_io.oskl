@@ -1,0 +1,12 @@
+// expect-exit: 65
+// `@Pure` claims the function neither does IO nor blocks. Printing is IO, so
+// the declaration is a lie and the compiler rejects it before the program runs
+// (docs/language.md §7.7.4).
+@Pure fn describe(): int {
+  print("side effect");
+  return 1;
+}
+
+fn main(): void {
+  print(describe());
+}

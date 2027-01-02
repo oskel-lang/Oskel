@@ -264,9 +264,42 @@ DLL by path -- `LoadLibraryA` + `GetProcAddress` -- instead of linking against
 it. `tests/hosted/export_fn_loader.c` is that consumer and
 `oskel.build_library_shared_own_windows` runs it.
 
-macOS is the one target left: `--emit-shared --linker own` there is a usage
-error (exit 64) naming the target, because a `MH_DYLIB` needs an export trie
-(BACKLOG §6 item 30).
+On macOS the same command writes an `MH_DYLIB` (`x86_64-macos-sysv`; the arm64
+half is structural until the arm64 lowering emits `export fn` wrappers). A dylib
+is the one container that is *always* slid, and that decides the layout:
+
+- **`__TEXT` at 0 and no `__PAGEZERO`**: `dyld` picks the address, so every
+  address in the file is an offset from the header. That is also the form the
+  export trie records.
+- **`LC_ID_DYLIB`** carries the install name (the output file's name), and
+  replaces the `LC_MAIN` + `LC_LOAD_DYLINKER` pair an executable needs: a library
+  has no entry point for the kernel to read. `LC_LOAD_DYLIB` for libSystem stays
+  when the object imports anything, so it is still ordinal 1 for the bind
+  stream.
+- **An export trie** (`LC_DYLD_INFO_ONLY.export_off`/`export_size`): the
+  prefix-compressed tree `dlsym` reads and the only place a library's exports
+  live, however complete its symbol table is. One node per byte of the mangled
+  name (`_add`, as `ld64` writes it), each terminal carrying
+  `flags`/`address` as ULEB128 pairs, and each edge a NUL-terminated string plus
+  the child's own offset. Because a child offset is itself ULEB128-encoded, the
+  layout runs to a fixed point: pre-order placement settles in two or three
+  passes, and the writer refuses an image whose emitted size disagrees with the
+  laid-out one instead of publishing a trie that points at the wrong node.
+- **The symbol table agrees**: the `__mh_dylib_header` symbol plus one
+  `N_EXT | N_SECT` entry per export in `LC_DYSYMTAB`'s external-defined range,
+  and `LC_CODE_SIGNATURE` describes a dylib rather than a main binary (no exec
+  segment).
+- **An absolute pointer is refused** (`a Mach-O shared library cannot carry the
+  absolute pointer '...' yet`): a slid image needs a rebase opcode for every
+  absolute word, and the writer emits no rebase stream. Today nothing reaches
+  it -- the x86-64 path has no absolute relocation at all and the arm64 lowering
+  emits none -- but a `UNSIGNED` relocation that would need one is a build error
+  rather than an image that faults on first use.
+
+The own linker writes no import library, so a C consumer opens the dylib by path
+with `dlopen` + `dlsym`; `tests/hosted/export_fn_loader.c` is that consumer and
+`oskel.build_library_shared_own_macos` runs it (the arm64 runner stops after the
+link, like the host-linker case).
 
 ## PE32+ (Windows)
 
@@ -401,9 +434,14 @@ lowering/link messages and never writes a mis-compiled binary.
 - `link_pe_test` — PE32+: headers, sections, imports, `.pdata`/`.tls`, `-r`,
   archives.
 - `link_macho_test` — Mach-O: load commands, container structure, bind stream,
-  data import, `LC_FUNCTION_STARTS`, `__unwind_info`, code signature.
+  data import, `LC_FUNCTION_STARTS`, `__unwind_info`, code signature, and the
+  `MH_DYLIB` (`testSharedLibrary`: no `LC_MAIN`/`LC_LOAD_DYLINKER`/`__PAGEZERO`,
+  `__TEXT` at 0, `LC_ID_DYLIB`, the `LC_DYSYMTAB` counts, and the export trie
+  decoded back into names and addresses).
 - `link_macho_arm64_test` — arm64 `MH_OBJECT`/`MH_EXECUTE` structure (header,
-  `adrp`/`ldr`/`br` stub, `bl`, `LC_FUNCTION_STARTS`, signature); not executed.
+  `adrp`/`ldr`/`br` stub, `bl`, `LC_FUNCTION_STARTS`, signature) and the arm64
+  `MH_DYLIB` (16 KiB segment boundaries, `__TEXT` at 0, trie, signature); not
+  executed.
 - `archive_test` — the archive writer: `ar`/`.lib` container, `/` symbol
   index, `//` long-name table, determinism, and a link from the archive alone.
 - `oskel.build_archive` — `--emit-object` → `--emit-archive` → `oskelld lib.a`
@@ -421,6 +459,8 @@ lowering/link messages and never writes a mis-compiled binary.
   linker writes no import library. `link_pe_test`'s `testSharedLibrary` and
   `testSharedLibraryRelocations` check the header, the export directory and the
   `.reloc` block.
+- `oskel.build_library_shared_own_macos` — the same on macOS: the writer emits
+  the `MH_DYLIB` and the caller reaches it with `dlopen`/`dlsym`.
 
 ## Limitations
 
@@ -434,17 +474,8 @@ lowering/link messages and never writes a mis-compiled binary.
   satisfied by a copy relocation, and constructors travel in
   `.init_array`/`.fini_array`.
 - The Mach-O executable link takes one object (use `-r` to combine several).
-- The own PE writer reads a `--link-lib` DLL's export table, but it still writes
-  **no import library**, so a consumer of an Oskel DLL links against it with
-  `--link-lib <path to the dll>`; a C consumer opens it by path
-  (`LoadLibraryA` + `GetProcAddress`), which is what
-  `tests/hosted/export_fn_loader.c` does.
-- The Windows **host** link needs the vendor's import library: `--link-lib
-  sqlite3` there looks for `sqlite3.lib`/`libsqlite3.dll.a` and fails with
-  LNK1181/`cannot find -lsqlite3` when the vendor ships only the DLL. Use
-  `--linker own` (no toolchain, no import library) or supply the `.lib`.
-  Writing the import library ourselves -- short import objects plus the MSVC
-  archive symbol index -- is BACKLOG §6 item 84.
+- The Mach-O shared library emits no rebase stream, so a relocation that stores
+  an absolute address is refused rather than written into a slid image.
 - Writable data is emitted for every x86-64 object and placed by every linker:
   ELF `.data` in the RW `PT_LOAD`, COFF `.data` in a writable PE section,
   Mach-O `__DATA,__data` after `__got` in the `__DATA` segment. The reference

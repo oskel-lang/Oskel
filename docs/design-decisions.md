@@ -476,6 +476,51 @@ marker, so `type(f)` is `"map"` and the opacity is enforced by the checker
 renamed `onError`, with `catch` kept as a deprecated alias for one minor
 release. `then` stays: it has no keyword collision.
 
+### D36 — Effects are annotations the compiler validates, not a type system
+
+Oskel marks what a function body does to the world with `@Pure`, `@IO` and
+`@Blocking`; the compiler propagates the two effects over the call graph and
+rejects a `@Pure` function that does IO or blocks (docs/language.md §7.7.4).
+
+**Why not a real effect system.** Koka/Frank-style rows put the effect in the
+type: `fn read() : () -> io` composes, infers and is checked by the type checker.
+That is the stronger design and the wrong one for this language, for three
+reasons. The type surface is deliberately small — declared `int`/`double`
+signatures, `any` as the only dynamic type — and an effect row is a new
+kind of type, with unification, row polymorphism and error messages to match.
+The value model has no room for it: a function is a closure value, so an effect
+row would have to travel on the value, and the VM, the AOT backend and WASM would
+each have to carry it at run time to check an indirect call. And the greatest
+constraint of all: `oskel build` must emit identical bytes for a program with and
+without the annotation, because the annotations are metadata (the same rule
+`@MustUse`, `@Deprecated` and `@Public` follow). An effect is therefore a
+*contract on a declaration*, checked where a declaration is visible, and the
+honest limit is stated: a call through a value is reported as unverified rather
+than proven.
+
+**Why two effects and not one.** They answer different questions and the
+scheduler needs the difference. `@IO` says the call reaches the operating system;
+`@Blocking` says it can wait. `print` is IO and never blocks; a socket read is
+both. Folding them would either forbid `print` in an `async fn` or hide the
+blocking call the scheduler cannot survive — an `async fn` in Oskel runs on the
+program's own thread, so a blocking call stops every other task with no run-time
+symptom at all. That silent stall is the defect the model exists for.
+
+**Why `@Pure` is fatal and the others are warnings.** A `@Pure` contradiction is
+a lie the compiler can prove: the declaration says the body has no effect and the
+body calls `print`. The other three describe a program whose shape the compiler
+cannot fully see (a callback, a member call), so they are reported and the program
+still runs. A `-Werror`-style switch to make them fatal is a separate decision
+for every diagnostic code, not for this one (docs/BACKLOG.md §3 item 19).
+
+**Why a host binding defaults to everything.** `extern "C"`, `native fn` and
+`asm fn` have no body in this language, so nothing can be proven about them; the
+default has to be "may do anything" or the check would be a fiction. The
+annotation is then the author's narrowing — `@IO extern fn abs(...)` says the C
+call reaches the library and does not block — and an *unannotated* binding inside
+an `@Pure` function is refused, which is what catches the FFI call nobody
+described.
+
 ## Scheduling
 
 Phases are independent and each lands code, tests and `docs/language.md`
