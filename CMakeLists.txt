@@ -2541,6 +2541,17 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_message_parity.cmake")
 
+  # --- The effect table names real builtins ---
+  # `include/effects.h` owns the effect vocabulary and `src/frontend/effects.cpp`
+  # the table that classifies each builtin. An entry that names something the
+  # runtime does not register is a silent miss -- the builtin keeps its "no
+  # effect" default and a `@Pure` function calling it is accepted -- so the check
+  # reads the registry out of `src/runtime/builtins.cpp` and compares.
+  add_test(NAME effect_table
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_effect_table.cmake")
+
   # --- The builtin catalogue and the three engines ---
   # `include/native/builtins.h` is the single name list; every engine writes
   # those names by hand, and a name added to one engine only is a run-time
@@ -6525,7 +6536,7 @@ if(BUILD_TESTING)
       native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_jwt native_build_security
       native_build_dead_builtin_calls native_build_loop_carried native_build_array_growth
       native_build_int_array native_build_map_literal
-      native_build_arena_chunk_unmap
+      native_build_arena_chunk_unmap native_build_effects
       183_std_bisect 184_std_heapq 185_std_operator 186_std_copy 187_std_functools
       188_std_itertools 189_std_textwrap 190_std_shlex 191_std_difflib
     )

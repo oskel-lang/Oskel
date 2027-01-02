@@ -23,7 +23,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 14 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 11 | 8 | 1 | 60 | 20 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 7 | 3 | 35 | 10 |
-| | **Total** | **0** | **12** | **31** | **18** | **242** | **61** |
+| | **Total** | **0** | **12** | **32** | **18** | **242** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -66,6 +66,22 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
     host never registered fails only at run time. Warn when the host lacks it.
+
+19. **[P2]** The effect model (`docs/language.md` §7.7.4) stops at three places,
+   each with the reason it stops. A **member call** (`xs.push(i)`,
+   `obj.method()`) resolves its body from the receiver at run time, so
+   `attributeQualifiedEffectCalls` names no declaration and attributes nothing;
+   covering it means recording a per-class member table the way
+   `include/native/methods.h` does for the builtin bound methods, and it should
+   start with the `std` classes that wrap a builtin (`std.fs.File`,
+   `std.http.client`). **Referential transparency** is not part of `@Pure` --
+   writing a global, mutating an argument or pushing to a captured array is still
+   allowed in a `@Pure` body -- and proving it needs the ownership analysis
+   BACKLOG §6 item 42 asks for. And the four diagnostics are warnings except
+   `pure-violation`; a consumer that wants them fatal (CI, a library) has no
+   switch, because the compiler has no `-Werror` for a diagnostic code at all. Do
+   not add one for effects alone: it is the same switch for `@MustUse`,
+   `@Deprecated` and the unused-variable warning, and it belongs in one change.
 
 ---
 

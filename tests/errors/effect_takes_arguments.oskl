@@ -1,0 +1,9 @@
+// expect-exit: 65
+// The effect vocabulary is fixed, so the annotations take no arguments.
+@Pure(true)
+fn f(): void {
+}
+
+fn main(): void {
+  f();
+}

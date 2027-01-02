@@ -1,0 +1,10 @@
+// expect-exit: 65
+// `@Pure`, `@IO` and `@Blocking` belong to the compiler, so a user annotation
+// cannot take their names.
+@interface IO {
+  level: int = 1;
+}
+
+fn main(): void {
+  print(1);
+}

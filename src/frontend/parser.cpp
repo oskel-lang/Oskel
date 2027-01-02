@@ -11,8 +11,17 @@
 #include <vector>
 
 #include "core/errors.h"
+#include "effects.h"
 
 namespace {
+
+// Rejects `@Pure`/`@IO`/`@Blocking` on a declaration that is not a function: the
+// effect model describes a body (`docs/language.md` §7.7.4), and a `struct`,
+// `class` or `enum` has none.
+void rejectEffectOnNonFunction(const EffectAttributes& effects, const Token& at) {
+  if (!effects.pure && !effects.any) return;
+  throw CompileError{"'@Pure', '@IO' and '@Blocking' apply only to a function", at.line, at.col};
+}
 
 // Collects the statements of a block-like node (BlockStmt) for rewriting.
 const std::vector<StmtPtr>* blockStatements(const StmtNode& node) {
@@ -1539,6 +1548,7 @@ StmtPtr Parser::parseAttributedDecl() {
             "'enum' declaration");
     }
     if (attributes.mustUse) error(at, "'@MustUse' applies only to a function");
+    rejectEffectOnNonFunction(attributes.effects, at);
     if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
@@ -1561,8 +1571,25 @@ StmtPtr Parser::parseAttributedDecl() {
     }
     return parseNativeDecl(std::move(attributes));
   }
+  if (match(Tok::Extern)) {
+    if (attributes.mustUse || attributes.test || attributes.isPublic ||
+        attributes.deprecation.present || !attributes.annotations.empty()) {
+      throw CompileError{"only '@Pure', '@IO' and '@Blocking' may decorate an 'extern' declaration",
+                         at.line, at.col};
+    }
+    return parseExternDecl(attributes.effects);
+  }
+  if (match(Tok::Asm)) {
+    if (attributes.mustUse || attributes.test || attributes.isPublic ||
+        attributes.deprecation.present || !attributes.annotations.empty()) {
+      throw CompileError{"only '@Pure', '@IO' and '@Blocking' may decorate an 'asm fn' declaration",
+                         at.line, at.col};
+    }
+    return parseAsmDecl(std::move(attributes));
+  }
   if (match(Tok::Struct)) {
     if (attributes.mustUse) error(at, "attribute before a struct");
+    rejectEffectOnNonFunction(attributes.effects, at);
     if (attributes.isPublic) {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
@@ -1577,6 +1604,7 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Class)) {
     if (attributes.mustUse) error(at, "attribute before a class");
+    rejectEffectOnNonFunction(attributes.effects, at);
     if (attributes.isPublic) {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
@@ -1591,6 +1619,7 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Enum)) {
     if (attributes.mustUse) error(at, "attribute before an enum");
+    rejectEffectOnNonFunction(attributes.effects, at);
     if (attributes.isPublic) {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
@@ -1604,6 +1633,7 @@ StmtPtr Parser::parseAttributedDecl() {
     return parseEnumDecl(std::move(attributes.annotations));
   }
   if (attributes.mustUse) error(peek(), "attribute before a non-function");
+  rejectEffectOnNonFunction(attributes.effects, at);
   if (attributes.isPublic) {
     throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                        at.line, at.col};
@@ -1651,6 +1681,29 @@ AttributeSet Parser::parseAttributes() {
         error(peek(), "'@MustUse' does not take arguments");
       }
       attributes.mustUse = true;
+    } else if (spelling == "Pure" || spelling == "IO" || spelling == "Blocking") {
+      // The effect annotations take no arguments: the vocabulary is fixed and a
+      // second axis would need a semantic the analysis does not have yet.
+      if (check(Tok::LParen)) {
+        error(peek(), "'@" + spelling + "' does not take arguments");
+      }
+      if (spelling == "Pure") {
+        if (attributes.effects.pure) {
+          throw CompileError{"annotation '@Pure' is applied twice", name.line, name.col};
+        }
+        attributes.effects.pure = true;
+      } else {
+        const unsigned bit = spelling == "IO" ? effects::kIo : effects::kBlocking;
+        if ((attributes.effects.bits & bit) != 0) {
+          throw CompileError{"annotation '@" + spelling + "' is applied twice", name.line, name.col};
+        }
+        attributes.effects.bits |= bit;
+      }
+      attributes.effects.any = true;
+      if (attributes.effects.pure && attributes.effects.bits != 0) {
+        throw CompileError{"'@Pure' cannot be combined with '@IO' or '@Blocking'", name.line,
+                           name.col};
+      }
     } else if (spelling == "Deprecated") {
       if (attributes.deprecation.present) {
         throw CompileError{"annotation '@Deprecated' is applied twice", name.line, name.col};
@@ -1767,7 +1820,8 @@ StmtPtr Parser::parseAnnotationDecl() {
   const Token& name = consume(Tok::Ident, "expected an annotation name");
   rejectEnumNameAsBinding(name);
   if (name.lexeme == "MustUse" || name.lexeme == "Test" || name.lexeme == "Deprecated" ||
-      name.lexeme == "Public" || name.lexeme == "Override") {
+      name.lexeme == "Public" || name.lexeme == "Override" || name.lexeme == "Pure" ||
+      name.lexeme == "IO" || name.lexeme == "Blocking") {
     throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line, name.col};
   }
   if (declaredAnnotations_.count(name.lexeme) != 0) {
@@ -1986,6 +2040,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
   decl.returnType = std::move(returnType);
   decl.body = std::move(body);
   decl.mustUse = attributes.mustUse;
+  decl.effects = attributes.effects;
   decl.isAsync = isAsync;
   decl.isExport = isExport;
   decl.isPublic = attributes.isPublic;
@@ -2029,6 +2084,7 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.returnType = std::move(returnType);
   decl.isNative = true;
   decl.mustUse = attributes.mustUse;
+  decl.effects = attributes.effects;
   decl.isPublic = attributes.isPublic;
   decl.deprecation = attributes.deprecation;
   decl.annotations = std::move(attributes.annotations);
@@ -2057,7 +2113,7 @@ StmtPtr Parser::parseExportDecl() {
 // ordinary tokens (a mnemonic is an identifier, a register is an identifier, an
 // immediate is an integer, a memory operand is `[base+disp]`), which keeps the
 // parser free of any target dependency. The AOT backend resolves the names.
-StmtPtr Parser::parseAsmDecl() {
+StmtPtr Parser::parseAsmDecl(AttributeSet attributes) {
   const Token& keyword = previous();
   DocComment asmDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
@@ -2084,6 +2140,7 @@ StmtPtr Parser::parseAsmDecl() {
   decl.isNative = true;
   decl.isAsm = true;
   decl.cVariadic = cVariadic;
+  decl.effects = attributes.effects;
   decl.asmBody = std::move(body);
   decl.doc = std::move(asmDoc);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
@@ -2218,7 +2275,7 @@ AsmOperand Parser::parseAsmOperand() {
 // handles it exactly like a top-level `native fn`. Like `import`, `struct` and
 // `native fn`, the declaration is module-level metadata: a nested one is a
 // compile error, and it emits no bytecode.
-StmtPtr Parser::parseExternDecl() {
+StmtPtr Parser::parseExternDecl(EffectAttributes blockEffects) {
   const Token& keyword = previous();
   DocComment blockDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
@@ -2230,7 +2287,7 @@ StmtPtr Parser::parseExternDecl() {
   // block. `fn` cannot start an ABI string, so it is unambiguous.
   if (match(Tok::Fn)) {
     std::vector<FnDeclStmt> decls;
-    decls.push_back(parseExternFnDecl(blockDoc));
+    decls.push_back(parseExternFnDecl(blockDoc, blockEffects));
     ExternBlockStmt block{"C", std::move(decls), DocComment{}};
     block.doc = std::move(blockDoc);
     return makeStmt(std::move(block), keyword.line, keyword.col);
@@ -2258,23 +2315,47 @@ StmtPtr Parser::parseExternDecl() {
     warn("'extern \"C\" fn' is deprecated; write 'extern fn' or an 'extern \"C\" { }' block",
          abiToken.line, abiToken.col, diag::kDeprecated);
     std::vector<FnDeclStmt> decls;
-    decls.push_back(parseExternFnDecl(blockDoc));
+    decls.push_back(parseExternFnDecl(blockDoc, blockEffects));
     ExternBlockStmt block{abi, std::move(decls), DocComment{}};
     block.doc = std::move(blockDoc);
     return makeStmt(std::move(block), keyword.line, keyword.col);
   }
 
+  if (blockEffects.pure || blockEffects.any) {
+    throw CompileError{
+        "place the effect annotation on the declaration inside the 'extern' block, not on the "
+        "block",
+        abiToken.line, abiToken.col};
+  }
   consume(Tok::LBrace, "expected '{' after the 'extern' ABI");
   std::vector<FnDeclStmt> decls;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the 'extern' block");
     if (skipEmptyStatement()) continue;
     DocComment itemDoc = takeDoc();
+    // A member may describe its own effects; that is the only attribute an
+    // `extern` declaration accepts, because it has no body to analyse and the
+    // annotation is how a call to C stops being "may do anything".
+    EffectAttributes memberEffects;
+    if (check(Tok::At)) {
+      advance();  // '@'
+      AttributeSet memberAttributes = parseAttributes();
+      const bool onlyEffects =
+          (memberAttributes.effects.pure || memberAttributes.effects.any) &&
+          !memberAttributes.mustUse && !memberAttributes.test && !memberAttributes.isPublic &&
+          !memberAttributes.deprecation.present && !memberAttributes.isOverride &&
+          memberAttributes.annotations.empty();
+      if (!onlyEffects) {
+        error(previous(),
+              "only '@Pure', '@IO' and '@Blocking' may decorate an 'extern' declaration");
+      }
+      memberEffects = memberAttributes.effects;
+    }
     // Only bodyless `fn` declarations are valid inside an `extern` block.
     if (!match(Tok::Fn)) {
       error(peek(), "only 'fn' declarations are allowed inside an 'extern' block");
     }
-    decls.push_back(parseExternFnDecl(std::move(itemDoc)));
+    decls.push_back(parseExternFnDecl(std::move(itemDoc), memberEffects));
   }
   consume(Tok::RBrace, "expected '}' to close the 'extern' block");
 
@@ -2286,7 +2367,7 @@ StmtPtr Parser::parseExternDecl() {
 // One bodyless `fn name(params): ret;` in an `extern` declaration (the caller
 // has already consumed the `fn`). Shared by the block and the single-line form,
 // so both accept exactly the same grammar and produce the same `FnDeclStmt`.
-FnDeclStmt Parser::parseExternFnDecl(DocComment doc) {
+FnDeclStmt Parser::parseExternFnDecl(DocComment doc, EffectAttributes effects) {
   const Token& name = consume(Tok::Ident, "expected a function name");
   rejectEnumNameAsBinding(name);
   bool cVariadic = false;
@@ -2313,6 +2394,7 @@ FnDeclStmt Parser::parseExternFnDecl(DocComment doc) {
   decl.returnType = std::move(returnType);
   decl.isNative = true;
   decl.cVariadic = cVariadic;
+  decl.effects = effects;
   decl.doc = std::move(doc);
   return decl;
 }

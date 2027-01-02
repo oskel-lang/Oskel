@@ -2043,6 +2043,7 @@ void Compiler::recordModuleNativeUse(const MemberExpr& member, const NativeCallA
     use.isCall = true;
     use.callArgs = *callArgs;
   }
+  use.effectTarget = effectTarget_;
   pendingModuleUses_.push_back(std::move(use));
 }
 
@@ -2084,7 +2085,36 @@ bool Compiler::moduleExportOf(const std::string& root, const std::vector<std::st
 // records the ones that name a native export as a use on the current proto,
 // checking a call site against the propagated signature (PHASE 7f.2). Runs once
 // the whole chunk is compiled, when every import has been loaded.
+// Attributes a qualified call (`std.thread.sleep(100)`, `net.sendAll(...)`) to
+// the function it appears in: the module's own functions are keyed by
+// `<module>.<name>`, which is the key this resolves. A member call on a value
+// (`xs.push(i)`, `obj.m()`) names no module export, and the receiver decides
+// which body runs, so no effect is attributed for it.
+void Compiler::attributeQualifiedEffectCalls() {
+  for (const PendingModuleUse& use : pendingModuleUses_) {
+    if (!use.isCall || use.effectTarget < 0) continue;
+    effects::Function& node = effectFunctions_[static_cast<std::size_t>(use.effectTarget)];
+    std::string path;
+    std::string member;
+    if (!moduleExportOf(use.root, use.members, path, member)) continue;
+    const std::string qualified = path + "." + member;
+    auto target = effectIndex_.find(qualified);
+    if (target != effectIndex_.end()) {
+      node.calls.push_back(effects::CallSite{qualified, use.line, use.col});
+      continue;
+    }
+    auto host = hostEffects_.find(member);
+    if (host != hostEffects_.end()) {
+      addBodyEffect(node, member, host->second, use.line, use.col);
+      continue;
+    }
+    const unsigned bits = effects::builtinEffects(member);
+    addBodyEffect(node, member, bits, use.line, use.col);
+  }
+}
+
 void Compiler::flushModuleNativeUses() {
+  attributeQualifiedEffectCalls();
   for (const PendingModuleUse& use : pendingModuleUses_) {
     std::string path;
     std::string member;
@@ -2141,6 +2171,183 @@ void Compiler::flushDeferredDeprecations() {
 // Records a non-fatal diagnostic (PHASE 6.7.5).
 void Compiler::warn(const std::string& message, int line, int col, const std::string& code) {
   warnings_.push_back(Warning{message, line, col, code});
+}
+
+// --- the effect model (include/effects.h, docs/language.md §7.7.4) ----------
+
+// Registers the effects of the host bindings a block declares. An `extern "C"`
+// member, a `native fn` and an `asm fn` have no body to analyse, so the call
+// site needs their effects by name; the default is "may do anything" and the
+// annotations narrow it. `|=` and not `=`: two modules that declare the same C
+// symbol must not let one narrow the other's promise.
+void Compiler::registerHostEffects(const BlockStmt& block) {
+  auto record = [&](const FnDeclStmt& fn) {
+    if (fn.name.empty()) return;
+    hostEffects_[fn.name] |= effects::hostBindingEffects(fn.effects.pure, fn.effects.any,
+                                                         fn.effects.bits);
+  };
+  for (const auto& child : block.stmts) {
+    if (!child) continue;
+    if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+      if (fn->isNative || fn->isAsm) record(*fn);
+    } else if (const auto* ext = std::get_if<ExternBlockStmt>(&child->node)) {
+      for (const FnDeclStmt& decl : ext->decls) record(decl);
+    }
+  }
+}
+
+int Compiler::registerEffectFunction(const FnDeclStmt& fn, int line, int col) {
+  // A host binding is not a node: it has no body, so `registerHostEffects`
+  // answers its effects instead. A synthesized proto (`$class$fields$X`, a
+  // class constructor) has no signature the author wrote.
+  if (muteEffects_ || fn.isNative || fn.name.empty() || fn.name[0] == '$' ||
+      fn.isClassConstructor) {
+    return -1;
+  }
+  // A module's functions are keyed only by `<module>.<name>`, never by their
+  // plain name: the program that imports the module is an independent namespace,
+  // and merging two `helper`s into one node would attribute a call to the wrong
+  // body.
+  const std::string key =
+      moduleBody_ && !modulePath_.empty() ? modulePath_ + "." + fn.name : fn.name;
+  auto existing = effectIndex_.find(key);
+  if (existing == effectIndex_.end()) {
+    effects::Function node;
+    node.name = key;
+    node.display = key;
+    node.line = line;
+    node.col = col;
+    node.declared = fn.effects.pure ? effects::kNone : fn.effects.bits;
+    node.pure = fn.effects.pure;
+    node.isAsync = fn.isAsync;
+    existing = effectIndex_.emplace(key, effectFunctions_.size()).first;
+    effectFunctions_.push_back(std::move(node));
+  } else {
+    effects::Function& node = effectFunctions_[existing->second];
+    node.declared |= fn.effects.pure ? effects::kNone : fn.effects.bits;
+    node.pure = node.pure || fn.effects.pure;
+    node.isAsync = node.isAsync || fn.isAsync;
+  }
+  return static_cast<int>(existing->second);
+}
+
+void Compiler::noteEffectCall(const std::string& name, int line, int col, bool local) {
+  if (muteEffects_ || effectTarget_ < 0) return;
+  PendingEffectCall call;
+  call.name = name;
+  call.context = moduleBody_ ? modulePath_ : std::string();
+  call.line = line;
+  call.col = col;
+  call.target = effectTarget_;
+  call.local = local;
+  pendingEffectCalls_.push_back(std::move(call));
+}
+
+void Compiler::noteAliasEffect(const std::string& name, const Expr& init) {
+  if (muteEffects_ || name.empty()) return;
+  const auto* variable = std::get_if<VariableExpr>(&init.node);
+  if (variable == nullptr || variable->name.empty()) return;
+  unsigned bits = effects::builtinEffects(variable->name);
+  if (bits == effects::kNone) {
+    auto host = hostEffects_.find(variable->name);
+    if (host == hostEffects_.end()) return;
+    bits = host->second;
+  }
+  if (bits == effects::kNone) return;
+  // Keyed like a function, so a module's own alias is reached from its own
+  // functions and not from another module that happens to use the same name.
+  const std::string key =
+      moduleBody_ && !modulePath_.empty() ? modulePath_ + "." + name : name;
+  effects::Function node;
+  node.name = key;
+  node.display = key;
+  node.body = bits;
+  node.bodyEffects.push_back(effects::BodyEffect{variable->name, bits, init.line, init.col});
+  effectAliases_.emplace(key, effectFunctions_.size());
+  effectFunctions_.push_back(std::move(node));
+}
+
+void Compiler::addBodyEffect(effects::Function& node, const std::string& source, unsigned bits,
+                             int line, int col) {
+  if (bits == effects::kNone) return;
+  node.body |= bits;
+  node.bodyEffects.push_back(effects::BodyEffect{source, bits, line, col});
+}
+
+void Compiler::noteEffectUnknownCall(int line, int col) {
+  if (muteEffects_ || effectTarget_ < 0) return;
+  effectFunctions_[static_cast<std::size_t>(effectTarget_)].unknown.push_back(
+      effects::UnknownCall{line, col});
+}
+
+void Compiler::flushEffects() {
+  // Resolve the calls recorded while the bodies were compiled. This is the
+  // point where every declaration, every module export and every builtin is
+  // known, so a hoisted function compiled before the declaration it calls is
+  // attributed correctly.
+  for (const PendingEffectCall& call : pendingEffectCalls_) {
+    if (call.target < 0) continue;
+    effects::Function& node = effectFunctions_[static_cast<std::size_t>(call.target)];
+    // A call inside a module resolves against the module's own namespace first:
+    // `<module>.<name>` is how its functions are keyed.
+    if (!call.context.empty()) {
+      const std::string qualified = call.context + "." + call.name;
+      if (effectIndex_.find(qualified) != effectIndex_.end()) {
+        node.calls.push_back(effects::CallSite{qualified, call.line, call.col});
+        continue;
+      }
+    }
+    // A binding whose value is a builtin or a host binding carries that
+    // binding's effect, which is how a module captures `print`/`threadSleep`.
+    const std::string aliasContext =
+        call.context.empty() ? std::string() : call.context + "." + call.name;
+    auto alias = effectAliases_.find(aliasContext);
+    if (alias == effectAliases_.end()) alias = effectAliases_.find(call.name);
+    if (alias != effectAliases_.end()) {
+      node.calls.push_back(
+          effects::CallSite{effectFunctions_[alias->second].name, call.line, call.col});
+      continue;
+    }
+    if (call.local) {
+      // A local or upvalue callee: the binding shadows every global of the same
+      // name, and nothing records what the value is, so the body is unknown.
+      node.unknown.push_back(effects::UnknownCall{call.line, call.col});
+      continue;
+    }
+    if (effectIndex_.find(call.name) != effectIndex_.end()) {
+      node.calls.push_back(effects::CallSite{call.name, call.line, call.col});
+      continue;
+    }
+    auto host = hostEffects_.find(call.name);
+    if (host != hostEffects_.end()) {
+      addBodyEffect(node, call.name, host->second, call.line, call.col);
+      continue;
+    }
+    // A wildcard or selective import binds the module's name to a global; the
+    // module's own functions are keyed by their qualified name.
+    auto binding = importedNames_.find(call.name);
+    if (binding != importedNames_.end() && binding->second.kind == ImportBinding::Kind::Name) {
+      const std::string qualified = binding->second.module + "." + call.name;
+      if (effectIndex_.find(qualified) != effectIndex_.end()) {
+        node.calls.push_back(effects::CallSite{qualified, call.line, call.col});
+        continue;
+      }
+    }
+    addBodyEffect(node, call.name, effects::builtinEffects(call.name), call.line, call.col);
+  }
+  pendingEffectCalls_.clear();
+
+  const std::vector<effects::Diagnostic> diagnostics = effects::analyze(effectFunctions_);
+  for (const effects::Diagnostic& diagnostic : diagnostics) {
+    // A REPL session keeps the nodes of its earlier entries; reporting them
+    // again on every entry would bury the new one.
+    if (diagnostic.function < effectReportedCount_) continue;
+    if (diagnostic.fatal) {
+      throw CompileError{diagnostic.message, diagnostic.line, diagnostic.col, diagnostic.code};
+    }
+    warn(diagnostic.message, diagnostic.line, diagnostic.col, diagnostic.code);
+  }
+  effectReportedCount_ = effectFunctions_.size();
 }
 
 // Whether a call to `name` must use its result (PHASE 6.7.5). Resolution
@@ -2764,6 +2971,14 @@ void Compiler::clearSession() {
   enumMembers_.clear();
   enumMemberOwners_.clear();
   nativeSigs_.clear();
+  effectFunctions_.clear();
+  effectIndex_.clear();
+  effectAliases_.clear();
+  hostEffects_.clear();
+  pendingEffectCalls_.clear();
+  effectReportedCount_ = 0;
+  effectTarget_ = -1;
+  muteEffects_ = false;
   functionReturnTypes_.clear();
   asyncReturnTypes_.clear();
   asyncPrelude_ = false;
@@ -2825,6 +3040,7 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
     // Register native signatures too: a hoisted function may call one and must
     // be checked against its signature.
     registerNativeDecls(*block);
+    registerHostEffects(*block);
     // Register the top-level `const` names, so a hoisted function's `case`
     // label that names one is accepted even when the declaration comes later.
     registerGlobalConstDecls(*block);
@@ -2875,6 +3091,9 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   // The same point resolves a read that named a deprecated export through a
   // wildcard/selective import.
   flushDeferredDeprecations();
+  // With every declaration and every import known, the call graph is complete:
+  // resolve the recorded calls and report the effect model's diagnostics.
+  flushEffects();
 
   // A script's async tasks run to completion before the process exits, so an
   // `async fn main` needs no top-level `await` (PHASE 11.2.2). The helpers are
@@ -2956,6 +3175,12 @@ void Compiler::emitEntryPointCall(const BlockStmt& block) {
 void Compiler::compileAsyncPrelude() {
   asyncPrelude_ = true;
   if (asyncPreludeEmitted_) return;
+  // The prelude parks on `$wait` and reads `clock()`. Analysing it would mark
+  // every `async fn` -- which calls `await` -- as doing IO and blocking, which is
+  // exactly the program the annotations exist to describe, so the scaffolding is
+  // left out of the effect graph.
+  const bool savedMute = muteEffects_;
+  muteEffects_ = true;
   Parser parser(lex(kAsyncPreludeSource, 1, 1, /*internal=*/true), "<async prelude>");
   StmtPtr program = parser.parseProgram();
   const bool savedModuleBody = moduleBody_;
@@ -2977,6 +3202,7 @@ void Compiler::compileAsyncPrelude() {
   }
   moduleBody_ = savedModuleBody;
   strictTypes_ = savedStrict;
+  muteEffects_ = savedMute;
   asyncPreludeEmitted_ = true;
 }
 
@@ -3179,6 +3405,9 @@ void Compiler::registerBlockMetadata(const BlockStmt& block) {
   registerImportedEnums(block);
   registerImportedStructs(block);
   registerNativeDecls(block);
+  // The effects of a host binding must be known before a hoisted function that
+  // calls one is compiled, exactly like its signature.
+  registerHostEffects(block);
   registerMustUseDecls(block);
   // Register the module binding paths before hoisting, so a hoisted function
   // that reads a module's native export (`std.math.pow`) is recognised. A module
@@ -3402,6 +3631,7 @@ void Compiler::compileStmt(const Stmt& stmt) {
 }
 
 void Compiler::compileLet(const LetStmt& s) {
+  if (s.init) noteAliasEffect(s.name, *s.init);
   int reg;
   if (s.init) {
     reg = compileExpr(*s.init);
@@ -3716,6 +3946,10 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   namespaces_ = std::move(savedNamespaces);
   importedNames_ = std::move(savedImportedNames);
   moduleByBindingPath_ = std::move(savedModuleByBindingPath);
+  // The module's own qualified calls are resolved here, against the module's own
+  // binding paths: the queue is restored below, so the program's pass never sees
+  // them.
+  attributeQualifiedEffectCalls();
   pendingModuleUses_ = std::move(savedPendingModuleUses);
   pendingGlobalReads_ = std::move(savedPendingGlobalReads);
   enumNames_ = std::move(savedEnumNames);
@@ -4458,6 +4692,11 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   // closure it creates); that is recursion, not a use the author can remove, so
   // the warning is suppressed while it is compiled.
   if (fn.deprecation.present) deprecatedBodies_.push_back(fn.name);
+  // Every call compiled from here on belongs to this function's effect node. A
+  // nested lambda keeps it (a closure the body creates may run where the body
+  // does), which is why `compileFunctionProto` does not reset it.
+  const int savedEffectTarget = effectTarget_;
+  effectTarget_ = registerEffectFunction(fn, line, col);
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
     // registered under the same name (the registry `registerBuiltins` fills).
@@ -4487,6 +4726,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     emit(OpCode::CLOSURE, reg, child);
   }
   if (fn.deprecation.present) deprecatedBodies_.pop_back();
+  effectTarget_ = savedEffectTarget;
 
   if (inGlobalScope()) {
     // Top-level functions are globals; the interpreter hoists them in the global
@@ -5596,6 +5836,16 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   // synthesizes a lambda per class method (whose signature the class
   // declaration already validates), and the grammar has no `: ret` position, so
   // the return type comes from the body.
+  // A lambda is a value, not a declaration: no call site can resolve it by name,
+  // so its effects are unknown wherever it is called and the unknown-call path
+  // reports them there. Analysing the body here would attribute a `print` in a
+  // closure the function merely *creates* to the function itself.
+  struct MuteGuard {
+    bool& slot;
+    bool saved;
+    ~MuteGuard() { slot = saved; }
+  } mute{muteEffects_, muteEffects_};
+  muteEffects_ = true;
   if (lambda.isAsync) {
     return compileAsyncFunctionValue(name, lambda.params, lambda.body, line, col, lambda.returnType,
                                      owner);
@@ -7312,6 +7562,17 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
                       call.typeArgs, captureCallArgs(call), line, col);
       }
     }
+    // The effect model (docs/language.md §7.7.4) needs the callee of every call.
+    // A bare name is resolved once the whole chunk is compiled, because a
+    // hoisted function is compiled before the declarations it calls. Whether the
+    // binding is local decides which namespace the name means, so it is captured
+    // here, while the scopes are open.
+    LocalVar shadowed;
+    noteEffectCall(callee->name, line, col, resolveLocal(callee->name, shadowed));
+  } else if (!std::holds_alternative<MemberExpr>(call.callee->node)) {
+    // A call through an expression (`(cond ? f : g)(x)`) is as opaque as one
+    // through a local.
+    noteEffectUnknownCall(line, col);
   }
 
   // `CALL` reads a contiguous window, so the callee and every argument must be

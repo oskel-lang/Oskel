@@ -1,0 +1,14 @@
+// expect-exit: 65
+// A host binding (`extern "C"`, `native fn`, `asm fn`) has no body to inspect,
+// so it may do anything unless the declaration says otherwise. A `@Pure`
+// function cannot call one, which is the check that catches an FFI call the
+// author forgot to describe.
+extern fn abs(x: int): int;
+
+@Pure fn magnitude(x: int): int {
+  return abs(x);
+}
+
+fn main(): void {
+  print(magnitude(-3));
+}
