@@ -1,4 +1,5 @@
 #include "native/link.h"
+#include "native/linker_files.h"
 #include "native/macho.h"
 #include "native/pe_link.h"
 
@@ -8,7 +9,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -863,29 +863,6 @@ std::unordered_map<std::string, Definition> buildDefinitions(
   return global;
 }
 
-std::vector<std::uint8_t> readFileBytes(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) return {};
-  in.seekg(0, std::ios::end);
-  const std::streamoff size = in.tellg();
-  if (size <= 0) return {};
-  in.seekg(0, std::ios::beg);
-  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-  in.read(reinterpret_cast<char*>(bytes.data()), size);
-  if (!in) return {};
-  return bytes;
-}
-
-bool fileExists(const std::string& path) {
-  std::ifstream probe(path, std::ios::binary);
-  return probe.good();
-}
-
-std::string baseName(const std::string& path) {
-  const std::size_t slash = path.find_last_of("/\\");
-  return slash == std::string::npos ? path : path.substr(slash + 1);
-}
-
 struct LibrarySymbol {
   std::uint8_t type = kSttNotype;
   std::uint64_t size = 0;
@@ -905,7 +882,7 @@ struct SharedLibrary {
 };
 
 SharedLibrary loadSharedLibrary(const std::string& path) {
-  const std::vector<std::uint8_t> bytes = readFileBytes(path);
+  const std::vector<std::uint8_t> bytes = oskel::linkfs::readFile(path);
   if (bytes.empty()) throw LinkError("cannot read '" + path + "'");
   if (bytes.size() < kEhdrSize) throw LinkError("'" + path + "' is too small");
   const Reader reader(bytes);
@@ -945,7 +922,7 @@ SharedLibrary loadSharedLibrary(const std::string& path) {
   }
 
   SharedLibrary library;
-  library.fileName = baseName(path);
+  library.fileName = oskel::linkfs::baseName(path);
   const std::uint64_t count = dynsym->size / kSymSize;
   for (std::uint64_t i = 0; i < count; ++i) {
     const std::uint64_t base = dynsym->offset + i * kSymSize;
@@ -981,28 +958,12 @@ SharedLibrary loadSharedLibrary(const std::string& path) {
 
 void appendPathList(std::vector<std::string>& out, const char* value) {
   if (value == nullptr) return;
-  const std::string list(value);
-  std::size_t start = 0;
-  while (start <= list.size()) {
-    const std::size_t end = list.find(':', start);
-    const std::string dir =
-        list.substr(start, end == std::string::npos ? std::string::npos : end - start);
-    if (!dir.empty()) out.push_back(dir);
-    if (end == std::string::npos) break;
-    start = end + 1;
-  }
+  for (std::string& entry : oskel::linkfs::splitPathList(value)) out.push_back(std::move(entry));
 }
 
 std::string findLibraryFile(const std::string& fileName,
                             const std::vector<std::string>& directories) {
-  for (const std::string& directory : directories) {
-    if (directory.empty()) continue;
-    std::string candidate = directory;
-    if (candidate.back() != '/' && candidate.back() != '\\') candidate += '/';
-    candidate += fileName;
-    if (fileExists(candidate)) return candidate;
-  }
-  return {};
+  return oskel::linkfs::findFile(fileName, directories);
 }
 
 // `-l<name>` needs the dev symlink (`lib<name>.so`) to know the file, and a
@@ -1343,10 +1304,11 @@ bool isOwnLinkerTarget(const Target& target) {
 
 std::vector<std::uint8_t> linkHostedExecutable(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
-  if (options.shared && options.target.os != Os::Linux && options.target.os != Os::Windows) {
+  if (options.shared && options.target.os != Os::Linux && options.target.os != Os::Windows &&
+      options.target.os != Os::MacOs) {
     throw LinkError(
-        "the own linker writes a shared library for x86_64-linux-sysv and "
-        "x86_64-windows-win64 only");
+        "the own linker writes a shared library for x86_64-linux-sysv, "
+        "x86_64-windows-win64 and x86_64-macos-sysv only");
   }
   if (options.shared && options.pie) {
     throw LinkError(

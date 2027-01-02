@@ -10,6 +10,25 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The effect model: `@Pure`, `@IO` and `@Blocking`.** An annotation now
+  describes what a function body does to the world. `@IO` (it reaches the
+  operating system) and `@Blocking` (it can wait) combine, and `@Pure` is the
+  empty set. The compiler walks the call graph to a fixed point -- so an effect
+  reaches every caller at any depth, and `let write = print; write("x")` is
+  attributed to the builtin it binds, which is how the standard library captures
+  what it uses -- and checks it on the front end, before the program runs. A
+  `@Pure` function that does IO or blocks is a **compile error** (exit 65,
+  `pure-violation`); an `async fn` that may block is reported (`blocking-call`,
+  because the cooperative scheduler cannot preempt it); a `@Pure` function that
+  calls a value the compiler cannot name is reported as unverified; and an
+  `@IO`/`@Blocking` the body does not justify is reported as redundant. A host
+  binding (`extern "C"`, `native fn`, `asm fn`) may do anything unless its
+  declaration narrows it, so an FFI call nobody described can no longer hide in
+  an async body. The annotations are compile-time metadata: they emit no
+  bytecode, so the VM, both AOT emitters and WebAssembly answer byte for byte --
+  `tests/native_build_effects.oskl` pins that. The reference is
+  [docs/language.md §7.7.4](docs/language.md), and `include/effects.h` owns the
+  builtin table.
 - **`Select.withSearchMode("fuzzy")`.** A searchable `Select` can now match
   the query's characters in order instead of requiring a contiguous substring,
   so `ape` finds `Apple`, `Grape` and `Pineapple` while the default substring
@@ -178,6 +197,15 @@ may change between minor versions.
   everywhere).
 
 ### Fixed
+- **`std.sqlite` works on Windows, and `oskel.exe` no longer needs the DLL to
+  start.** The bindings failed with `extern "C" symbol 'sqlite3_open' was not
+  found in the host` even with `sqlite3.dll` on `PATH` or beside the executable,
+  because the engine only preloaded libpq: `PlatformPosix::lookupSymbol` now
+  walks `optionalHostLibraries` (libpq, SQLite3) and loads the module with
+  `LoadLibraryA` the first time a symbol of its prefix is asked for. CMake
+  accepts the DLL-only Windows layout (`OSKEL_SQLITE_DLL`, searched on `PATH`),
+  copies the DLL beside the engine and registers the runtime fixtures, and the
+  hosted parity runs through `--linker own`.
 - **`selfhost_ast_parity` names the corpus in batches.** The gate handed all
   837 files of `compiler/tests/ast_corpus.txt` to one command line, which is
   27 000 characters of paths before the repository prefix is added and past

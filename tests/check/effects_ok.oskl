@@ -1,0 +1,52 @@
+// The effect annotations are compile-time metadata, so a program that uses them
+// compiles and runs exactly like one that does not. This fixture is compiled,
+// never executed (`-c`), and it must produce no diagnostic: every declaration
+// here is honoured by its body.
+@Pure fn square(x: int): int {
+  return x * x;
+}
+
+@Pure fn sumSquares(n: int): int {
+  var total = 0;
+  var i = 1;
+  while (i <= n) {
+    total = total + square(i);
+    i = i + 1;
+  }
+  return total;
+}
+
+// A host binding with no body to inspect may do anything; the declaration is how
+// the author narrows it. `@IO` says this one does not block.
+@IO extern fn abs(x: int): int;
+
+@Blocking fn waitForLine(): any {
+  return input();
+}
+
+@IO fn banner(text: string): void {
+  print(text);
+}
+
+// Creating a closure that would print is not printing: a lambda is a value, and
+// its effects are unknown at the call site (reported there, as
+// `tests/effect_pure_callback_warning.oskl` pins), not at the definition.
+@Pure fn makeLogger(): fn(string): void {
+  return (text: string) => print(text);
+}
+
+async fn tick(v: int): int {
+  return v + 1;
+}
+
+@Pure async fn twice(v: int): int {
+  let next = await tick(v);
+  return next * 2;
+}
+
+fn main(): void {
+  banner("effects: metadata only");
+  print(sumSquares(4));
+  print(abs(-3));
+  print(twice(1));
+}

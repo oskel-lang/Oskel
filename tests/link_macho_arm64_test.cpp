@@ -437,6 +437,73 @@ static void testArm64TextPageAlignment() {
   check(objectText.align == 12u, "the arm64 object declares 4 KiB alignment");
 }
 
+// A `MH_DYLIB` on arm64: `__TEXT` at 0, no `__PAGEZERO`, segments on 16 KiB
+// boundaries, `LC_ID_DYLIB` and the export trie `dlsym` reads. The arm64
+// lowering does not emit `export fn` wrappers yet, so this is the structural
+// half: the container the writer produces, checked on every host.
+static void testArm64SharedLibrary() {
+  std::vector<std::uint8_t> text;
+  put32(text, 0xD65F03C0);  // ret, the entry point
+  put32(text, 0xD65F03C0);  // ret, a second entry point
+  std::vector<ExportedSymbol> exports = {{"add", 0}, {"oskel_module_init", 4}};
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macArm64(), text, {}, {}, exports);
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  options.shared = true;
+  options.soname = "libexpfn.dylib";
+  options.exports = {"add", "oskel_module_init"};
+  std::vector<LinkInput> inputs = {{"object", object}};
+  const std::vector<std::uint8_t> image = linkMachOExecutable(inputs, options);
+
+  check(read32(image, 4) == 0x0100000Cu, "arm64 dylib keeps CPU_TYPE_ARM64");
+  check(read32(image, 12) == 6u, "arm64 dylib filetype is MH_DYLIB");
+  check(findCommand(image, 0x80000028) == 0, "arm64 dylib has no LC_MAIN");
+  const std::size_t idDylib = findCommand(image, 0xD);
+  check(idDylib != 0, "arm64 dylib has LC_ID_DYLIB");
+  if (idDylib != 0) {
+    const std::uint32_t nameOffset = read32(image, idDylib + 8);
+    check(std::string(reinterpret_cast<const char*>(image.data() + idDylib + nameOffset)) ==
+              "libexpfn.dylib",
+          "arm64 dylib records its install name");
+  }
+
+  // `__TEXT` at 0 and no guard page: dyld picks the address.
+  bool textAtZero = false;
+  bool pageZero = false;
+  const std::uint32_t count = read32(image, 16);
+  std::size_t command = 32;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (read32(image, command) == 0x19) {
+      const std::string name(reinterpret_cast<const char*>(image.data() + command + 8));
+      if (name == "__TEXT" && read64(image, command + 24) == 0) textAtZero = true;
+      if (name == "__PAGEZERO") pageZero = true;
+    }
+    command += read32(image, command + 4);
+  }
+  check(textAtZero, "arm64 dylib starts __TEXT at 0");
+  check(!pageZero, "arm64 dylib has no __PAGEZERO");
+
+  // The 16 KiB segment boundary is what keeps `__TEXT` executable and `__DATA`
+  // writable out of one hardware page, which the kernel kills at exec.
+  bool aligned = true;
+  command = 32;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (read32(image, command) == 0x19) {
+      const std::uint64_t fileoff = read64(image, command + 40);
+      const std::uint64_t vmsize = read64(image, command + 32);
+      if (fileoff % 0x4000u != 0 || vmsize % 0x4000u != 0) aligned = false;
+    }
+    command += read32(image, command + 4);
+  }
+  check(aligned, "arm64 dylib segments are 16 KiB aligned");
+
+  const std::size_t dyldInfo = findCommand(image, 0x80000022);
+  check(dyldInfo != 0 && read32(image, dyldInfo + 44) != 0, "arm64 dylib publishes an export trie");
+  check(findCommand(image, 0x1D) != 0, "arm64 dylib carries its signature");
+}
+
 int main() {
   testArm64Executable();
   testArm64TextPageAlignment();
@@ -444,6 +511,7 @@ int main() {
   testArm64DataReferences();
   testArm64RelocatableData();
   testArm64UnwindExecutable();
+  testArm64SharedLibrary();
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);
     return 1;

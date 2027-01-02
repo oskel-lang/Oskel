@@ -110,19 +110,24 @@ struct LinkOptions {
   bool pie = false;
   /**
    * `--emit-shared` closes the inputs into a shared library instead of an
-   * executable (PHASE 10.6): `ET_DYN` with no `PT_INTERP`, no `_start` and no
-   * entry point, the names in `exports` defined in `.dynsym` and indexed by
-   * `.hash` so a consumer's relocation and `dlsym` find them, and a
-   * `DT_SONAME` of `soname`. Every absolute word the image stores is an
-   * `R_X86_64_RELATIVE`, exactly like `--pie`, and a data import is refused
-   * because a shared library cannot carry a copy relocation. Only the
-   * x86-64 Linux writer implements it; the PE and Mach-O writers refuse it by
-   * name.
+   * executable (PHASE 10.6). Each container keeps its own form: ELF is `ET_DYN`
+   * with no `PT_INTERP`, no `_start` and no entry point, the names in `exports`
+   * defined in `.dynsym` and indexed by `.hash` so a consumer's relocation and
+   * `dlsym` find them, and a `DT_SONAME` of `soname` (every absolute word is an
+   * `R_X86_64_RELATIVE`, and a data import is refused because a library cannot
+   * carry a copy relocation); PE is `IMAGE_FILE_DLL` with a `.reloc` table and
+   * an `IMAGE_EXPORT_DIRECTORY` (PHASE 10.3f); Mach-O is an `MH_DYLIB` with
+   * `LC_ID_DYLIB` and the export trie `dlsym` reads, `__TEXT` at 0 because dyld
+   * slides it. A relocation that stores an absolute address is refused by the
+   * Mach-O writer, which emits no rebase stream.
    */
   bool shared = false;
   /** The names a shared library defines for its consumer (`export fn`). */
   std::vector<std::string> exports;
-  /** The `DT_SONAME` a shared library records; empty records none. */
+  /**
+   * The `DT_SONAME` a shared library records, or the Mach-O install name
+   * (`LC_ID_DYLIB`); empty records none.
+   */
   std::string soname;
 };
 
@@ -131,6 +136,20 @@ struct LinkOptions {
  * Windows Win64 and macOS SysV.
  */
 bool isOwnLinkerTarget(const Target& target);
+
+/**
+ * The DLL a `--link-lib <name>` entry names on a Windows destination, or an
+ * empty string when there is none. The search is the loader's: an explicit
+ * path, then the `-L` directories, then `PATH`.
+ *
+ * A Windows vendor ships the DLL and no import library (SQLite's official
+ * download is `sqlite3.dll` plus a `.def`), and the own PE writer reads the
+ * DLL's export table instead of a `.lib`. This answers the same question for
+ * a caller that only reports a failed host link, so the diagnosis and the
+ * linker cannot disagree about where the DLL is.
+ */
+std::string findWindowsLibraryDll(const std::string& name,
+                                  const std::vector<std::string>& libraryPaths);
 
 /**
  * Links one or more objects (and `ar` archives) into a dynamically linked

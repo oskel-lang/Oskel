@@ -2323,6 +2323,39 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `push rbp`); a helper with a different prologue is left out rather than
   described wrongly, and a `push` that happens after the `sub` (mid-body) is
   not part of the prologue.
+- **`--link-lib` names the DLL on Windows (PHASE 10.3a.1), because the DLL is
+  all a vendor ships.** SQLite's Windows download is `sqlite3.dll` plus a
+  `.def`: no `sqlite3.lib`, no header, and neither an MSVC toolchain nor a mingw
+  sysroot carries the import library, which is what `LNK1181: cannot open input
+  file 'sqlite3.lib'` was. The import library exists for the host linker's
+  sake, so `linkWindowsExecutable` searches the `-L` directories and then
+  `PATH` for `<name>.dll` (`findImportDll`), reads its export directory
+  (`readDllExports`) and turns each named export into an import this image may
+  bind: the descriptor names the DLL the entry named, and the entry's
+  `IMAGE_IMPORT_BY_NAME` hint is the export's **index in the address table**
+  (0-based, not the ordinal -- the loader tries that entry first and falls back
+  to the name search). A symbol no `--link-lib` DLL provides falls through to
+  `dllForImport`'s runtime tables as before, so a program naming no library of
+  its own keeps its bytes. An entry with a path separator or a `.dll` suffix is
+  taken as written and must exist; a name that matches no DLL is folded into
+  the undefined-symbol message (`... has no known import DLL, and '--link-lib
+  sqlite3' names no DLL`), because the alternative is an image the loader
+  refuses to bind. `findWindowsLibraryDll` (`include/native/link.h`) is the same
+  search for the *host*-link diagnosis, so the two cannot disagree about where
+  the DLL is. Fixture: `oskel.build_hosted_own_dll_import`
+  (`tests/build_dll_import.cmake`) builds the DLL from `tests/hosted/
+  dll_exports.oskl` with `--emit-shared --linker own`, links
+  `tests/hosted/dll_consumer.oskl` against it and runs it -- no vendor binary,
+  no import library, no C toolchain.
+- **The host linker still needs the vendor's import library.** `cl` and `ld`
+  consume `.lib`/`.dll.a` and cannot link a DLL, so `--link-lib sqlite3` on the
+  default (`host`) path fails where the vendor ships only the DLL. The failure
+  now explains itself (`windowsImportLibraryHint` in
+  `src/frontend/cli_emit.cpp`): it names the missing `sqlite3.lib`, says the
+  library is a DLL and points at `--linker own`. Writing the import library
+  ourselves is BACKLOG §6 item 84; `buildArchive` cannot host it yet, because
+  it builds the MSVC symbol index by parsing real COFF members and a short
+  import object is not one.
 - **An arm64 image is laid out in 16 KiB granules and signed in 4 KiB ones.**
   The kernel maps memory in 16 KiB pages while `LC_CODE_SIGNATURE` hashes 4 KiB
   pages, so a segment boundary that is only 4 KiB aligned puts `__TEXT`
@@ -2797,8 +2830,8 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   with `DF_1_NOW` instead of `DF_1_PIE`, the `export fn` names defined in
   `.dynsym` and `.hash` indexing only what the library defines -- a consumer
   asking for a name the library *imports* must not be handed the import. A copy
-  relocation has no meaning in a library, so a data import is refused by name,
-  and macOS still refuses `--linker own` here by name. On
+  relocation has no meaning in a library, so a data import is refused by name.
+  On
   `x86_64-windows-win64` the own linker writes the DLL (PHASE 10.3f):
   `IMAGE_FILE_DLL`, no entry point, a `.reloc` section with
   `IMAGE_FILE_RELOCS_STRIPPED` cleared -- an executable is mapped at
@@ -2813,12 +2846,24 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `tests/hosted/export_fn_loader.c` is that consumer, and it also works on
   POSIX through `dlopen`, which is what `-DOSKEL_LOADER` selects in
   `tests/build_library_shared.cmake`. A library build with `--linker own` needs
-  no C toolchain; the caller still does. Tests:
+  no C toolchain; the caller still does. On `x86_64-macos-sysv` the own linker
+  writes the `MH_DYLIB`: `__TEXT` at 0 and no `__PAGEZERO` (a library is always
+  slid, so every address in it is image-relative), `LC_ID_DYLIB` in place of
+  the `LC_MAIN` + `LC_LOAD_DYLINKER` pair, and the export trie
+  `LC_DYLD_INFO_ONLY` points at -- one node per byte of the mangled name, each
+  terminal a `flags`/`address` ULEB128 pair and each edge a NUL-terminated
+  string plus the child's own ULEB128 offset, so the layout runs to a fixed
+  point in pre-order and the writer refuses an image whose emitted size
+  disagrees with the laid-out one. `dlsym` reads that trie and nothing else, so
+  a library without one exports nothing however complete its symbol table is.
+  A relocation that stores an absolute address is refused by name: a slid image
+  needs a rebase stream, and this writer emits none. Tests:
   `oskel.build_library_shared` (Linux, the execution gate),
   `oskel.build_library_shared_own` (x86-64 Linux, the own writer),
   `oskel.build_library_shared_own_windows` (the own DLL, opened by path),
-  `oskel.build_library_shared_macos` (links, skips the run on arm64) and
-  `oskel.build_library_shared_windows`.
+  `oskel.build_library_shared_own_macos` (the own dylib, `dlopen`ed, skipping
+  the run on arm64), `oskel.build_library_shared_macos` (links, skips the run on
+  arm64) and `oskel.build_library_shared_windows`.
 - `--emit-header <file>` writes the C header of a library build: one prototype
   per `export fn` plus `oskel_module_init`, from the chunk's own export list
   (`renderExportHeader` in `src/frontend/export_header.cpp`), so the header
@@ -3514,6 +3559,24 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `oskel.build_hosted_sqlite` is the x86-64 Linux/macOS AOT parity run;
   `oskel.build_sqlite_freestanding` pins the exit-65 rejection on Linux and
   Windows.
+- **Windows has no SQLite3 package to find, and needs none.** The vendor ships
+  `sqlite3.dll` and a `.def` alone, so `find_package(SQLite3)` reports nothing
+  and a `.lib` does not exist to link against. Two halves answer it, and both
+  are the libpq pattern:
+  (1) `oskel.exe` does not import SQLite3 at all: `lookupSymbol` walks
+  `optionalHostLibraries` (`src/core/platform_posix.cpp`) and `LoadLibraryA`s
+  the DLL when a claimed prefix (`sqlite3_`, `PQ`) is first asked for, so a copy
+  beside the executable or on `PATH` is the whole installation and a program
+  that never imports `std.sqlite` never opens the module. The flag needs no
+  lock because a binding is resolved while the chunk loads, on one thread.
+  (2) CMake's SQLite block falls back to `find_file(OSKEL_SQLITE_DLL NAMES
+  sqlite3.dll HINTS ENV PATH)`, copies the DLL beside the engine and sets
+  `OSKEL_SQLITE_FOUND`, so the Windows fixtures are registered where a user has
+  the runtime; `oskel.build_hosted_sqlite_own` and
+  `oskel.build_hosted_database_own` are the same parity through `--linker own`.
+  Never make a Windows build depend on an import library: linking it would make
+  every copy of `oskel.exe` need the DLL at startup, including the tests that
+  run the image with no compiler.
 - The module is host-only: no WASM binding, and the freestanding image must
   never emit a mis-compiled program. `docs/sqlite.md` is the user reference.
 

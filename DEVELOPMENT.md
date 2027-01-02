@@ -3150,8 +3150,20 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   consumer and `oskel.build_library_shared_own_windows` runs it, while
   `link_pe_test`'s `testSharedLibrary` pins the header, the export directory
   and the ordinal pairing that a table written in declaration order would get
-  wrong. macOS (`MH_DYLIB` with an export trie) still needs the host linker and
-  says so by name (BACKLOG §6 item 30).
+  wrong.
+  macOS is the same command's third container: an `MH_DYLIB` with `__TEXT` at 0
+  and no `__PAGEZERO` (a library is always slid, so every address in it is
+  image-relative), `LC_ID_DYLIB` in place of the `LC_MAIN` +
+  `LC_LOAD_DYLINKER` pair, and the export trie `LC_DYLD_INFO_ONLY` points at --
+  one node per byte of the mangled name, each terminal a `flags`/`address`
+  ULEB128 pair and each edge a NUL-terminated string plus the child's own
+  ULEB128 offset, so the layout runs to a fixed point in pre-order. A
+  relocation that stores an absolute address is refused by name, because a
+  slid image would need a rebase stream this writer does not emit.
+  `link_macho_test`'s `testSharedLibrary` decodes the trie back into names and
+  addresses, `link_macho_arm64_test` pins the arm64 container, and
+  `oskel.build_library_shared_own_macos` runs a `dlopen`/`dlsym` caller on
+  `macos-15-intel`.
 - **10.6 (done) — the own linker writes the shared library.** `oskel build
   --mode hosted --emit-shared --linker own` closes the same object into an ELF
   shared library on `x86_64-linux-sysv`, so a library build needs no C

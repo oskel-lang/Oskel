@@ -1,0 +1,19 @@
+// The consumer half of `oskel.build_hosted_own_dll_import` (PHASE 10.3a.1).
+//
+// Every name here is exported by `tests/hosted/dll_exports.oskl` and by nothing
+// the toolchain ships, so the image only binds if the own linker read the DLL's
+// export table: `--link-lib <the dll>` on Windows names the DLL itself.
+//
+// The VM cannot run this file -- it resolves an `extern "C"` symbol through the
+// platform lookup, which knows no DLL of ours -- so the expected output is
+// pinned in `dll_consumer_expected.txt` rather than compared with a VM run.
+
+extern "C" {
+    fn oskel_dll_add(a: int32, b: int32): int32;
+    fn oskel_dll_scale(value: double, factor: double): double;
+    fn oskel_dll_calls(): int32;
+}
+
+print("add:", oskel_dll_add(3, 4));
+print("scale:", oskel_dll_scale(2.5, 4.0));
+print("calls:", oskel_dll_calls(), oskel_dll_calls());

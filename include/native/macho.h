@@ -21,6 +21,14 @@
  * (`X86_64_RELOC_SIGNED`). A pcrel reference to a symbol defined in the same
  * object is resolved directly; an absolute relocation is reported, never
  * mis-linked.
+ *
+ * `LinkOptions::shared` asks for the other container instead: an `MH_DYLIB`
+ * with `__TEXT` at 0 and no `__PAGEZERO` (dyld slides it, so every address is
+ * image-relative), `LC_ID_DYLIB` in place of `LC_MAIN` + `LC_LOAD_DYLINKER`,
+ * the `exports` names defined in the symbol table, and the export trie
+ * `LC_DYLD_INFO_ONLY` publishes -- the only place `dlsym` looks. An absolute
+ * relocation is refused there too: a slid image would need a rebase stream,
+ * and this writer emits none.
  */
 std::vector<std::uint8_t> linkMachOExecutable(
     const std::vector<LinkInput>& inputs, const LinkOptions& options);

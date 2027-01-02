@@ -1,0 +1,10 @@
+// expect-exit: 65
+// Applying the same effect twice is a mistake, not a stronger claim.
+@IO
+@IO
+fn f(): void {
+}
+
+fn main(): void {
+  f();
+}

@@ -137,8 +137,13 @@ else()
     set(helper_arch -arch x86_64)
   endif()
   if(DEFINED OSKEL_LOADER AND NOT OSKEL_LOADER STREQUAL "")
+    # `dlopen` lives in libSystem on macOS and in libdl elsewhere.
+    set(loader_libs -lm)
+    if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+      list(APPEND loader_libs -ldl)
+    endif()
     execute_process(
-      COMMAND "${CC_BIN}" ${helper_arch} -o "${out}" "${OSKEL_HELPER}" -ldl -lm
+      COMMAND "${CC_BIN}" ${helper_arch} -o "${out}" "${OSKEL_HELPER}" ${loader_libs}
       RESULT_VARIABLE cc_exit
       OUTPUT_VARIABLE cc_out
       ERROR_VARIABLE cc_err)

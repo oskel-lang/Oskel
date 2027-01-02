@@ -1,8 +1,10 @@
 # End-to-end test for SQLite3 in the hosted AOT backend.
 #
 # Registered by CMakeLists.txt on x86-64 Linux and macOS hosts that have
-# SQLite3. Hosted mode links against the host C library with a host C
-# toolchain; the AOT image is x86-64, so an arm64 macOS host skips this test.
+# SQLite3, and on x86-64 Windows hosts that have `sqlite3.dll` (the DLL is the
+# whole Windows distribution: there is no import library for the host linker to
+# consume, so those runs pass `-DOSKEL_LINKER=own`). The AOT image is x86-64, so
+# an arm64 macOS host skips this test.
 #
 # It asserts:
 #   1. `oskel build --mode hosted --link-lib sqlite3` exits 0 and writes the
@@ -10,7 +12,9 @@
 #   2. the binary prints exactly the VM's output, which is the reference the
 #      same script produces,
 #   3. on Linux/macOS, the binary is linked against SQLite3 -- the property that
-#      lets the linker resolve the `sqlite3_*` symbols.
+#      lets the linker resolve the `sqlite3_*` symbols. (The own linker records
+#      `sqlite3.dll` as an import descriptor instead, which is what the same
+#      check would have to read; the run above is the gate there.)
 #
 # Expects:
 #   -DOSKEL_EXE=<path to the oskel executable>
@@ -41,16 +45,21 @@ endif()
 include("${CMAKE_CURRENT_LIST_DIR}/hosted_cc.cmake")
 oskel_prepare_hosted_cc()
 
+if(DEFINED OSKEL_LINKER AND NOT OSKEL_LINKER STREQUAL "")
+  set(linker_args "--linker" "${OSKEL_LINKER}")
+else()
+  set(linker_args "")
+endif()
 execute_process(
   COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted --link-lib sqlite3
-          -o "${out}"
+          ${linker_args} -o "${out}"
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr
 )
 if(NOT build_exit EQUAL 0)
   message(FATAL_ERROR
-    "oskel build --mode hosted --link-lib sqlite3 exited ${build_exit}\n"
+    "oskel build --mode hosted --link-lib sqlite3 (${linker_args}) exited ${build_exit}\n"
     "--- stdout ---\n${build_stdout}\n--- stderr ---\n${build_stderr}")
 endif()
 if(NOT EXISTS "${out}")

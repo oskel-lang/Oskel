@@ -1,0 +1,18 @@
+// expect-exit: 0
+// expect-message: which may block
+// An `async fn` runs on the program's own thread, so a blocking call inside one
+// stops every other task. The compiler reports it and the program still runs:
+// the check is a warning, and only a `@Pure` contradiction fails the compile.
+// `std.thread.pause` is reached through the module, and the standard library
+// reaches the builtin through a binding (`let _threadSleep = threadSleep;`), so
+// this also pins that an alias carries the effect of what it binds.
+import std.thread;
+
+async fn pause(): void {
+  std.thread.pause(1);
+}
+
+fn main(): void {
+  let pending = pause();
+  print("scheduled");
+}

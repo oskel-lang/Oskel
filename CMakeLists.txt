@@ -954,6 +954,29 @@ if(OSKEL_ENABLE_SQLITE)
         VERBATIM)
     endif()
     message(STATUS "SQLite3 found: std.sqlite enabled in the development engine")
+  elseif(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    # A Windows SQLite is distributed as the DLL alone -- `sqlite3.dll` and a
+    # `.def`, no `sqlite3.lib` and no header -- so `find_package(SQLite3)`
+    # reports nothing on a machine where the runtime is installed, and the
+    # toolchain ships no import library to link against. The engine needs
+    # neither: `Platform::lookupSymbol` loads `sqlite3.dll` on demand
+    # (`src/core/platform_posix.cpp`), so the DLL on `PATH` is the whole
+    # requirement, and a native image closes with `--linker own`, which reads
+    # the DLL's export table instead of an import library.
+    find_file(OSKEL_SQLITE_DLL NAMES sqlite3.dll HINTS ENV PATH)
+    if(OSKEL_SQLITE_DLL)
+      set(OSKEL_SQLITE_FOUND TRUE)
+      # The DLL is not an import the engine carries, so it is not linked; it
+      # travels beside `oskel` so a test run from the build tree finds it
+      # without the `PATH` the build inherited.
+      add_custom_command(TARGET oskel POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${OSKEL_SQLITE_DLL}" "$<TARGET_FILE_DIR:oskel>"
+        VERBATIM)
+      message(STATUS "SQLite3 DLL found at ${OSKEL_SQLITE_DLL}: std.sqlite runtime enabled (no import library)")
+    else()
+      message(STATUS "SQLite3 not found: std.sqlite runtime tests skipped (set OSKEL_ENABLE_SQLITE=OFF to silence)")
+    endif()
   else()
     message(STATUS "SQLite3 not found: std.sqlite runtime tests skipped (set OSKEL_ENABLE_SQLITE=OFF to silence)")
   endif()
@@ -1822,6 +1845,19 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arena_growth.oskl"
         "-DOSKEL_EXPECTED_OUTPUT=arena 19999900000 200000 abcd 449985000 30000"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_windows.cmake")
+    # PHASE 10.3a.1: `--link-lib` names the DLL on Windows. The vendor library
+    # a program wants (`sqlite3.dll`) ships without an import library, so the
+    # own linker reads the DLL's export table. The fixture builds the DLL from
+    # this tree, so the test needs no vendor binary: the same path a user's
+    # `--link-lib sqlite3` takes, with nothing to download.
+    add_test(NAME oskel.build_hosted_own_dll_import
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_own_dll_import"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_EXPORTS_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/dll_exports.oskl"
+        "-DOSKEL_CONSUMER_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/dll_consumer.oskl"
+        "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/dll_consumer_expected.txt"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_dll_import.cmake")
   endif()
   oskel_add_cpp_test(pe_test)
 
@@ -2541,6 +2577,17 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_message_parity.cmake")
 
+  # --- The effect table names real builtins ---
+  # `include/effects.h` owns the effect vocabulary and `src/frontend/effects.cpp`
+  # the table that classifies each builtin. An entry that names something the
+  # runtime does not register is a silent miss -- the builtin keeps its "no
+  # effect" default and a `@Pure` function calling it is accepted -- so the check
+  # reads the registry out of `src/runtime/builtins.cpp` and compares.
+  add_test(NAME effect_table
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_effect_table.cmake")
+
   # --- The builtin catalogue and the three engines ---
   # `include/native/builtins.h` is the single name list; every engine writes
   # those names by hand, and a name added to one engine only is a run-time
@@ -2989,6 +3036,25 @@ if(BUILD_TESTING)
           "-DC_COMPILER=${CMAKE_C_COMPILER}"
           "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sqlite.cmake")
+    endif()
+    # Windows has no import library to give the host linker, so the same parity
+    # runs through the own linker, which reads `sqlite3.dll`'s export table: the
+    # capability the README asks for on every platform, with no toolchain step.
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+      foreach(_sqlite_case IN ITEMS "sqlite:80_std_sqlite" "database:107_std_database")
+        string(REPLACE ":" ";" _sqlite_parts "${_sqlite_case}")
+        list(GET _sqlite_parts 0 _sqlite_name)
+        list(GET _sqlite_parts 1 _sqlite_script)
+        add_test(NAME "oskel.build_hosted_${_sqlite_name}_own"
+          COMMAND ${CMAKE_COMMAND}
+            "-DOSKEL_TEST_NAME=oskel.build_hosted_${_sqlite_name}_own"
+            "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+            "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${_sqlite_script}.oskl"
+            "-DOSKEL_LINKER=own"
+            "-DC_COMPILER=${CMAKE_C_COMPILER}"
+            "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sqlite.cmake")
+      endforeach()
     endif()
   endif()
 
@@ -6525,7 +6591,7 @@ if(BUILD_TESTING)
       native_build_random_bytes native_build_crypto native_build_crypto_aes native_build_jwt native_build_security
       native_build_dead_builtin_calls native_build_loop_carried native_build_array_growth
       native_build_int_array native_build_map_literal
-      native_build_arena_chunk_unmap
+      native_build_arena_chunk_unmap native_build_effects
       183_std_bisect 184_std_heapq 185_std_operator 186_std_copy 187_std_functools
       188_std_itertools 189_std_textwrap 190_std_shlex 191_std_difflib
     )
@@ -7284,6 +7350,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
       "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+  # The same library closed by the project's own linker (PHASE 10.3f): the
+  # object goes in and an `MH_DYLIB` with `LC_ID_DYLIB` and an export trie comes
+  # out, so the library build needs no C toolchain. The caller resolves the
+  # entry points with `dlopen`/`dlsym`, because the writer emits no import
+  # library. An arm64 host stops after the link, like the case above.
+  add_test(NAME oskel.build_library_shared_own_macos
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_library_shared_own_macos"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SKIP_RUN=${oskel_library_skip_run}"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+      "-DOSKEL_LOADER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_loader.c"
+      "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+      "-DOSKEL_LINKER=own"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
       # The generated header (PHASE 10.5): the C caller includes it instead of
       # restating the prototypes, so a type the generator mapped wrongly fails

@@ -60,8 +60,9 @@ options:
   --target <name>            target (default: the host); linux-x64,
                              windows-x64, macos-x64 or macos-arm64
                              (canonical names too)
-  --link-lib <name>          shared library to link (repeatable), e.g. SDL3
-  -L, --library-path <dir>   where to find lib<name>.so (repeatable)
+  --link-lib <name>          shared library to link (repeatable), e.g. SDL3;
+                             on Windows the name of the DLL, e.g. sqlite3
+  -L, --library-path <dir>   where to find the library (repeatable)
   --subsystem <name>         the Windows image's subsystem: console
                              (default) or windows (no console window)
 ```
@@ -263,9 +264,42 @@ DLL by path -- `LoadLibraryA` + `GetProcAddress` -- instead of linking against
 it. `tests/hosted/export_fn_loader.c` is that consumer and
 `oskel.build_library_shared_own_windows` runs it.
 
-macOS is the one target left: `--emit-shared --linker own` there is a usage
-error (exit 64) naming the target, because a `MH_DYLIB` needs an export trie
-(BACKLOG §6 item 30).
+On macOS the same command writes an `MH_DYLIB` (`x86_64-macos-sysv`; the arm64
+half is structural until the arm64 lowering emits `export fn` wrappers). A dylib
+is the one container that is *always* slid, and that decides the layout:
+
+- **`__TEXT` at 0 and no `__PAGEZERO`**: `dyld` picks the address, so every
+  address in the file is an offset from the header. That is also the form the
+  export trie records.
+- **`LC_ID_DYLIB`** carries the install name (the output file's name), and
+  replaces the `LC_MAIN` + `LC_LOAD_DYLINKER` pair an executable needs: a library
+  has no entry point for the kernel to read. `LC_LOAD_DYLIB` for libSystem stays
+  when the object imports anything, so it is still ordinal 1 for the bind
+  stream.
+- **An export trie** (`LC_DYLD_INFO_ONLY.export_off`/`export_size`): the
+  prefix-compressed tree `dlsym` reads and the only place a library's exports
+  live, however complete its symbol table is. One node per byte of the mangled
+  name (`_add`, as `ld64` writes it), each terminal carrying
+  `flags`/`address` as ULEB128 pairs, and each edge a NUL-terminated string plus
+  the child's own offset. Because a child offset is itself ULEB128-encoded, the
+  layout runs to a fixed point: pre-order placement settles in two or three
+  passes, and the writer refuses an image whose emitted size disagrees with the
+  laid-out one instead of publishing a trie that points at the wrong node.
+- **The symbol table agrees**: the `__mh_dylib_header` symbol plus one
+  `N_EXT | N_SECT` entry per export in `LC_DYSYMTAB`'s external-defined range,
+  and `LC_CODE_SIGNATURE` describes a dylib rather than a main binary (no exec
+  segment).
+- **An absolute pointer is refused** (`a Mach-O shared library cannot carry the
+  absolute pointer '...' yet`): a slid image needs a rebase opcode for every
+  absolute word, and the writer emits no rebase stream. Today nothing reaches
+  it -- the x86-64 path has no absolute relocation at all and the arm64 lowering
+  emits none -- but a `UNSIGNED` relocation that would need one is a build error
+  rather than an image that faults on first use.
+
+The own linker writes no import library, so a C consumer opens the dylib by path
+with `dlopen` + `dlsym`; `tests/hosted/export_fn_loader.c` is that consumer and
+`oskel.build_library_shared_own_macos` runs it (the arm64 runner stops after the
+link, like the host-linker case).
 
 ## PE32+ (Windows)
 
@@ -275,6 +309,45 @@ error (exit 64) naming the target, because a `MH_DYLIB` needs an export trie
 from `ucrtbase.dll` and `kernel32.dll`; the import table has one descriptor per
 DLL, an ILT/IAT per DLL and a `jmp [rip + IAT]` thunk per import. A generated
 `_start` calls `main(0, NULL)` and then `ExitProcess`.
+
+### `--link-lib` names the DLL
+
+A Windows library ships as the DLL, and usually without the import library a C
+toolchain consumes: SQLite's official download is `sqlite3.dll` and a `.def`,
+and neither an MSVC toolchain nor a mingw sysroot carries a `sqlite3.lib`. The
+import library exists for the host linker's sake, and the own linker does not
+need one, so `--link-lib sqlite3` means **the DLL**:
+
+1. `sqlite3.dll` (or the file the entry names when it already ends in `.dll`) is
+   looked up in the `-L` directories and then in `PATH` -- the loader's own
+   search, because the loader is what has to find the module at run time.
+2. Its export directory is read (`readDllExports`): every named export becomes a
+   symbol this image may import, together with its index in the export address
+   table.
+3. An import the DLL provides is grouped under a descriptor naming the DLL
+   (`sqlite3.dll`) and records that index as the entry's hint. Anything else
+   falls through to the runtime tables (`ucrtbase.dll`, `kernel32.dll`, ...) as
+   before, so a program that names no library of its own is byte-identical.
+
+An explicit path (`--link-lib C:/lib/sqlite3.dll`, or one an internal caller
+passes) is taken as written and must exist. A name that matches no DLL, and a
+symbol no DLL and no runtime table provides, are reported together:
+
+```
+oskelc: undefined symbol 'sqlite3_open' has no known import DLL, and '--link-lib
+sqlite3' names no DLL
+```
+
+The capability is pinned by `oskel.build_hosted_own_dll_import` on Windows: the
+fixture builds the DLL from this tree's own `export fn` file, links a consumer
+against it with `--link-lib <name> -L <dir>` and runs it, so the test needs no
+vendor binary, no import library and no C toolchain.
+
+The **host** linker still needs an import library, because `cl`/`ld` consume
+`.lib`/`.dll.a` and cannot link a DLL. A link that fails for that reason says so
+(`windowsImportLibraryHint` in `src/frontend/cli_emit.cpp`) and names
+`--linker own`, instead of leaving the user with `LNK1181: cannot open input
+file 'sqlite3.lib'` -- a file they never wrote and the vendor never ships.
 
 - **`-r`**: `linkRelocatableCoff` merges objects into a new COFF object:
   defined symbols at their merged offsets, local symbols renamed uniquely,
@@ -361,9 +434,14 @@ lowering/link messages and never writes a mis-compiled binary.
 - `link_pe_test` — PE32+: headers, sections, imports, `.pdata`/`.tls`, `-r`,
   archives.
 - `link_macho_test` — Mach-O: load commands, container structure, bind stream,
-  data import, `LC_FUNCTION_STARTS`, `__unwind_info`, code signature.
+  data import, `LC_FUNCTION_STARTS`, `__unwind_info`, code signature, and the
+  `MH_DYLIB` (`testSharedLibrary`: no `LC_MAIN`/`LC_LOAD_DYLINKER`/`__PAGEZERO`,
+  `__TEXT` at 0, `LC_ID_DYLIB`, the `LC_DYSYMTAB` counts, and the export trie
+  decoded back into names and addresses).
 - `link_macho_arm64_test` — arm64 `MH_OBJECT`/`MH_EXECUTE` structure (header,
-  `adrp`/`ldr`/`br` stub, `bl`, `LC_FUNCTION_STARTS`, signature); not executed.
+  `adrp`/`ldr`/`br` stub, `bl`, `LC_FUNCTION_STARTS`, signature) and the arm64
+  `MH_DYLIB` (16 KiB segment boundaries, `__TEXT` at 0, trie, signature); not
+  executed.
 - `archive_test` — the archive writer: `ar`/`.lib` container, `/` symbol
   index, `//` long-name table, determinism, and a link from the archive alone.
 - `oskel.build_archive` — `--emit-object` → `--emit-archive` → `oskelld lib.a`
@@ -381,6 +459,8 @@ lowering/link messages and never writes a mis-compiled binary.
   linker writes no import library. `link_pe_test`'s `testSharedLibrary` and
   `testSharedLibraryRelocations` check the header, the export directory and the
   `.reloc` block.
+- `oskel.build_library_shared_own_macos` — the same on macOS: the writer emits
+  the `MH_DYLIB` and the caller reaches it with `dlopen`/`dlsym`.
 
 ## Limitations
 
@@ -394,6 +474,8 @@ lowering/link messages and never writes a mis-compiled binary.
   satisfied by a copy relocation, and constructors travel in
   `.init_array`/`.fini_array`.
 - The Mach-O executable link takes one object (use `-r` to combine several).
+- The Mach-O shared library emits no rebase stream, so a relocation that stores
+  an absolute address is refused rather than written into a slid image.
 - Writable data is emitted for every x86-64 object and placed by every linker:
   ELF `.data` in the RW `PT_LOAD`, COFF `.data` in a writable PE section,
   Mach-O `__DATA,__data` after `__got` in the `__DATA` segment. The reference
